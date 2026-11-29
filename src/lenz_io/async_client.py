@@ -1515,6 +1515,9 @@ class AsyncLenz:
         failures (``ReviewIssues``, no ``claims``); the default returns every
         claim (``ReviewFull``).
 
+        Works without an API key for completed ``unlisted`` reviews — the
+        server accepts optional Bearer.
+
         Raises :class:`LenzGoneError` (410) once the account's retention
         period has removed the review.
 
@@ -1526,10 +1529,25 @@ class AsyncLenz:
         params = _review_params(view)
         if params is not None:
             return ReviewIssues.model_validate(
-                await self._request("GET", f"/reviews/{rid}", params=params, options=options), context=self._results
+                await self._request(
+                    "GET",
+                    f"/reviews/{rid}",
+                    params=params,
+                    auth_required=False,
+                    auth_optional=True,
+                    options=options,
+                ),
+                context=self._results,
             )
         return ReviewFull.model_validate(
-            await self._request("GET", f"/reviews/{rid}", options=options), context=self._results
+            await self._request(
+                "GET",
+                f"/reviews/{rid}",
+                auth_required=False,
+                auth_optional=True,
+                options=options,
+            ),
+            context=self._results,
         )
 
     async def list_reviews(
@@ -1624,6 +1642,27 @@ class AsyncLenz:
         if not _is_full_review_body(body, review_id):
             raise _unexpected_answer("POST", path, body)
         return ReviewFull.model_validate(body, context=self._results)
+
+    async def delete_review(
+        self,
+        review_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> bool:
+        """Delete an owned review (``DELETE /reviews/{review_id}``).
+
+        Idempotent: returns ``True`` when the review is deleted or already
+        absent (``200`` or ``404``).
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "delete_review()")
+        rid = _segment(review_id, "delete_review() needs a review_id.", "review_id")
+        await self._recovering(_already_deleted, "DELETE", f"/reviews/{rid}", options=options)
+        return True
 
     async def review_and_wait(
         self,

@@ -489,3 +489,72 @@ def test_review_list_metadata(client: Lenz) -> None:
     dump = result.model_dump()
     assert "http_status" not in dump
     assert "headers" not in dump
+
+
+# ── 6. delete_review & keyless get_review ────────────────────────────────────
+
+
+def test_delete_review_returns_true_on_200_and_404(client: Lenz) -> None:
+    with respx.mock(base_url=BASE) as r:
+        route = r.delete("/reviews/rev_123").mock(
+            side_effect=[
+                httpx.Response(200, json={"ok": True}),
+                httpx.Response(404, json={"detail": "Not found."}),
+            ]
+        )
+        assert client.delete_review("rev_123") is True
+        assert client.delete_review("rev_123") is True
+    assert route.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_async_delete_review_returns_true_on_200_and_404(async_client: AsyncLenz) -> None:
+    with respx.mock(base_url=BASE) as r:
+        route = r.delete("/reviews/rev_123").mock(
+            side_effect=[
+                httpx.Response(200, json={"ok": True}),
+                httpx.Response(404, json={"detail": "Not found."}),
+            ]
+        )
+        async with async_client as c:
+            assert await c.delete_review("rev_123") is True
+            assert await c.delete_review("rev_123") is True
+    assert route.call_count == 2
+
+
+def test_delete_review_raises_on_403() -> None:
+    from lenz_io import LenzAuthError
+
+    with Lenz(api_key=KEY, max_retries=0) as client, respx.mock(base_url=BASE) as r:
+        r.delete("/reviews/rev_123").respond(403, json={"detail": "This action requires the 'history:write' scope."})
+        with pytest.raises(LenzAuthError):
+            client.delete_review("rev_123")
+
+
+def test_get_review_keyless_and_with_optional_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from lenz_io import LenzMissingKeyError
+
+    monkeypatch.delenv("LENZ_API_KEY", raising=False)
+    review_body = {
+        **_sample_item(1, review_id="rev_unlisted"),
+        "claims": [],
+        "more_claims": [],
+        "issues": [],
+    }
+    # Keyless client can read unlisted review via get_review
+    with Lenz() as unauth, respx.mock(base_url=BASE) as r:
+        route = r.get("/reviews/rev_unlisted").respond(200, json=review_body)
+        res = unauth.get_review("rev_unlisted")
+        assert res.review_id == "rev_unlisted"
+        assert "authorization" not in route.calls.last.request.headers
+
+        # wait_for_review still requires an API key
+        with pytest.raises(LenzMissingKeyError):
+            unauth.wait_for_review("rev_unlisted")
+
+    # Authenticated client forwards Authorization header on get_review
+    with Lenz(api_key=KEY) as authed, respx.mock(base_url=BASE) as r:
+        route = r.get("/reviews/rev_unlisted").respond(200, json=review_body)
+        res = authed.get_review("rev_unlisted")
+        assert res.review_id == "rev_unlisted"
+        assert route.calls.last.request.headers["authorization"] == f"Bearer {KEY}"
