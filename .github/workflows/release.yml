@@ -12,7 +12,7 @@ on:
 
 # Least privilege, overridden per job below only where more is needed:
 # `publish` adds `id-token: write` for PyPI's OIDC trusted-publisher flow,
-# `notify` needs nothing (it only posts to a Discord webhook).
+# `notify` uses default `contents: read` to read CHANGELOG.md / git log.
 permissions:
   contents: read
 
@@ -53,9 +53,12 @@ jobs:
     # exactly on a successful PyPI publish.
     needs: publish
     runs-on: ubuntu-latest
-    # No checkout, no repo access — this job only posts to a Discord webhook.
-    permissions: {}
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Post to Discord #key-system-events
         env:
           # Webhook bound to the #key-system-events channel — set as a repo secret.
@@ -65,5 +68,85 @@ jobs:
         run: |
           if [ -z "$WEBHOOK" ]; then echo "No KEY_SYSTEM_EVENTS_WEBHOOK_URL secret; skipping."; exit 0; fi
           VERSION="${GITHUB_REF_NAME#v}"
-          curl -sS -H "Content-Type: application/json" -X POST "$WEBHOOK" \
-            -d "{\"content\": \"🟢 \`lenz-io ${VERSION}\` published to PyPI — https://pypi.org/project/lenz-io/${VERSION}/\"}"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          URL="https://pypi.org/project/lenz-io/${VERSION}/"
+          PAYLOAD="$(python3 - "$VERSION" "$SHORT_SHA" "$URL" <<'PY'
+          import json, pathlib, re, subprocess, sys
+
+          version, short_sha, url = sys.argv[1], sys.argv[2], sys.argv[3]
+          notes = ""
+          changelog = pathlib.Path("CHANGELOG.md")
+          if changelog.is_file():
+              lines = changelog.read_text(encoding="utf-8").splitlines()
+              pat = re.compile(rf"^##+\s+\[?v?{re.escape(version)}\]?(?:\s|-|$)")
+              collecting = False
+              buf = []
+              for line in lines:
+                  if not collecting:
+                      if pat.match(line):
+                          collecting = True
+                  else:
+                      if re.match(r"^##\s+\[?", line):
+                          break
+                      buf.append(line)
+              notes = "\n".join(buf).strip()
+
+          prev_tag = ""
+          try:
+              prev_tag = subprocess.check_output(
+                  ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD^"],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              ).strip()
+          except Exception:
+              prev_tag = ""
+
+          if not notes and prev_tag and changelog.is_file():
+              try:
+                  diff_out = subprocess.check_output(
+                      ["git", "diff", f"{prev_tag}..HEAD", "--", "CHANGELOG.md"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  added = [
+                      l[1:]
+                      for l in diff_out.splitlines()
+                      if l.startswith("+") and not l.startswith("+++") and re.match(r"^\+(?:###\s+|- |\* |  )", l)
+                  ]
+                  notes = "\n".join(added).strip()
+              except Exception:
+                  notes = ""
+
+          if not notes:
+              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+              try:
+                  notes = subprocess.check_output(
+                      ["git", "log", "--no-merges", "--max-count=25", "--pretty=- %s", rev_range],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  ).strip()
+              except Exception:
+                  notes = ""
+
+          desc = f"`{short_sha}` · {url}"
+          if notes:
+              desc = f"{desc}\n\n{notes}"
+          if len(desc) > 3500:
+              desc = desc[:3487] + "\n…(truncated)"
+
+          payload = {
+              "embeds": [
+                  {
+                      "title": f"🟢 lenz-io {version} published to PyPI",
+                      "description": desc,
+                      "color": 3066993,
+                  }
+              ],
+              "allowed_mentions": {"parse": []},
+          }
+          print(json.dumps(payload))
+          PY
+          )"
+          printf 'url = "%s"\n' "$WEBHOOK" | curl -q -K - --globoff --max-time 15 -fsS \
+            -H "Content-Type: application/json" -X POST -d "$PAYLOAD" \
+            || echo "::warning::Discord #key-system-events notification failed (non-fatal)"
