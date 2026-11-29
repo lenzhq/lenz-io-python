@@ -148,6 +148,7 @@ PARITY: dict[str, tuple[str, str]] = {
     "get_review": ("getReview", "call"),
     "export_review": ("exportReview", "call"),
     "cancel_review": ("cancelReview", "call"),
+    "delete_review": ("deleteReview", "call"),
     "citecheck": ("citecheck", "call"),
     "get_citecheck": ("getCitecheck", "call"),
     "cancel_citecheck": ("cancelCitecheck", "call"),
@@ -306,6 +307,10 @@ CALLS: dict[str, tuple[Run, Answers]] = {
     "cancel_review": (
         lambda c, o: c.cancel_review(CANCEL_REVIEW["review_id"], **o),
         {("POST", f"/reviews/{CANCEL_REVIEW['review_id']}/cancel"): [S503, (200, CANCEL_REVIEW)]},
+    ),
+    "delete_review": (
+        lambda c, o: c.delete_review(RID, **o),
+        {("DELETE", f"/reviews/{RID}"): [S503, (200, {"ok": True})]},
     ),
     "citecheck": (
         lambda c, o: c.citecheck(DRAFT, idempotency_key=PINNED, **o),

@@ -61,6 +61,7 @@ CALLS: list[tuple[str, Callable[[Lenz, str], Any], str, str]] = [
     ("get_review", lambda c, i: c.get_review(i), "GET", "/reviews/{}"),
     ("get_review issues", lambda c, i: c.get_review(i, view="issues"), "GET", "/reviews/{}"),
     ("cancel_review", lambda c, i: c.cancel_review(i), "POST", "/reviews/{}/cancel"),
+    ("delete_review", lambda c, i: c.delete_review(i), "DELETE", "/reviews/{}"),
     ("get_citecheck", lambda c, i: c.get_citecheck(i), "GET", "/citechecks/{}"),
     ("cancel_citecheck", lambda c, i: c.cancel_citecheck(i), "POST", "/citechecks/{}/cancel"),
     ("wait review", lambda c, i: c._wait_review(i, timeout=0), "GET", "/reviews/{}"),
