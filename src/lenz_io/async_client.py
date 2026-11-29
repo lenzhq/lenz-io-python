@@ -1653,7 +1653,8 @@ class AsyncLenz:
     ) -> bool:
         """Delete an owned review (``DELETE /reviews/{review_id}``).
 
-        Idempotent: a 404 (the review already deleted) returns ``True``.
+        Idempotent: returns ``True`` when the review is deleted or already
+        absent (``200`` or ``404``).
 
         Request options (``timeout``, ``max_retries``, ``extra_headers``):
         see :meth:`AsyncLenz.with_options`.
