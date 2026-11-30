@@ -65,16 +65,18 @@ jobs:
           # Separate from DISCORD_WEBHOOK_URL (#alerts) so a successful publish
           # is a release/system-lifecycle event, not an incident.
           WEBHOOK: ${{ secrets.KEY_SYSTEM_EVENTS_WEBHOOK_URL }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_MODEL: ${{ secrets.ANTHROPIC_MODEL }}
         run: |
           if [ -z "$WEBHOOK" ]; then echo "No KEY_SYSTEM_EVENTS_WEBHOOK_URL secret; skipping."; exit 0; fi
           VERSION="${GITHUB_REF_NAME#v}"
           SHORT_SHA="${GITHUB_SHA:0:7}"
           URL="https://pypi.org/project/lenz-io/${VERSION}/"
           PAYLOAD="$(python3 - "$VERSION" "$SHORT_SHA" "$URL" <<'PY'
-          import json, pathlib, re, subprocess, sys
+          import json, os, pathlib, re, subprocess, sys, time, urllib.request
 
           version, short_sha, url = sys.argv[1], sys.argv[2], sys.argv[3]
-          notes = ""
+          raw_notes = ""
           changelog = pathlib.Path("CHANGELOG.md")
           if changelog.is_file():
               lines = changelog.read_text(encoding="utf-8").splitlines()
@@ -89,7 +91,7 @@ jobs:
                       if re.match(r"^##\s+\[?", line):
                           break
                       buf.append(line)
-              notes = "\n".join(buf).strip()
+              raw_notes = "\n".join(buf).strip()
 
           prev_tag = ""
           try:
@@ -101,7 +103,7 @@ jobs:
           except Exception:
               prev_tag = ""
 
-          if not notes and prev_tag and changelog.is_file():
+          if not raw_notes and prev_tag and changelog.is_file():
               try:
                   diff_out = subprocess.check_output(
                       ["git", "diff", f"{prev_tag}..HEAD", "--", "CHANGELOG.md"],
@@ -113,20 +115,95 @@ jobs:
                       for l in diff_out.splitlines()
                       if l.startswith("+") and not l.startswith("+++") and re.match(r"^\+(?:###\s+|- |\* |  )", l)
                   ]
-                  notes = "\n".join(added).strip()
+                  raw_notes = "\n".join(added).strip()
               except Exception:
-                  notes = ""
+                  raw_notes = ""
+
+          rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          commits_out = ""
+          try:
+              commits_out = subprocess.check_output(
+                  ["git", "log", "--no-merges", "--max-count=25", "--pretty=- %s", rev_range],
+                  text=True,
+                  stderr=subprocess.DEVNULL,
+              ).strip()
+          except Exception:
+              commits_out = ""
+
+          def clean_bullets(text):
+              items = []
+              for line in text.splitlines():
+                  s = line.strip()
+                  if s.startswith(("- ", "* ")):
+                      items.append("- " + s[2:].strip())
+              if not items:
+                  return ""
+              out, total = [], 0
+              for item in items:
+                  if total + len(item) + 1 > 1400:
+                      break
+                  out.append(item)
+                  total += len(item) + 1
+              return "\n".join(out)
+
+          notes = ""
+          api_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+          model = os.environ.get("ANTHROPIC_MODEL", "").strip() or "claude-opus-4-6"
+          if api_key and (raw_notes or commits_out):
+              prompt = (
+                  f"Write a concise, non-technical summary of what changed in Lenz Python SDK v{version}.\n"
+                  "Focus on new capabilities, supported inputs/outputs, and practical user or developer impact.\n"
+                  "Skip internal test fixes, dependency bumps, and release chores.\n"
+                  "No code signatures, class names, or PR numbers — use plain, readable language.\n"
+                  "Output markdown: a few short bullet points (each starting with '- '), no preamble, no headers, under 1200 characters.\n\n"
+                  + (f"=== Changelog ===\n{raw_notes[:15000]}\n\n" if raw_notes else "")
+                  + (f"=== Commits ===\n{commits_out[:8000]}\n" if commits_out else "")
+              )
+              body = json.dumps({
+                  "model": model,
+                  "max_tokens": 700,
+                  "messages": [{"role": "user", "content": prompt}],
+              }).encode("utf-8")
+              for _ in range(2):
+                  try:
+                      req = urllib.request.Request(
+                          "https://api.anthropic.com/v1/messages",
+                          data=body,
+                          headers={
+                              "content-type": "application/json",
+                              "x-api-key": api_key,
+                              "anthropic-version": "2023-06-01",
+                          },
+                          method="POST",
+                      )
+                      with urllib.request.urlopen(req, timeout=45) as resp:
+                          data = json.loads(resp.read().decode("utf-8"))
+                      if data.get("stop_reason") == "end_turn":
+                          text = "\n".join(b.get("text", "") for b in data.get("content", []) if b.get("type") == "text")
+                          notes = clean_bullets(text)
+                      break
+                  except urllib.error.HTTPError as exc:
+                      if exc.code in (429, 529):
+                          time.sleep(2)
+                          continue
+                      break
+                  except Exception:
+                      break
 
           if not notes:
-              rev_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
-              try:
-                  notes = subprocess.check_output(
-                      ["git", "log", "--no-merges", "--max-count=25", "--pretty=- %s", rev_range],
-                      text=True,
-                      stderr=subprocess.DEVNULL,
-                  ).strip()
-              except Exception:
-                  notes = ""
+              if raw_notes:
+                  notes = re.sub(r"\s*\(#[0-9]+\)", "", raw_notes)
+              else:
+                  kept = []
+                  for line in commits_out.splitlines():
+                      s = line.lstrip("- ").strip()
+                      if re.match(r"^(chore|test|ci|build|style|refactor|docs|revert)(\([^)]*\))?!?:|\bbump version\b", s, re.I):
+                          continue
+                      s = re.sub(r"^(feat|fix|perf)(\([^)]*\))?!?:\s*", "", s, flags=re.I)
+                      s = re.sub(r"\s*\(#[0-9]+\)\s*$", "", s).strip()
+                      if s:
+                          kept.append("- " + s[0].upper() + s[1:])
+                  notes = "\n".join(kept[:12])
 
           desc = f"`{short_sha}` · {url}"
           if notes:
