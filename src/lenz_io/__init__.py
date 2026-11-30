@@ -151,6 +151,7 @@ from .models import (
     TaskAccepted,
     TaskAcceptedResult,
     TaskStatus,
+    TraceSource,
     Usage,
     UsageCapacity,
     UsageCredits,
@@ -161,6 +162,7 @@ from .models import (
     VerificationList,
     VerificationListItem,
     VerificationResult,
+    VerificationTrace,
     VerificationVerdict,
 )
 from .webhooks import (
@@ -275,6 +277,7 @@ __all__ = [
     "TaskAccepted",
     "TaskAcceptedResult",
     "TaskStatus",
+    "TraceSource",
     "Usage",
     "UsageCapacity",
     "UsageCredits",
@@ -290,6 +293,7 @@ __all__ = [
     "VerificationListItem",
     "VerificationNeedsInput",
     "VerificationResult",
+    "VerificationTrace",
     "VerificationVerdict",
     "VerifyBatchItem",
     "WebhookEvent",

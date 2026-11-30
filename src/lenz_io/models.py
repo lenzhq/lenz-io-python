@@ -767,6 +767,23 @@ class Audit(_Lax):
     panel_agreement: str = ""
 
 
+class TraceSource(_Lax):
+    """A web source cited by the verification panel in ``VerificationTrace``."""
+
+    title: str = ""
+    url: str = ""
+    source_name: str = ""
+
+
+class VerificationTrace(_Lax):
+    """Compact summary of how a completed verification reached its verdict."""
+
+    sources_researched: int = 0
+    evidence_count: int = 0
+    key_sources: list[TraceSource] = Field(default_factory=list)
+    panel_verdicts: list[VerificationVerdict] = Field(default_factory=list)
+
+
 class CandidateClaim(_Lax):
     """One of multiple distinct claims framing found in the submitted text."""
 
@@ -959,6 +976,9 @@ class Verification(_Lax):
     #: not qualify carries the block with ``status="uncovered"`` and the
     #: reasons why.
     coverage: Coverage | None = None
+    #: Compact summary of how this verification reached its verdict, or ``None``
+    #: when unavailable.
+    trace: VerificationTrace | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -2429,6 +2449,7 @@ class ReviewVerification(_Lax):
     verification_url: str | None = None
     url: str | None = None
     failure: FailureBlock | None = None
+    trace: VerificationTrace | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -2992,6 +3013,7 @@ __all__ = [
     "TaskAccepted",
     "TaskAcceptedResult",
     "TaskStatus",
+    "TraceSource",
     "Usage",
     "UsageCapacity",
     "UsageCredits",
@@ -3000,4 +3022,5 @@ __all__ = [
     "VerificationList",
     "VerificationListItem",
     "VerificationResult",
+    "VerificationTrace",
 ]
