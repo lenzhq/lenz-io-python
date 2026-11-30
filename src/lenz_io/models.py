@@ -781,7 +781,9 @@ class VerificationTrace(_Lax):
     sources_researched: int = 0
     evidence_count: int = 0
     key_sources: list[TraceSource] = Field(default_factory=list)
-    panel_verdicts: list[VerificationVerdict] = Field(default_factory=list)
+    #: Each item is a :data:`VerificationVerdict` string (typed as ``str`` so a
+    #: future verdict label never fails validation).
+    panel_verdicts: list[str] = Field(default_factory=list)
 
 
 class CandidateClaim(_Lax):

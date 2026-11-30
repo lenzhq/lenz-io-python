@@ -116,6 +116,19 @@ def test_trace_models_allow_extra_fields() -> None:
     assert trace.key_sources[0].future_flag is True  # type: ignore[attr-defined]
 
 
+def test_panel_verdicts_tolerates_future_verdict_strings() -> None:
+    v = Verification.model_validate(
+        {
+            "verification_id": "v_trace_future",
+            "claim": "Example claim.",
+            "verdict": "Unproven",
+            "trace": {"panel_verdicts": ["Unproven", "True"]},
+        }
+    )
+    assert v.trace is not None
+    assert v.trace.panel_verdicts == ["Unproven", "True"]
+
+
 def test_review_verification_parses_trace_and_defaults_none() -> None:
     rv_with = ReviewVerification.model_validate(
         {
