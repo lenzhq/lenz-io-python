@@ -6,9 +6,19 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-11-30
+
 ### Added
 
+- `delete_review(review_id) -> bool` (on `Lenz` and `AsyncLenz`): delete an owned review (`DELETE /api/v1/reviews/{review_id}`), returning `True` idempotently (`200` or `404`). `get_review(review_id)` also supports keyless callers for completed `unlisted` reviews.
+- `start_page` and `end_page` options (1-indexed, inclusive, `1..300`, PDF files only) on `extract_file`, `review_file`, and `review_file_and_wait` (plus `--start-page` and `--end-page` on `lenz extract` and `lenz review`).
+- `--max-assessments` up to `50` on `lenz review` (matching the API ceiling of `50`).
 - `Verification.url` and `VerificationListItem.url` (`str | None`): the address of the verification's page on lenz.io (`https://lenz.io/c/<slug>`), or `None` when there is no page (or on a response from a server that predates the field).
+
+## [4.0.0] - 2026-11-22
+
+### Added
+
 - `list_reviews` and `iter_reviews` (on `Lenz` and `AsyncLenz`): list the account's API reviews (`GET /api/v1/reviews`, newest first, `page_size` 1 to 100) as a paginated `ReviewList` or a lazy `ReviewListItem` iterator (`ReviewList` and `ReviewListItem` exported from `lenz_io`).
 - Support for audio file uploads (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) and direct audio URLs across `extract_file`, `review_file`, `review_file_and_wait`, and CLI commands (`lenz extract`, `lenz review`).
 
