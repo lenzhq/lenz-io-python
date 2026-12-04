@@ -1153,6 +1153,14 @@ ExtractStatus = Literal[
 ]
 
 
+class ExtractedStatement(_Lax):
+    """One checkable statement ``/extract`` found, and with ``locate=True`` its
+    ``positions`` in the text."""
+
+    statement: str = ""
+    positions: list[Position] | None = None
+
+
 class ExtractedClaim(ClaimLocation):
     """One claim ``/extract`` found: ``claim``, and with ``locate=True`` its
     ``positions`` in the text (``None`` when the call did not locate, or the
@@ -1164,25 +1172,25 @@ class ExtractedClaims(Result):
 
     ``status`` is one of ``ExtractStatus``: ``ready``, ``not_a_claim``, or —
     when a ``focus`` was given and no claim fell within it — ``no_match``.
-    ``no_match`` is a successful answer, not an error: ``claims`` is empty
-    and the unfocused list is never substituted for it.
+    ``no_match`` is a successful answer, not an error: ``statements`` and
+    ``claims`` are empty and the unfocused list is never substituted for it.
 
-    ``claims`` lists every claim found, most check-worthy first (one entry
-    for one claim). On a call made with ``locate=True`` each carries its
-    ``positions`` (the claims that could not be placed are left out, and
-    ``status`` is ``"not_a_claim"`` when none is left); they are ``None``
-    when ``locate`` was not set or the claims could not be located (the list
-    is then returned unfiltered).
+    ``statements`` lists every statement found, most check-worthy first (one
+    entry for one statement). On a call made with ``locate=True`` each carries
+    its ``positions`` (the statements that could not be placed are left out,
+    and ``status`` is ``"not_a_claim"`` when none is left); they are ``None``
+    when ``locate`` was not set or the statements could not be located (the
+    list is then returned unfiltered).
 
-    ``claim``, ``identified_claims`` and ``locations`` are the deprecated 2.x
-    fields, kept with their 2.x values: ``claims`` is their replacement.
+    ``claims``, ``claim``, ``identified_claims`` and ``locations`` are kept for
+    backwards compatibility.
     """
 
     # ``"not_a_claim"`` is the 2.x spelling of the API's ``no_checkable_claim``.
     status: str = ""
-    # Deprecated: use ``claims[0].claim``.
+    # Deprecated: use ``statements[0].statement``.
     claim: str = Field(default="", json_schema_extra={"deprecated": True})
-    # Deprecated: use ``claims`` (this is its names, and ``[]`` for one claim).
+    # Deprecated: use ``statements`` (this is its names, and ``[]`` for one claim).
     identified_claims: list[str] = Field(default_factory=list, json_schema_extra={"deprecated": True})
     # Deprecated: always empty since 2026-09-12. Kept because the server
     # still sends the key.
@@ -1201,6 +1209,19 @@ class ExtractedClaims(Result):
     @model_validator(mode="before")
     @classmethod
     def _read_newer_shape(cls, data: Any, info: ValidationInfo) -> Any:
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("statements"), list)
+            and not isinstance(data.get("claims"), list)
+        ):
+            data = {
+                **data,
+                "claims": [
+                    {"claim": s.get("statement", ""), "positions": s.get("positions")}
+                    for s in data["statements"]
+                    if isinstance(s, dict)
+                ],
+            }
         if not _legacy(info):
             return cls._as_sent(data)
         if not (_is_newer(data, "claims") and isinstance(data["claims"], list)):
@@ -1221,6 +1242,24 @@ class ExtractedClaims(Result):
         return out
 
     @property
+    def statements(self) -> list[ExtractedStatement]:
+        """Every statement found, most check-worthy first: always a list (one
+        entry for one statement, ``[]`` for none), each with its ``positions``
+        when the call located them."""
+        sent = _sent_as(self, "statements", _LIST)
+        if sent is not None:
+            return [
+                _as_received(
+                    _read_block(self, ExtractedStatement, s, ("statements", i), _context(self)),
+                    self,
+                    "statements",
+                    i,
+                )
+                for i, s in enumerate(sent)
+            ]
+        return [ExtractedStatement(statement=c.claim, positions=c.positions) for c in self.claims]
+
+    @property
     def claims(self) -> list[ExtractedClaim]:
         """Every claim found, most check-worthy first: always a list (one entry
         for one claim, ``[]`` for none), each with its ``positions`` when the
@@ -1231,6 +1270,10 @@ class ExtractedClaims(Result):
             _as_received(_read_block(self, ExtractedClaim, c, ("claims", i), _context(self)), self, "claims", i)
             for i, c in enumerate(sent or [])
         ]
+
+
+ExtractResult = ExtractedClaims
+ExtractOut = ExtractedClaims
 
 
 #: The original shape's ``hint`` on an /assess verdict row that found other
@@ -2773,6 +2816,158 @@ class ReviewCitationFailure(_Lax):
     failure: FailureBlock | None = None
 
 
+# ── Unified findings & /check ───────────────────────────────────────────
+
+VerifierKind: TypeAlias = Literal["fact", "citation", "math", "visual", "logic"]
+FindingStatus: TypeAlias = Literal["pending", "running", "verifying", "completed", "failed", "cancelled"]
+AccuracyVerdict: TypeAlias = Literal[
+    "Accurate",
+    "Mostly accurate",
+    "Mixed",
+    "Mostly inaccurate",
+    "Inaccurate",
+    "No Public Record",
+]
+CitationVerdict: TypeAlias = Literal[
+    "Supported",
+    "Partly supported",
+    "Contradicted",
+    "Unsupported",
+    "Not checked",
+]
+FindingVerdict: TypeAlias = AccuracyVerdict | CitationVerdict | str
+
+
+class ReviewRegistered(ReviewCitationRecord):
+    """The registry's record of the cited work on a citation finding."""
+
+
+class ReviewMetadataDifference(ReviewCitationDifference):
+    """One way the reference differs from the registry's record on a citation finding."""
+
+
+Failure = FailureBlock
+
+
+class SuggestedEditItem(_Lax):
+    """One character-offset edit inside a finding's ``suggestion.edits``."""
+
+    start: int = 0
+    end: int = 0
+    text: str = ""
+    replacement: str = ""
+
+
+class Suggestion(_Lax):
+    """Unified rewrite and character-level edits for a finding."""
+
+    rewrite: str | None = None
+    edits: list[SuggestedEditItem] = Field(default_factory=list)
+
+
+class FactFindingDetail(_Lax):
+    """Fact-verifier detail block on a ``Finding``."""
+
+    depth: Literal["quick", "deep"] = "quick"
+    lenz_score: int | None = None
+    previous_verdict: str | None = None
+    verification_id: str | None = None
+    url: str | None = None
+    searched_pages: list[SearchedPage] = Field(default_factory=list)
+    sources: list[TraceSource] = Field(default_factory=list)
+    sources_researched: int | None = None
+    evidence_count: int | None = None
+
+
+class CitationCited(_Lax):
+    """What the draft cited on a citation finding."""
+
+    reference: str | None = None
+    url: str | None = None
+    doi: str | None = None
+    quotes: list[str] = Field(default_factory=list)
+
+
+class CitationSourcePage(_Lax):
+    """The source page or record read for a citation finding."""
+
+    url: str | None = None
+    title: str | None = None
+    published_date: str | None = None
+    language: str | None = None
+    version: str | None = None
+    read: str | None = None
+
+
+class CitationRegistry(_Lax):
+    """Bibliographic registry record and differences for a citation finding."""
+
+    registered: ReviewRegistered | None = None
+    differences: list[ReviewMetadataDifference] = Field(default_factory=list)
+
+
+class CitationFindingDetail(_Lax):
+    """Citation-verifier detail block on a ``Finding``."""
+
+    cited: CitationCited = Field(default_factory=CitationCited)
+    source: CitationSourcePage = Field(default_factory=CitationSourcePage)
+    reason: str | None = None
+    snippet: str | None = None
+    missing_quote: str | None = None
+    registry: CitationRegistry = Field(default_factory=CitationRegistry)
+    hint: str | None = None
+
+
+class Finding(_Lax):
+    """Unified finding returned in ``review.findings`` and ``check.findings``."""
+
+    index: int = 0
+    verifier: VerifierKind = "fact"
+    status: FindingStatus = "pending"
+    is_issue: bool = False
+    statement: str | None = None
+    positions: list[Position] | None = None
+    verdict: str | None = None
+    confidence: str | None = None
+    rationale: str | None = None
+    suggestion: Suggestion | None = None
+    fact: FactFindingDetail | None = None
+    citation: CitationFindingDetail | None = None
+    failure: Failure | None = None
+
+
+ReviewFinding = Finding
+
+
+class Check(Result):
+    """Unified response for ``POST /check``, ``GET /checks/{check_id}``, and
+    ``POST /checks/{check_id}/cancel``."""
+
+    check_id: str = ""
+    verifier: VerifierKind = "fact"
+    status: Literal["queued", "running", "completed", "failed", "cancelled"] = "queued"
+    outcome: Literal["clean", "issues_found", "incomplete", "unchecked"] | None = None
+    created_at: str = ""
+    completed_at: str | None = None
+    language: str = "en"
+    poll_after_seconds: int | None = None
+    credits: ReviewCredits = Field(default_factory=ReviewCredits)
+    findings: list[Finding] = Field(default_factory=list)
+    failure: Failure | None = None
+
+    #: Whether a 409 ``idempotency_conflict`` naming the check settled the call.
+    _settled_by_conflict: bool = PrivateAttr(default=False)
+
+    @property
+    def settled_by_conflict(self) -> bool:
+        """``True`` when this response is a 409 ``idempotency_conflict`` that
+        named the check; ``False`` otherwise."""
+        return self._settled_by_conflict
+
+
+CheckResult = Check
+
+
 # ── /citecheck ──────────────────────────────────────────────────────────
 #
 # ``POST /citecheck`` checks the citations of a draft, or statement-source
@@ -2900,6 +3095,7 @@ class ReviewEnvelope(_ReviewHeader):
 
     view: str = ""
     poll_after_seconds: int | None = None
+    findings: list[Finding] = Field(default_factory=list)
     issues: list[ReviewIssue] = Field(default_factory=list)
     failures: list[ReviewFailure] = Field(default_factory=list)
     citation_issues: list[ReviewCitationIssue] = Field(default_factory=list)
@@ -2957,6 +3153,7 @@ class ReviewList(Result):
 
 __all__ = [
     "NO_CHECKABLE_CLAIM",
+    "AccuracyVerdict",
     "AssessClaim",
     "AssessResponse",
     "AssessStatus",
@@ -2965,6 +3162,13 @@ __all__ = [
     "BatchAccepted",
     "BatchItemResult",
     "CandidateClaim",
+    "Check",
+    "CheckResult",
+    "CitationCited",
+    "CitationFindingDetail",
+    "CitationRegistry",
+    "CitationSourcePage",
+    "CitationVerdict",
     "Citecheck",
     "CitecheckPolicy",
     "CitecheckStarted",
@@ -2974,12 +3178,20 @@ __all__ = [
     "Escalation",
     "EscalationPolicy",
     "Evidence",
+    "ExtractOut",
+    "ExtractResult",
     "ExtractStatus",
     "ExtractedClaim",
     "ExtractedClaims",
+    "ExtractedStatement",
+    "FactFindingDetail",
+    "Failure",
     "FailureBlock",
     "FailureClass",
     "FileInput",
+    "Finding",
+    "FindingStatus",
+    "FindingVerdict",
     "Position",
     "Result",
     "ReviewAssessment",
@@ -2999,18 +3211,25 @@ __all__ = [
     "ReviewExport",
     "ReviewExportFormat",
     "ReviewFailure",
+    "ReviewFinding",
     "ReviewFull",
     "ReviewIssue",
     "ReviewIssues",
     "ReviewList",
     "ReviewListItem",
+    "ReviewMetadataDifference",
     "ReviewMoreCitation",
+    "ReviewRegistered",
     "ReviewResult",
     "ReviewStarted",
     "ReviewSummary",
     "ReviewVerification",
     "ReviewVerificationCounts",
     "Source",
+    "SuggestedEdit",
+    "SuggestedEditItem",
+    "SuggestedEdits",
+    "Suggestion",
     "SuppliedSource",
     "TaskAccepted",
     "TaskAcceptedResult",
@@ -3025,4 +3244,5 @@ __all__ = [
     "VerificationListItem",
     "VerificationResult",
     "VerificationTrace",
+    "VerifierKind",
 ]

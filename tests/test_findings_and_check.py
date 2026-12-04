@@ -1,0 +1,498 @@
+"""Unit tests for unified findings, extracted statements, /check endpoints, and check.* webhooks."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+
+import pytest
+import respx
+
+from lenz_io import (
+    AccuracyVerdict,
+    Check,
+    CheckEvent,
+    CheckFailed,
+    CheckFailedError,
+    CheckResult,
+    CheckTimeout,
+    CheckTimeoutError,
+    CheckWebhookPayload,
+    CitationCited,
+    CitationFindingDetail,
+    CitationRegistry,
+    CitationSourcePage,
+    CitationVerdict,
+    ExtractedClaims,
+    ExtractedStatement,
+    ExtractOut,
+    ExtractResult,
+    FactFindingDetail,
+    Failure,
+    Finding,
+    FindingStatus,
+    FindingVerdict,
+    Lenz,
+    LenzUsageError,
+    LenzWebhooks,
+    ReviewFinding,
+    ReviewFull,
+    ReviewIssues,
+    ReviewMetadataDifference,
+    ReviewRegistered,
+    SuggestedEditItem,
+    Suggestion,
+    VerifierKind,
+    parse_webhook,
+)
+from lenz_io.webhooks import SIGNATURE_HEADER, _sign
+
+
+def _sample_fact_finding_dict() -> dict:
+    return {
+        "index": 0,
+        "verifier": "fact",
+        "status": "completed",
+        "is_issue": True,
+        "statement": "The EU AI Act took effect in March 2024.",
+        "positions": [{"start": 0, "end": 40, "text": "The EU AI Act took effect in March 2024."}],
+        "verdict": "Inaccurate",
+        "confidence": "high",
+        "rationale": "The EU AI Act entered into force on 1 August 2024.",
+        "suggestion": {
+            "rewrite": "The EU AI Act entered into force on 1 August 2024.",
+            "edits": [
+                {
+                    "start": 14,
+                    "end": 39,
+                    "text": "took effect in March 2024",
+                    "replacement": "entered into force on 1 August 2024",
+                }
+            ],
+        },
+        "fact": {
+            "depth": "deep",
+            "lenz_score": 2,
+            "previous_verdict": "Inaccurate",
+            "verification_id": "v_12345678",
+            "url": "https://lenz.io/c/v_12345678",
+            "searched_pages": [{"title": "EU AI Act timeline", "url": "https://artificialintelligenceact.eu/"}],
+            "sources": [
+                {
+                    "title": "Regulation (EU) 2024/1689",
+                    "url": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+                    "source_name": "EUR-Lex",
+                }
+            ],
+            "sources_researched": 14,
+            "evidence_count": 6,
+        },
+        "citation": None,
+        "failure": None,
+    }
+
+
+def _sample_citation_finding_dict() -> dict:
+    return {
+        "index": 1,
+        "verifier": "citation",
+        "status": "completed",
+        "is_issue": True,
+        "statement": "Diamond sensors measure temperature in a living cell.",
+        "positions": [{"start": 41, "end": 94, "text": None}],
+        "verdict": "Contradicted",
+        "confidence": None,
+        "rationale": "The cited paper reports a different year.",
+        "suggestion": None,
+        "fact": None,
+        "citation": {
+            "cited": {
+                "reference": "Kucsko et al. (2015)",
+                "url": None,
+                "doi": "10.1038/nature12373",
+                "quotes": [],
+            },
+            "source": {
+                "url": "https://doi.org/10.1038/nature12373",
+                "title": "Nanometre-scale thermometry in a living cell",
+                "published_date": "2013-07-31",
+                "language": "en",
+                "version": "published",
+                "read": "full",
+            },
+            "reason": "metadata",
+            "snippet": "We demonstrate nanometre-scale thermometry in living cells.",
+            "missing_quote": None,
+            "registry": {
+                "registered": {
+                    "title": "Nanometre-scale thermometry in a living cell",
+                    "authors": ["Kucsko", "Maurer"],
+                    "year": 2013,
+                    "journal": "Nature",
+                },
+                "differences": [{"field": "year", "cited": "2015", "registered": "2013"}],
+            },
+            "hint": None,
+        },
+        "failure": None,
+    }
+
+
+def test_exported_aliases_and_models() -> None:
+    assert ReviewFinding is Finding
+    assert ExtractResult is ExtractedClaims
+    assert ExtractOut is ExtractedClaims
+    assert CheckResult is Check
+    assert CheckEvent is CheckWebhookPayload
+    assert CheckFailedError is CheckFailed
+    assert CheckTimeoutError is CheckTimeout
+    assert VerifierKind is not None
+    assert FindingStatus is not None
+    assert AccuracyVerdict is not None
+    assert CitationVerdict is not None
+    assert FindingVerdict is not None
+    assert ReviewRegistered is not None
+    assert ReviewMetadataDifference is not None
+    assert Failure is not None
+
+
+def test_review_findings_models_parse_fact_and_citation_details() -> None:
+    payload = {
+        "review_id": "rev_abc123",
+        "view": "full",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:02:00Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "policy": {},
+        "summary": {},
+        "credits": {"charged": 12},
+        "findings": [_sample_fact_finding_dict(), _sample_citation_finding_dict()],
+        "issues": [],
+        "failures": [],
+        "citation_issues": [],
+        "citation_failures": [],
+        "claims": [],
+        "citations": [],
+        "failure": None,
+    }
+    full = ReviewFull.model_validate(payload)
+    assert len(full.findings) == 2
+
+    f0 = full.findings[0]
+    assert isinstance(f0, Finding)
+    assert f0.verifier == "fact"
+    assert f0.status == "completed"
+    assert f0.is_issue is True
+    assert f0.verdict == "Inaccurate"
+    assert isinstance(f0.suggestion, Suggestion)
+    assert f0.suggestion.rewrite == "The EU AI Act entered into force on 1 August 2024."
+    assert len(f0.suggestion.edits) == 1
+    assert isinstance(f0.suggestion.edits[0], SuggestedEditItem)
+    assert f0.suggestion.edits[0].replacement == "entered into force on 1 August 2024"
+    assert isinstance(f0.fact, FactFindingDetail)
+    assert f0.fact.depth == "deep"
+    assert f0.fact.lenz_score == 2
+    assert f0.fact.verification_id == "v_12345678"
+    assert f0.fact.sources_researched == 14
+    assert f0.fact.evidence_count == 6
+
+    f1 = full.findings[1]
+    assert f1.verifier == "citation"
+    assert f1.verdict == "Contradicted"
+    assert isinstance(f1.citation, CitationFindingDetail)
+    assert isinstance(f1.citation.cited, CitationCited)
+    assert f1.citation.cited.doi == "10.1038/nature12373"
+    assert isinstance(f1.citation.source, CitationSourcePage)
+    assert f1.citation.source.version == "published"
+    assert isinstance(f1.citation.registry, CitationRegistry)
+    assert f1.citation.registry.registered is not None
+    assert f1.citation.registry.registered.year == 2013
+    assert len(f1.citation.registry.differences) == 1
+    assert f1.citation.registry.differences[0].field == "year"
+
+    issues_payload = {**payload, "view": "issues"}
+    issues_payload_clean = {k: v for k, v in issues_payload.items() if k not in ("claims", "citations")}
+    issues_view = ReviewIssues.model_validate(issues_payload_clean)
+    assert len(issues_view.findings) == 2
+    assert issues_view.findings[0].verdict == "Inaccurate"
+
+
+def test_extract_statements_and_backwards_compatible_claims(any_client) -> None:
+    payload = {
+        "status": "ready",
+        "statements": [
+            {
+                "statement": "Alpha rose 5% in 2024.",
+                "positions": [{"start": 0, "end": 22, "text": "Alpha rose 5% in 2024."}],
+            },
+            {
+                "statement": "Beta launched in Berlin.",
+                "positions": [{"start": 23, "end": 47, "text": "Beta launched in Berlin."}],
+            },
+        ],
+        "claims": [
+            {
+                "claim": "Alpha rose 5% in 2024.",
+                "positions": [{"start": 0, "end": 22, "text": "Alpha rose 5% in 2024."}],
+            },
+            {
+                "claim": "Beta launched in Berlin.",
+                "positions": [{"start": 23, "end": 47, "text": "Beta launched in Berlin."}],
+            },
+        ],
+        "language": "en",
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        mock.post("/extract").respond(200, json=payload)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            out = client.extract(text="Alpha rose 5% in 2024. Beta launched in Berlin.", locate=True)
+
+    assert isinstance(out, ExtractResult)
+    assert len(out.statements) == 2
+    assert isinstance(out.statements[0], ExtractedStatement)
+    assert out.statements[0].statement == "Alpha rose 5% in 2024."
+    assert out.statements[0].positions is not None
+    assert out.statements[0].positions[0].start == 0
+    assert [c.claim for c in out.claims] == ["Alpha rose 5% in 2024.", "Beta launched in Berlin."]
+
+
+def test_extract_statements_only_payload_synthesizes_claims() -> None:
+    out = ExtractResult.model_validate(
+        {
+            "status": "ready",
+            "statements": [{"statement": "Only statements key present.", "positions": None}],
+        }
+    )
+    assert [s.statement for s in out.statements] == ["Only statements key present."]
+    assert [c.claim for c in out.claims] == ["Only statements key present."]
+    assert out.claim == "Only statements key present."
+
+
+def test_review_sends_max_citations_and_suggest_edits(any_client) -> None:
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        route = mock.post("/review").respond(202, json={"review_id": "rev_1", "status": "queued"})
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            started = client.review("Draft text.", max_citations=8, suggest_edits=True)
+    assert started.review_id == "rev_1"
+    sent = json.loads(route.calls.last.request.content)
+    assert sent["escalate"]["max_citations"] == 8
+    assert sent["escalate"]["suggest_edits"] is True
+
+
+def test_check_get_check_and_cancel_check(any_client) -> None:
+    completed_body = {
+        "check_id": "chk_123",
+        "verifier": "fact",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:00:12Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 1},
+        "findings": [_sample_fact_finding_dict()],
+        "failure": None,
+    }
+    cancelled_body = {
+        **completed_body,
+        "status": "cancelled",
+        "outcome": None,
+        "completed_at": "2026-10-12T10:00:05Z",
+        "findings": [],
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        post_route = mock.post("/check").respond(200, json=completed_body)
+        get_route = mock.get("/checks/chk_123").respond(200, json=completed_body)
+        cancel_route = mock.post("/checks/chk_123/cancel").respond(200, json=cancelled_body)
+
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            res = client.check(
+                items=["The EU AI Act took effect in March 2024."],
+                verifier="fact",
+                depth="quick",
+                suggest_rewrite=True,
+            )
+            assert isinstance(res, Check)
+            assert res.check_id == "chk_123"
+            assert res.status == "completed"
+            assert len(res.findings) == 1
+            assert res.findings[0].verdict == "Inaccurate"
+
+            sent = json.loads(post_route.calls.last.request.content)
+            assert sent == {
+                "verifier": "fact",
+                "depth": "quick",
+                "suggest_rewrite": True,
+                "items": [{"statement": "The EU AI Act took effect in March 2024."}],
+            }
+
+            fetched = client.get_check("chk_123")
+            assert fetched.check_id == "chk_123"
+            assert get_route.called
+
+            cancelled = client.cancel_check("chk_123")
+            assert cancelled.status == "cancelled"
+            assert cancel_route.called
+
+
+def test_check_and_wait_sync_and_polling(any_client, monkeypatch: pytest.MonkeyPatch) -> None:
+    import lenz_io.async_client as async_mod
+    import lenz_io.client as sync_mod
+
+    monkeypatch.setattr(sync_mod.time, "sleep", lambda _s: None)
+
+    async def _fast_sleep(_s: float) -> None:
+        return None
+
+    monkeypatch.setattr(async_mod, "_sleep", _fast_sleep)
+
+    queued_body = {
+        "check_id": "chk_deep",
+        "verifier": "fact",
+        "status": "queued",
+        "outcome": None,
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": None,
+        "language": "en",
+        "poll_after_seconds": 5,
+        "credits": {"charged": 0},
+        "findings": [
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "pending",
+                "is_issue": False,
+                "statement": "The EU AI Act took effect in March 2024.",
+            }
+        ],
+        "failure": None,
+    }
+    running_body = {**queued_body, "status": "running"}
+    done_body = {
+        **queued_body,
+        "status": "completed",
+        "outcome": "issues_found",
+        "completed_at": "2026-10-12T10:01:30Z",
+        "poll_after_seconds": None,
+        "credits": {"charged": 10},
+        "findings": [_sample_fact_finding_dict()],
+    }
+
+    updates: list[str] = []
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        mock.post("/check").respond(202, json=queued_body)
+        mock.get("/checks/chk_deep").mock(
+            side_effect=[
+                respx.MockResponse(200, json=running_body),
+                respx.MockResponse(200, json=done_body),
+            ]
+        )
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            final = client.check_and_wait(
+                statements=[ExtractedStatement(statement="The EU AI Act took effect in March 2024.")],
+                verifier="fact",
+                depth="deep",
+                on_update=lambda c: updates.append(c.status),
+            )
+
+    assert final.status == "completed"
+    assert final.outcome == "issues_found"
+    assert len(final.findings) == 1
+    assert updates == ["running", "completed"]
+
+
+def test_check_and_wait_raises_check_failed_on_failure(any_client) -> None:
+    failed_body = {
+        "check_id": "chk_fail",
+        "verifier": "fact",
+        "status": "failed",
+        "outcome": "unchecked",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:00:05Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 0},
+        "findings": [],
+        "failure": {
+            "code": "upstream_unavailable",
+            "detail": "Model providers are temporarily unavailable.",
+            "failure_class": "upstream_unavailable",
+            "retryable": True,
+            "hint": "Retry the same request shortly.",
+        },
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        mock.post("/check").respond(200, json=failed_body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            with pytest.raises(CheckFailed) as exc_info:
+                client.check_and_wait("Statement that failed.")
+    assert exc_info.value.check_id == "chk_fail"
+    assert exc_info.value.retryable is True
+    assert exc_info.value.check is not None
+    assert exc_info.value.check.status == "failed"
+
+
+def test_check_input_validation() -> None:
+    client = Lenz(api_key="lenz_" + "a" * 32)
+    with pytest.raises(LenzUsageError) as exc_info:
+        client.check()
+    assert exc_info.value.code == "blank_input"
+
+    with pytest.raises(LenzUsageError) as exc_info2:
+        client.check(items=[])
+    assert exc_info2.value.code == "empty_list"
+
+    with pytest.raises(LenzUsageError) as exc_info3:
+        client.check("stmt", items=["other"])
+    assert exc_info3.value.code == "conflicting_input"
+
+
+@pytest.mark.parametrize("event_name", ["check.completed", "check.failed", "check.cancelled"])
+def test_check_webhooks_parse_and_verify(event_name: str) -> None:
+    status = event_name.split(".")[1]
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    payload = {
+        "event": event_name,
+        "event_id": f"evt_{status}",
+        "check_id": "chk_wh_1",
+        "status": status,
+        "attempt": 1,
+        "delivered_at": now_iso,
+        "check": {
+            "check_id": "chk_wh_1",
+            "verifier": "fact",
+            "status": status,
+            "outcome": "issues_found" if status == "completed" else None,
+            "created_at": now_iso,
+            "completed_at": now_iso,
+            "language": "en",
+            "poll_after_seconds": None,
+            "credits": {"charged": 10 if status == "completed" else 0},
+            "findings": [_sample_fact_finding_dict()] if status == "completed" else [],
+            "failure": None,
+        },
+    }
+    raw_bytes = json.dumps(payload).encode("utf-8")
+    secret = "whsec_test_secret_123"
+    sig = _sign(raw_bytes, secret)
+
+    webhooks = LenzWebhooks(secret=secret)
+    parsed = webhooks.parse(raw_bytes, {SIGNATURE_HEADER: sig})
+    assert isinstance(parsed, CheckWebhookPayload)
+    assert parsed.event == event_name
+    assert parsed.event_id == f"evt_{status}"
+    assert parsed.check_id == "chk_wh_1"
+    assert parsed.task_id == "chk_wh_1"
+    assert parsed.status == status
+    assert parsed.check is not None
+    assert parsed.check.check_id == "chk_wh_1"
+    if status == "completed":
+        assert len(parsed.check.findings) == 1
+        assert parsed.check.findings[0].verdict == "Inaccurate"
+
+    parsed_direct = parse_webhook(payload)
+    assert isinstance(parsed_direct, CheckWebhookPayload)
+    assert parsed_direct.check_id == "chk_wh_1"

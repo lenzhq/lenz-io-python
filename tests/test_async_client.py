@@ -142,6 +142,7 @@ ASYNC_ONLY_PARAMS = {
     "review_file_and_wait": {"cancel_on_abort"},
     "wait_for_review": {"cancel_on_abort"},
     "citecheck_and_wait": {"cancel_on_abort"},
+    "check_and_wait": {"cancel_on_abort"},
 }
 
 
@@ -155,7 +156,7 @@ def _norm(annotation: Any) -> str:
     text = str(annotation)
     text = text.replace("httpx.Client", "httpx.AsyncClient").replace("Iterator[", "AsyncIterator[")
     text = text.replace("AsyncAsyncIterator[", "AsyncIterator[")
-    for job in ("[str, Progress]", "[ReviewFull]", "[Citecheck]"):
+    for job in ("[str, Progress]", "[ReviewFull]", "[Citecheck]", "[Check]"):
         text = text.replace(f"Callable[{job}, None]", f"Callable[{job}, Awaitable[object] | None]")
     return text.replace("_Client", "_Client")
 

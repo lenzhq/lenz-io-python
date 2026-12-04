@@ -152,6 +152,9 @@ PARITY: dict[str, tuple[str, str]] = {
     "citecheck": ("citecheck", "call"),
     "get_citecheck": ("getCitecheck", "call"),
     "cancel_citecheck": ("cancelCitecheck", "call"),
+    "check": ("check", "call"),
+    "get_check": ("getCheck", "call"),
+    "cancel_check": ("cancelCheck", "call"),
     "usage": ("usage", "call"),
     "wait": ("wait", "wait"),
     "wait_for_review": ("waitForReview", "wait"),
@@ -160,6 +163,7 @@ PARITY: dict[str, tuple[str, str]] = {
     "review_and_wait": ("reviewAndWait", "submit_wait"),
     "review_file_and_wait": ("reviewFileAndWait", "submit_wait"),
     "citecheck_and_wait": ("citecheckAndWait", "submit_wait"),
+    "check_and_wait": ("checkAndWait", "submit_wait"),
     "list_reviews": ("listReviews", "call"),
     "iter_reviews": ("listAllReviews", "call"),
     "verifications.list": ("verifications.list", "call"),
@@ -324,6 +328,18 @@ CALLS: dict[str, tuple[Run, Answers]] = {
         lambda c, o: c.cancel_citecheck(CID, **o),
         {("POST", f"/citechecks/{CID}/cancel"): [S503, (200, CANCEL_CHECK)]},
     ),
+    "check": (
+        lambda c, o: c.check("A.", idempotency_key=PINNED, **o),
+        {("POST", "/check"): [S503, (202, {"check_id": CID, "status": "queued", "findings": []})]},
+    ),
+    "get_check": (
+        lambda c, o: c.get_check(CID, **o),
+        {("GET", f"/checks/{CID}"): [S503, (200, {"check_id": CID, "status": "completed", "findings": []})]},
+    ),
+    "cancel_check": (
+        lambda c, o: c.cancel_check(CID, **o),
+        {("POST", f"/checks/{CID}/cancel"): [S503, (200, {"check_id": CID, "status": "cancelled", "findings": []})]},
+    ),
     "usage": (lambda c, o: c.usage(**o), {("GET", "/me/usage"): [S503, USAGE]}),
     "wait": (lambda c, o: c.wait(TASK, **o), {("GET", f"/verify/status/{TASK}"): [S503, RUNNING, DONE]}),
     "wait_for_review": (
@@ -361,6 +377,13 @@ CALLS: dict[str, tuple[Run, Answers]] = {
         {
             ("POST", "/citecheck"): [S503, (202, {"citecheck_id": CID, "status": "queued"})],
             ("GET", f"/citechecks/{CID}"): [S503, (200, CHECK_DONE)],
+        },
+    ),
+    "check_and_wait": (
+        lambda c, o: c.check_and_wait("A.", idempotency_key=PINNED, **o),
+        {
+            ("POST", "/check"): [S503, (202, {"check_id": CID, "status": "queued", "findings": []})],
+            ("GET", f"/checks/{CID}"): [S503, (200, {"check_id": CID, "status": "completed", "findings": []})],
         },
     ),
     "list_reviews": (

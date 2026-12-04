@@ -2,18 +2,19 @@
 
 Official Python SDK for the [Lenz Accuracy Verification API](https://lenz.io/developers) — check the facts, figures, and citations in your work.
 
-**Six API calls: one research-depth ladder, one call that runs it on a whole draft, and the citation check on its own.**
+**Unified verification across documents and structured statements:**
 
-- `extract` — pull verifiable claims out of any text, optionally narrowed with a `focus`. Free, 1000 calls/account/day (shared across your API keys).
+- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements, run verifiers (`fact`, `citation`, `math`, `visual`, `logic`), escalate doubtful factual statements to a deep check, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`. Async, 2-4 min.
+- `extract` — pull checkable statements out of any text, URL, or file (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. Free, 1000 calls/account/day (shared across your API keys).
+- `check` — run a specific verifier (`fact` at `quick` or `deep` depth, `citation`, `math`, or `logic`) on 1 to 20 structured statements and get back `findings[]`.
 - `assess` — fast 3-model panel verdict in ~15s. Sync, paid.
 - `verify` — full multi-model pipeline with citations in ~90s. Async, paid.
 - `citecheck` — the citation check on its own: does each source a draft cites say what the draft says? Async.
-- `review` — the ladder on a draft in one call, its citations too if asked: issues and rewrites in 2-4 min. Async, paid.
 
 Built for teams whose AI output is async or document-shaped: legal-memo
 generators, deep-research products, due-diligence platforms, vertical
-agents producing structured deliverables. Not chat AI, not voice AI,
-not real-time copilots — pipeline runs are the wrong shape for those.
+agents producing structured deliverables. `/check` with `depth="quick"` is fast
+enough to gate synchronous workflows too.
 
 ## First call
 
@@ -29,27 +30,41 @@ export LENZ_API_KEY=lenz_...
 from lenz_io import Lenz
 
 client = Lenz()  # reads LENZ_API_KEY
-row = client.assess(claim="The Great Wall of China is visible from space.").claims[0]
-if row.status == "failed":  # no verdict for this row (not charged): failure says why
-    print(row.failure.code, row.failure.hint)
-else:
-    print(row.verdict, row.confidence)  # e.g. False high  (about 15-20 s, 1 credit)
+
+# 1. /review — review a draft and read unified findings
+review = client.review_and_wait(
+    "The EU AI Act entered into force on 1 August 2024.",
+    max_citations=10,
+    suggest_edits=True,
+)
+for f in review.findings:
+    if f.is_issue:
+        print(f.verifier, f.verdict, f.statement, f.suggestion.rewrite if f.suggestion else None)
+
+# 2. /extract — enumerate checkable statements in text (free)
+extracted = client.extract(text="The Great Wall of China is visible from space.")
+statements = [s.statement for s in extracted.statements]
+
+# 3. /check — run a specific verifier on 1 to 20 statements
+checked = client.check_and_wait(items=statements, verifier="fact", depth="quick")
+for f in checked.findings:
+    print(f.verdict, f.confidence, f.rationale)
 ```
 
 Using asyncio? `AsyncLenz` has the same methods, awaited
 ([more](#using-lenz-from-async-code)): `async with AsyncLenz() as client:
-row = (await client.assess(claim=...)).claims[0]`.
+review = await client.review_and_wait(...)`.
 
-From there: [the whole ladder](#quickstart--the-canonical-integration) on an
-LLM answer, [a review](#review-a-draft) of a draft, or [the command-line
-tool](#command-line-tool).
+From there: [a review](#review-a-draft) of a draft, [the primitives](#quickstart--the-canonical-integration) on an
+LLM answer, or [the command-line tool](#command-line-tool).
 
 ## Review a draft
 
-One call runs the whole ladder on a draft: it pulls out the claims, gives each
-a quick `assess` verdict, and sends the ones that look wrong or uncertain
-through the full `verify` pipeline, up to five by default. It takes two to four
-minutes and hands back the issues, with suggested rewrites.
+One call runs the whole workflow on a draft: it pulls out the statements, runs
+the verifiers (`fact`, `citation`, `math`, `visual`, `logic`), and sends the
+factual statements that look wrong or uncertain through the deep check, up to
+five by default. It takes two to four minutes and hands back `review.findings`,
+with suggested rewrites and character-offset edits.
 
 ```python
 from lenz_io import Lenz
@@ -63,17 +78,18 @@ practices reach 7% of global annual turnover. About 40% of European
 companies had started compliance work by the end of 2024.
 """
 
-# One call: extract, assess, and verify the doubtful claims (async, 2-4 min)
-review = client.review_and_wait(text=draft)
+# One call: extract, check, and verify the doubtful statements (async, 2-4 min)
+review = client.review_and_wait(text=draft, max_citations=10, suggest_edits=True)
 print(review.outcome)  # clean | issues_found | incomplete | unchecked
-for i in review.issues:
-    print(i.verdict, i.confidence, i.claim)
-    if i.suggested_rewrite:
-        print("  Suggested rewrite:", i.suggested_rewrite)
+for f in review.findings:
+    if f.is_issue:
+        print(f.verifier, f.verdict, f.confidence, f.statement)
+        if f.suggestion and f.suggestion.rewrite:
+            print("  Suggested rewrite:", f.suggestion.rewrite)
 
-# Past the cap: send the remaining claims to /verify in one batch
-capped = [{"claim": c.claim} for c in review.claims if c.escalation and c.escalation.disposition == "cap"]
-results = client.verify_batch_and_wait(claims=capped) if capped else []
+# Past the cap: send the remaining claims to /check in one batch
+if review.more_claims:
+    more = client.check_and_wait(items=review.more_claims[:20], verifier="fact", depth="quick")
 ```
 
 **Which claims get the deep check.** A claim is deep-checked when its quick
@@ -87,7 +103,8 @@ client.review_and_wait(
     confidence=["low", "medium"],  # confidence bands that get one ([] = none)
     max_verifications=10,  # the deep-check cap (0 = quick checks only)
     max_assessments=30,  # how many of the draft's claims get a quick verdict (0-50)
-    depth="low",  # every deep check at half the credits
+    max_citations=10,  # check up to 10 cited sources (0-20)
+    suggest_edits=True,  # compute suggestion.rewrite and suggestion.edits
 )
 ```
 
@@ -215,7 +232,7 @@ with open(export.filename or "annotated.docx", "wb") as f:
 A runnable version, with the errors handled:
 [`examples/core/review_draft.py`](examples/core/review_draft.py).
 
-**Credits.** 1 per claim assessed, plus 10 (5 at `depth="low"`) per deep
+**Credits.** 1 per claim assessed, plus 10 per deep
 check, plus 1 per checked citation; `review.credits.charged` says what the
 review cost. A resend with the
 same `Idempotency-Key` within 24 hours returns the same review; a new key is a
@@ -225,8 +242,8 @@ new review.
 they arrive and rewrites each row as its deep check lands. The exit code is the
 outcome, for CI: `0` clean, `1` issues found, `2` anything else (incomplete,
 unchecked, failed, timed out, or an error). `--issues` prints only the issues,
-`--json` the review body, `--max-assessments N`, `--max-verifications N` and
-`--depth low` set the policy, and `--detach` prints the `review_id` for `lenz review --resume <id>`
+`--json` the review body, `--max-assessments N` and `--max-verifications N`
+set the policy, and `--detach` prints the `review_id` for `lenz review --resume <id>`
 (and exits `0`: it submitted, it did not review). The draft's first 20 sources
 are checked too (1 credit per checked citation), and their count and their
 issues print after the claims; a source issue exits `1` like a claim one.
@@ -363,28 +380,32 @@ from lenz_io import Lenz
 
 client = Lenz(api_key="lenz_...")
 
-# 1. extract — pull verifiable claims out of any text (free)
-#    add focus="..." to narrow it to the claims you care about
-out = client.extract(text=llm_output)
-claims = [c.claim for c in out.claims]
+# 1. extract — pull checkable statements out of any text (free)
+#    add focus="..." to narrow it to the statements you care about
+extracted = client.extract(text=llm_output)
+statements = [s.statement for s in extracted.statements]
 
-# 2. assess — one call per 20 claims (extract finds up to 100), one row per claim, same order
-quick = [row for i in range(0, len(claims), 20) for row in client.assess(claims=claims[i : i + 20]).claims]
-for c in quick:
-    if c.status == "failed":  # no verdict: failure.code says why, failure.hint what to send next
-        print("failed", c.failure.code if c.failure else "", c.claim)
+# 2. check (quick) — fast verdict on up to 20 statements per call
+quick = client.check_and_wait(
+    items=statements[:20],
+    verifier="fact",
+    depth="quick",
+    suggest_rewrite=True,
+)
+for f in quick.findings:
+    if f.status == "failed":
+        print("failed", f.failure.code if f.failure else "", f.statement)
         continue
-    print(c.verdict, c.confidence, c.claim)
-    if c.rationale:
-        print("  ", c.rationale)
+    print(f.verdict, f.confidence, f.statement)
+    if f.rationale:
+        print("  ", f.rationale)
 
-# 3. verify — escalate the low-confidence rows to the full panel + citations
-# verify_batch_and_wait takes up to 20 claims a call: the first 20 here
-doubtful = [{"claim": c.claim} for c in quick if c.status == "completed" and c.confidence == "low"][:20]
-results = client.verify_batch_and_wait(claims=doubtful) if doubtful else []
-for r in results:
-    if r.verification:
-        print(r.verification.verdict, r.verification.lenz_score, r.verification.executive_summary)
+# 3. check (deep) — escalate the low-confidence statements to the full pipeline
+doubtful = [f.statement for f in quick.findings if f.status == "completed" and f.confidence == "low" and f.statement]
+if doubtful:
+    deep = client.check_and_wait(items=doubtful[:20], verifier="fact", depth="deep")
+    for f in deep.findings:
+        print(f.verdict, f.fact.lenz_score if f.fact else None, f.rationale)
 ```
 
 `assess(claims=[...])` takes up to 20 claims per call and always answers
@@ -886,16 +907,15 @@ One pool per account funds every billable call, at a fixed weight:
 
 | Call | Credits |
 |---|---|
-| `verify` (and `verify_batch`, `select`) | **10** per claim |
-| `verify` with `depth="low"` | **5** per claim |
-| `assess` | 1 per claim; `"Error"` rows are free |
+| `check` (`verifier="fact"`, `depth="quick"`) / `assess` | 1 per statement; failed rows are free |
+| `check` (`verifier="fact"`, `depth="deep"`) / `verify` | **10** per statement |
+| `check` (`verifier="citation"`) / `citecheck` | 1 per checked citation |
 | `extract` | 0 — free at the pool, bounded by the daily fair-use cap instead |
 
 ```python
 u = client.usage()
 print(u.credits.remaining, "credits")  # the balance — the authoritative number
 print(u.costs["verify"], "credits per verification")  # the price list
-print(u.cost_options["verify"]["depth"]["low"], "at depth low")  # 5 — half price
 print(u.credits.remaining // u.costs["verify"], "verifications left")  # that balance in verifications
 print(u.credits.extra, "of them non-expiring")  # grants + top-ups
 ```
