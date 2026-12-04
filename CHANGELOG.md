@@ -6,6 +6,17 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+
+- `check`, `check_and_wait`, `get_check`, and `cancel_check` (on `Lenz` and `AsyncLenz`): run any of the five peer verifiers (`fact` at `depth="quick"` or `depth="deep"`, `citation`, `math`, `visual`, `logic`) on 1 to 20 items (`POST /api/v1/check`, `GET /api/v1/checks/{check_id}`, `POST /api/v1/checks/{check_id}/cancel`) and receive unified `Finding` objects (`Check`, `CheckStarted`, `CheckCompletedWebhookPayload`, `CheckFailedWebhookPayload`).
+- Unified `Finding` model (`review.findings` and `check.findings`) with the 13-key universal spine (`index`, `verifier`, `status`, `is_issue`, `statement`, `positions`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`, `failure`), `FindingSuggestion`, `FactFindingDetail`, `CitationFindingDetail`, `CitationCited`, `CitationSource`, and `CitationRegistry`.
+- `ExtractedStatement` (`out.statements` on `extract` and `extract_file`), with `statement` and `positions`.
+- Top-level `max_citations` and `suggest_edits` keyword arguments on `review`, `review_and_wait`, `review_file`, and `review_file_and_wait`.
+
+### Deprecated
+
+- `verify`, `verify_and_wait`, `verify_batch`, `verify_batch_and_wait`, `assess`, `citecheck`, and `citecheck_and_wait` are marked deprecated in favor of `check` and `check_and_wait` (kept functional for backward compatibility).
+
 ## [4.1.0] - 2026-11-30
 
 ### Added
