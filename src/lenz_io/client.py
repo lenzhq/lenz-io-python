@@ -138,11 +138,15 @@ from ._core import (
     _CallOptions as _CallOptions,
     _carrying_key as _carrying_key,
     _check_assess_forms as _check_assess_forms,
+    _check_failed as _check_failed,
     _check_headers as _check_headers,
+    _check_job as _check_job,
     _check_legacy_aliases as _check_legacy_aliases,
     _check_page_size as _check_page_size,
+    _check_payload as _check_payload,
     _check_retries as _check_retries,
     _check_served_version as _check_served_version,
+    _check_started_by_conflict as _check_started_by_conflict,
     _check_timeout as _check_timeout,
     _check_user_agent as _check_user_agent,
     _citecheck_failed as _citecheck_failed,
@@ -160,6 +164,7 @@ from ._core import (
     _first_page as _first_page,
     _given as _given,
     _is_cancel_body as _is_cancel_body,
+    _is_check_body as _is_check_body,
     _is_citecheck_body as _is_citecheck_body,
     _is_full_review_body as _is_full_review_body,
     _job_key as _job_key,
@@ -214,6 +219,8 @@ from .errors import (
     MAX_RETRY_AFTER_SLEEP as MAX_RETRY_AFTER_SLEEP,
     NO_RETRY_429_CODES as NO_RETRY_429_CODES,
     UPSTREAM_503_CODES as UPSTREAM_503_CODES,
+    CheckFailed as CheckFailed,
+    CheckTimeout as CheckTimeout,
     CitecheckFailed as CitecheckFailed,
     CitecheckTimeout as CitecheckTimeout,
     LenzAPIError as LenzAPIError,
@@ -239,9 +246,12 @@ from .models import (
     BatchItemResult as BatchItemResult,
     CancelResult as CancelResult,
     Certificate as Certificate,
+    Check as Check,
+    CheckResult as CheckResult,
     Citecheck as Citecheck,
     CitecheckStarted as CitecheckStarted,
     ExtractedClaims as ExtractedClaims,
+    ExtractedStatement as ExtractedStatement,
     FailureBlock as FailureBlock,
     Progress as Progress,
     Result as Result,
@@ -264,6 +274,7 @@ from .models import (
     VerificationList as VerificationList,
     VerificationListItem as VerificationListItem,
     VerificationResult as VerificationResult,
+    VerifierKind as VerifierKind,
 )
 
 logger = logging.getLogger("lenz_io")
@@ -271,8 +282,8 @@ logger = logging.getLogger("lenz_io")
 #: ``Lenz`` or a subclass, for ``with_options``' return type.
 _Client = TypeVar("_Client", bound="Lenz")
 
-#: An async job the poll loop waits on: a review or a citation check.
-_Job = TypeVar("_Job", ReviewFull, Citecheck)
+#: An async job the poll loop waits on: a review, a citation check, or a check.
+_Job = TypeVar("_Job", ReviewFull, Citecheck, Check)
 
 
 class _VerificationsNamespace:
@@ -2134,6 +2145,167 @@ class Lenz:
             return self._wait_citecheck(
                 started.citecheck_id, timeout=timeout, on_update=on_update, extra_headers=dict(options.headers)
             )
+
+    # ── /check: unified statement verifier ──
+
+    def check(
+        self,
+        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        *,
+        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        verifier: VerifierKind | str = "fact",
+        depth: Literal["quick", "deep"] | str | None = None,
+        suggest_rewrite: bool = False,
+        supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        language: str = "",
+        visibility: str = "",
+        webhook_url: str | None = None,
+        wait: bool | None = None,
+        idempotency_key: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        idempotency: bool = True,
+    ) -> Check:
+        """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
+        1 to 20 structured statements and return unified ``findings[]``.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "check()")
+        payload = _check_payload(
+            statement=statement,
+            items=items,
+            statements=statements,
+            verifier=verifier,
+            depth=depth,
+            suggest_rewrite=suggest_rewrite,
+            supplied_sources=supplied_sources,
+            language=language,
+            visibility=visibility,
+            webhook_url=webhook_url,
+            wait=wait,
+        )
+        job_key = _job_key(idempotency_key, idempotency)
+        headers = _key_header(job_key)
+        body = self._recovering(
+            _check_started_by_conflict,
+            "POST",
+            "/check",
+            json=payload,
+            headers=headers,
+            conflict_settles=_names_the_job("check_id"),
+            options=options,
+            floor=ASSESS_TIMEOUT,
+        )
+        if isinstance(body, Check):
+            return body
+        with _carrying_key(job_key, unreadable=True):
+            return Check.model_validate(body, context=self._results)
+
+    def get_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Check:
+        """Read a check (``GET /checks/{check_id}``)."""
+        options = _call_options(timeout, max_retries, extra_headers, "get_check()")
+        cid = _segment(check_id, "get_check() needs a check_id.", "check_id")
+        return Check.model_validate(self._request("GET", f"/checks/{cid}", options=options), context=self._results)
+
+    def cancel_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Check:
+        """Stop an in-flight check (``POST /checks/{check_id}/cancel``)."""
+        options = _call_options(timeout, max_retries, extra_headers, "cancel_check()")
+        cid = _segment(check_id, "cancel_check() needs a check_id.", "check_id")
+        path = f"/checks/{cid}/cancel"
+        body = self._request("POST", path, options=options)
+        if not _is_check_body(body, check_id):
+            raise _unexpected_answer("POST", path, body)
+        return Check.model_validate(body, context=self._results)
+
+    def check_and_wait(
+        self,
+        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        *,
+        timeout: float = 600.0,
+        on_update: Callable[[Check], None] | None = None,
+        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        verifier: VerifierKind | str = "fact",
+        depth: Literal["quick", "deep"] | str | None = None,
+        suggest_rewrite: bool = False,
+        supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        language: str = "",
+        visibility: str = "",
+        webhook_url: str | None = None,
+        wait: bool | None = None,
+        idempotency_key: str | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        idempotency: bool = True,
+    ) -> Check:
+        """Submit a check via ``check(...)`` and, if queued or running, poll
+        ``GET /checks/{check_id}`` until it completes."""
+        timeout = _wait_budget(timeout, 600.0, "check_and_wait()")
+        options = _call_options(None, max_retries, extra_headers, "check_and_wait()")
+        key = _job_key(idempotency_key, idempotency)
+        with _carrying_key(key):
+            call_kw: dict[str, Any] = {}
+            if supplied_sources is not None:
+                call_kw["supplied_sources"] = supplied_sources
+            started = self.check(
+                statement,
+                items=items,
+                statements=statements,
+                verifier=verifier,
+                depth=depth,
+                suggest_rewrite=suggest_rewrite,
+                language=language,
+                visibility=visibility,
+                webhook_url=webhook_url,
+                wait=wait,
+                idempotency_key=key,
+                **_given(options),
+                **_no_key(key is not None),
+                **call_kw,
+            )
+            if started.status == "completed":
+                return started
+            if started.status in ("failed", "cancelled"):
+                raise _check_failed(started)
+            logger.info("Submitted check: %s", started.check_id)
+            return self._wait_check(
+                started.check_id, timeout=timeout, on_update=on_update, extra_headers=dict(options.headers)
+            )
+
+    def _wait_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float,
+        on_update: Callable[[Check], None] | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Check:
+        """The poll loop behind ``check_and_wait``."""
+        path, parse, timed_out = _check_job(check_id, timeout, self._results)
+        return self._wait_job(
+            path,
+            timeout=timeout,
+            on_update=on_update,
+            parse=parse,
+            failed=_check_failed,
+            timed_out=timed_out,
+            options=_call_options(None, None, extra_headers, "check_and_wait()"),
+        )
 
     def _wait_citecheck(
         self,

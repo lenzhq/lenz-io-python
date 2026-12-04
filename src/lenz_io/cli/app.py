@@ -66,6 +66,7 @@ def _main(
 
 
 app.command("extract")(commands.extract)
+app.command("check")(commands.check)
 app.command("assess")(commands.assess)
 app.command("verify")(verify_mod.verify)
 app.command("review")(review_mod.review)

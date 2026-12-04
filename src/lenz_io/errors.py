@@ -30,7 +30,7 @@ from typing_extensions import deprecated
 if TYPE_CHECKING:
     from pydantic import ValidationError
 
-    from .models import Citecheck, ReviewFull
+    from .models import Check, Citecheck, ReviewFull
 
 
 class ResponseHeaders(Mapping[str, str]):
@@ -699,6 +699,32 @@ class CitecheckFailed(LenzPipelineError):
     citecheck: Citecheck | None = None
 
 
+class CheckTimeout(LenzTimeoutError):
+    """``check_and_wait`` reached its ``timeout`` before the check ended.
+
+    The check keeps running server-side. ``check_id`` resumes it
+    (``client.get_check(check_id)``), and ``partial`` is the last body
+    read, or ``None`` when no read succeeded.
+    """
+
+    check_id: str = ""
+    partial: Check | None = None
+
+
+class CheckFailed(LenzPipelineError):
+    """A check ended ``failed`` or ``cancelled``.
+
+    ``error_code`` is ``check.failure.failure_reason`` (an open set),
+    ``hint`` the server's one sentence on what to do next, ``retryable``
+    whether resending the same request can help, and ``check`` the final
+    body. A subclass of :class:`LenzPipelineError`.
+    """
+
+    check_id: str = ""
+    error_code: str = ""
+    check: Check | None = None
+
+
 class LenzWebhookSignatureError(LenzError):
     """``LenzWebhooks.parse`` rejected a payload.
 
@@ -825,6 +851,8 @@ ReviewFailedError = ReviewFailed
 ReviewTimeoutError = ReviewTimeout
 CitecheckFailedError = CitecheckFailed
 CitecheckTimeoutError = CitecheckTimeout
+CheckFailedError = CheckFailed
+CheckTimeoutError = CheckTimeout
 
 
 # ── Mapping table ────────────────────────────────────────────────────────
@@ -1419,6 +1447,10 @@ __all__ = [
     "NO_RETRY_429_CODES",
     "UPSTREAM_503_CODES",
     "USAGE_ERROR_CODES",
+    "CheckFailed",
+    "CheckFailedError",
+    "CheckTimeout",
+    "CheckTimeoutError",
     "CitecheckFailed",
     "CitecheckFailedError",
     "CitecheckTimeout",

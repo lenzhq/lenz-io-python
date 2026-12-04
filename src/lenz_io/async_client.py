@@ -84,9 +84,13 @@ from ._core import (
     _CallOptions,
     _carrying_key,
     _check_assess_forms,
+    _check_failed,
+    _check_job,
     _check_legacy_aliases,
     _check_page_size,
+    _check_payload,
     _check_served_version,
+    _check_started_by_conflict,
     _check_user_agent,
     _citecheck_failed,
     _citecheck_job,
@@ -102,6 +106,7 @@ from ._core import (
     _first_page,
     _given,
     _is_cancel_body,
+    _is_check_body,
     _is_citecheck_body,
     _is_full_review_body,
     _job_key,
@@ -150,9 +155,11 @@ from .models import (
     BatchItemResult,
     CancelResult,
     Certificate,
+    Check,
     Citecheck,
     CitecheckStarted,
     ExtractedClaims,
+    ExtractedStatement,
     Progress,
     ReviewExport,
     ReviewExportFormat,
@@ -170,6 +177,7 @@ from .models import (
     VerificationList,
     VerificationListItem,
     VerificationResult,
+    VerifierKind,
 )
 
 logger = logging.getLogger("lenz_io")
@@ -187,8 +195,8 @@ _ABORT_CANCEL_BUDGET = 5.0
 #: ``AsyncLenz`` or a subclass, for ``with_options``' return type.
 _Client = TypeVar("_Client", bound="AsyncLenz")
 
-#: An async job the poll loop waits on: a review or a citation check.
-_Job = TypeVar("_Job", ReviewFull, Citecheck)
+#: An async job the poll loop waits on: a review, a citation check, or a check.
+_Job = TypeVar("_Job", ReviewFull, Citecheck, Check)
 
 
 async def _invoke(callback: Callable[..., Any], *args: Any) -> None:
@@ -2182,6 +2190,191 @@ class AsyncLenz:
                 cancel_on_abort=cancel_on_abort,
             )
 
+    # ── /check: unified statement verifier ──
+
+    async def check(
+        self,
+        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        *,
+        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        verifier: VerifierKind | str = "fact",
+        depth: Literal["quick", "deep"] | str | None = None,
+        suggest_rewrite: bool = False,
+        supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        language: str = "",
+        visibility: str = "",
+        webhook_url: str | None = None,
+        wait: bool | None = None,
+        idempotency_key: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        idempotency: bool = True,
+    ) -> Check:
+        """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
+        1 to 20 structured statements and return unified ``findings[]``.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "check()")
+        payload = _check_payload(
+            statement=statement,
+            items=items,
+            statements=statements,
+            verifier=verifier,
+            depth=depth,
+            suggest_rewrite=suggest_rewrite,
+            supplied_sources=supplied_sources,
+            language=language,
+            visibility=visibility,
+            webhook_url=webhook_url,
+            wait=wait,
+        )
+        job_key = _job_key(idempotency_key, idempotency)
+        headers = _key_header(job_key)
+        body = await self._recovering(
+            _check_started_by_conflict,
+            "POST",
+            "/check",
+            json=payload,
+            headers=headers,
+            conflict_settles=_names_the_job("check_id"),
+            options=options,
+            floor=ASSESS_TIMEOUT,
+        )
+        if isinstance(body, Check):
+            return body
+        with _carrying_key(job_key, unreadable=True):
+            return Check.model_validate(body, context=self._results)
+
+    async def get_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Check:
+        """Read a check (``GET /checks/{check_id}``)."""
+        options = _call_options(timeout, max_retries, extra_headers, "get_check()")
+        cid = _segment(check_id, "get_check() needs a check_id.", "check_id")
+        return Check.model_validate(
+            await self._request("GET", f"/checks/{cid}", options=options), context=self._results
+        )
+
+    async def cancel_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Check:
+        """Stop an in-flight check (``POST /checks/{check_id}/cancel``)."""
+        options = _call_options(timeout, max_retries, extra_headers, "cancel_check()")
+        cid = _segment(check_id, "cancel_check() needs a check_id.", "check_id")
+        path = f"/checks/{cid}/cancel"
+        body = await self._request("POST", path, options=options)
+        if not _is_check_body(body, check_id):
+            raise _unexpected_answer("POST", path, body)
+        return Check.model_validate(body, context=self._results)
+
+    async def check_and_wait(
+        self,
+        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        *,
+        timeout: float = 600.0,
+        on_update: Callable[[Check], Awaitable[object] | None] | None = None,
+        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        verifier: VerifierKind | str = "fact",
+        depth: Literal["quick", "deep"] | str | None = None,
+        suggest_rewrite: bool = False,
+        supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        language: str = "",
+        visibility: str = "",
+        webhook_url: str | None = None,
+        wait: bool | None = None,
+        idempotency_key: str | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        cancel_on_abort: bool = False,
+        idempotency: bool = True,
+    ) -> Check:
+        """Submit a check via ``check(...)`` and, if queued or running, poll
+        ``GET /checks/{check_id}`` until it completes.
+
+        ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
+        the poll continues.
+
+        ``cancel_on_abort`` (default ``False``, async only): when the task awaiting this call is
+        cancelled after the check exists, also stop it on the server: one ``cancel_check(check_id)``
+        request, no retry, all within 5 seconds, and then the ``CancelledError`` is re-raised
+        unchanged. A cancelled check refunds what it had not delivered; what it delivered is
+        charged. A cancel that fails, or that loses the race to the end of the check (it then
+        answers with the finished result, charged as usual), is logged at WARNING with the check id.
+        A cancellation from outside counts (a client that disconnected, ``asyncio.timeout`` or
+        ``asyncio.wait_for``, which may then overrun by up to those 5 seconds); this call's own
+        ``timeout`` running out does not, and never stops the check. Without the flag a cancelled
+        await only stops waiting: the check keeps running and is charged as usual.
+        """
+        timeout = _wait_budget(timeout, 600.0, "check_and_wait()")
+        options = _call_options(None, max_retries, extra_headers, "check_and_wait()")
+        key = _job_key(idempotency_key, idempotency)
+        with _carrying_key(key):
+            call_kw: dict[str, Any] = {}
+            if supplied_sources is not None:
+                call_kw["supplied_sources"] = supplied_sources
+            started = await self.check(
+                statement,
+                items=items,
+                statements=statements,
+                verifier=verifier,
+                depth=depth,
+                suggest_rewrite=suggest_rewrite,
+                language=language,
+                visibility=visibility,
+                webhook_url=webhook_url,
+                wait=wait,
+                idempotency_key=key,
+                **_given(options),
+                **_no_key(key is not None),
+                **call_kw,
+            )
+            if started.status == "completed":
+                return started
+            if started.status in ("failed", "cancelled"):
+                raise _check_failed(started)
+            logger.info("Submitted check: %s", started.check_id)
+            return await self._wait_check(
+                started.check_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                cancel_on_abort=cancel_on_abort,
+            )
+
+    async def _wait_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float,
+        on_update: Callable[[Check], Awaitable[object] | None] | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        cancel_on_abort: bool = False,
+    ) -> Check:
+        """The poll loop behind ``check_and_wait``."""
+        path, parse, timed_out = _check_job(check_id, timeout, self._results)
+        return await self._wait_job(
+            path,
+            timeout=timeout,
+            on_update=on_update,
+            parse=parse,
+            failed=_check_failed,
+            timed_out=timed_out,
+            options=_call_options(None, None, extra_headers, "check_and_wait()"),
+            abort=("check", check_id) if cancel_on_abort else None,
+        )
+
     async def _wait_citecheck(
         self,
         citecheck_id: str,
@@ -2236,7 +2429,7 @@ class AsyncLenz:
         failed: Callable[[_Job], Exception],
         timed_out: Callable[[_Job | None], Exception],
         options: _CallOptions = _NO_OPTIONS,
-        abort: tuple[Literal["review", "citecheck"], str] | None = None,
+        abort: tuple[Literal["review", "citecheck", "check"], str] | None = None,
     ) -> _Job:
         """The poll loop behind every ``*_and_wait`` of an async job (a review,
         a citation check).
@@ -2390,7 +2583,7 @@ class AsyncLenz:
                 break
             await _sleep(sleep_for)
 
-    async def _abort(self, kind: Literal["task", "review", "citecheck"], ids: list[str]) -> None:
+    async def _abort(self, kind: Literal["task", "review", "citecheck", "check"], ids: list[str]) -> None:
         """``cancel_on_abort``, from a wait whose task is being cancelled:
         stop ``ids`` on the server, best effort, then return (the caller
         re-raises its ``CancelledError``, unchanged).
@@ -2426,7 +2619,7 @@ class AsyncLenz:
         elif cleanup.exception() is not None:
             logger.warning("cancel_on_abort: the cleanup failed (%s)", type(cleanup.exception()).__name__)
 
-    async def _cancel_jobs(self, kind: Literal["task", "review", "citecheck"], job_ids: list[str]) -> None:
+    async def _cancel_jobs(self, kind: Literal["task", "review", "citecheck", "check"], job_ids: list[str]) -> None:
         """One cancel request per job, sent together, each on its own (one
         failing never stops the others), no retry, all within
         ``_ABORT_CANCEL_BUDGET`` seconds. A job that may still finish and be
@@ -2441,6 +2634,9 @@ class AsyncLenz:
                 elif kind == "review":
                     review = await self.cancel_review(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                     stopped, status = review.status == "cancelled", review.status
+                elif kind == "check":
+                    chk = await self.cancel_check(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
+                    stopped, status = chk.status == "cancelled", chk.status
                 else:
                     check = await self.cancel_citecheck(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                     stopped, status = check.status == "cancelled", check.status

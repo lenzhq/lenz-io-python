@@ -39,12 +39,12 @@ from .errors import (
     LenzNotFoundError,
     LenzRateLimitError,
 )
-from .models import Citecheck, Progress, ReviewFull, TaskStatus, _no_result
+from .models import Check, Citecheck, Progress, ReviewFull, TaskStatus, _no_result
 
 logger = logging.getLogger("lenz_io")
 
-#: An async job the poll loop waits on: a review or a citation check.
-_Job = TypeVar("_Job", ReviewFull, Citecheck)
+#: An async job the poll loop waits on: a review, a citation check, or a check.
+_Job = TypeVar("_Job", ReviewFull, Citecheck, Check)
 
 
 def _never_sendable(exc: Exception) -> bool:
@@ -74,9 +74,9 @@ def _unreadable_end(exc: Exception, terminal: tuple[str, ...], job: tuple[str, s
 
 def _job_of(path: str) -> tuple[str, str] | None:
     """``(id field, id)`` of the job a poll path names (``/reviews/<id>``,
-    ``/citechecks/<id>``)."""
+    ``/citechecks/<id>``, ``/checks/<id>``)."""
     kind, _, segment = path.strip("/").partition("/")
-    field = {"reviews": "review_id", "citechecks": "citecheck_id"}.get(kind)
+    field = {"reviews": "review_id", "citechecks": "citecheck_id", "checks": "check_id"}.get(kind)
     return (field, unquote(segment)) if field else None
 
 

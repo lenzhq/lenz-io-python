@@ -127,6 +127,16 @@ ADDENDA = {
             job_id="citecheck id",
         ),
     ],
+    ("AsyncLenz", "check_and_wait"): [
+        _CALLBACK.format(name="on_update"),
+        _ABORT.format(
+            job="check",
+            cancel="cancel_check(check_id)",
+            per="",
+            charge=_JOB_CHARGE.format(job="check"),
+            job_id="check id",
+        ),
+    ],
     ("AsyncLenz", None): [
         "The asyncio client: every method of :class:`lenz_io.Lenz`, with the same parameters, defaults and "
         "results, as a coroutine. Use it as ``async with AsyncLenz() as client:`` or close it with "

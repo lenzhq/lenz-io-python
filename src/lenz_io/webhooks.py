@@ -40,6 +40,7 @@ from pydantic import ValidationError
 from .errors import LenzUsageError, LenzWebhookSignatureError
 from .models import (
     CandidateClaim,
+    Check,
     Citecheck,
     FailureBlock,
     ReviewFull,
@@ -388,6 +389,25 @@ class CitecheckEvent(WebhookEvent):
     citecheck: Citecheck | None = None
 
 
+@dataclass
+class CheckWebhookPayload(WebhookEvent):
+    """``event=check.completed``, ``check.failed`` or ``check.cancelled`` —
+    a check ended.
+
+    ``check`` is the final check (the same body ``get_check`` returns),
+    or ``None`` if it could not be parsed (``raw["check"]`` still has it).
+    Deduplicate on ``event_id``. ``task_id`` reads ``check_id`` when the
+    payload carries no ``task_id``.
+    """
+
+    event_id: str = ""
+    check_id: str = ""
+    check: Check | None = None
+
+
+CheckEvent = CheckWebhookPayload
+
+
 #: The original ``verification.completed`` ``result``: every key, in order,
 #: with the value it took when the verification left it out. A newer payload
 #: sends only the keys it has.
@@ -586,6 +606,27 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             citecheck_id=str(payload.get("citecheck_id") or ""),
             citecheck=check,
         )
+    if event in ("check.completed", "check.failed", "check.cancelled"):
+        body = payload.get("check")
+        try:
+            check_obj = Check.model_validate(body) if isinstance(body, dict) else None
+        except ValueError:
+            check_obj = None
+        nested_id = check_obj.check_id if check_obj is not None else ""
+        resolved_check_id = str(payload.get("check_id") or nested_id or "")
+        return CheckWebhookPayload(
+            event=event,
+            task_id=task_id if "task_id" in raw else resolved_check_id,
+            attempt=attempt,
+            delivered_at=delivered_at,
+            verification_id=verification_id,
+            batch_id=batch_id,
+            status=status,
+            raw=raw,
+            event_id=str(payload.get("event_id") or ""),
+            check_id=resolved_check_id,
+            check=check_obj,
+        )
     # Unknown event type — return generic. Future-compatible: ignore events
     # you do not handle rather than failing the delivery.
     return WebhookEvent(
@@ -738,6 +779,8 @@ class LenzWebhooks:
 
 __all__ = [
     "SIGNATURE_HEADER",
+    "CheckEvent",
+    "CheckWebhookPayload",
     "CitecheckEvent",
     "LenzWebhooks",
     "ReviewEvent",

@@ -5,18 +5,17 @@ release workflow invokes `pytest -m smoke` with `LENZ_E2E_KEY` set; tests
 are skipped if the env var is absent.
 
 These exercise the SDK against the live API:
-  1. ``extract`` — free, parses identified_claims
-  2. ``assess`` — fast 3-model verdict, returns flat claim entries
-  3. ``verify_and_wait`` — the quickstart claim at ``depth="low"``, the
-     cheap run (~60s); a cache hit is a bonus, never assumed
-  4. ``cancel`` — a ``depth="low"`` run stopped right after it starts
-  5. request options — ``with_options`` and a per-call ``timeout`` on ``assess``
+  1. ``extract`` — free, parses ``statements[]``
+  2. ``check(verifier="fact", depth="quick")`` — fast 3-model verdict, returns ``findings[]``
+  3. ``check_and_wait(verifier="fact", depth="deep")`` — full multi-model verification pipeline
+  4. ``cancel_check`` — a ``depth="deep"`` check stopped right after it starts
+  5. request options — ``with_options`` and a per-call ``timeout`` on ``check``
 
 Plus webhook signature roundtrip + ``/me/usage`` shape.
 
 Tests are intentionally minimal to keep release smoke short (~1 min, 3 at
 worst) and deterministic. The full SDK behavior matrix lives in
-test_client.py.
+test_client.py and test_findings_and_check.py.
 """
 
 from __future__ import annotations
@@ -28,7 +27,7 @@ import os
 
 import pytest
 
-from lenz_io import Lenz, LenzPipelineError, LenzWebhooks, verify_signature
+from lenz_io import Lenz, LenzWebhooks, verify_signature
 
 pytestmark = pytest.mark.smoke
 
@@ -47,58 +46,65 @@ def smoke_client():
         yield c
 
 
-def test_quickstart_claim_verifies_at_low_depth(smoke_client):
-    """The README quickstart claim through a real ``/verify`` run.
+def test_quickstart_claim_checks_at_deep_depth(smoke_client):
+    """The quickstart statement through a real ``/check`` deep run."""
+    res = smoke_client.check_and_wait(
+        verifier="fact",
+        depth="deep",
+        items=[{"statement": "Sharks don't get cancer"}],
+        timeout=180,
+    )
+    assert res.findings, "check_and_wait returned zero findings"
+    assert res.findings[0].verdict
 
-    The API's verdict cache lasts an hour, so this is usually a fresh
-    pipeline run: ``depth="low"`` keeps it cheap and short (~60s). The
-    150s budget covers a slow run; a cache hit inside the hour is a bonus.
+
+def test_a_check_can_be_cancelled(smoke_client):
+    """``cancel_check`` answers 200 whatever the state of the run: stopped by
+    this call, or already ended. Neither is an error, so the test cannot be flaky.
     """
-    v = smoke_client.verify_and_wait(claim="Sharks don't get cancer", depth="low", timeout=150)
-    assert v.verdict  # any non-empty verdict string
-
-
-def test_a_run_can_be_cancelled(smoke_client):
-    """``cancel`` answers 200 whatever the state of the run: stopped by this
-    call, or already ended. Neither is an error, so the test cannot be flaky.
-
-    A cancelled verification is not charged. A run the API answers from its
-    cache still goes through the pipeline, so the cancel may stop it or find
-    it already completed; either branch passes. Not the quickstart claim, so
-    a cache hit is less likely."""
-    started = smoke_client.verify(claim="The Eiffel Tower is in Paris", depth="low")
-    result = smoke_client.cancel(started.task_id)
-    assert result.task_id == started.task_id
-    if result.cancelled:
-        assert result.status == "cancelled"
-        # Safe to repeat: still cancelled, and a wait ends on it at once.
-        again = smoke_client.cancel(started.task_id)
-        assert (again.cancelled, again.status) == (True, "cancelled")
-        with pytest.raises(LenzPipelineError) as raised:
-            smoke_client.wait(started.task_id, timeout=30)
-        assert raised.value.failure_class == "cancelled"
+    started = smoke_client.check(
+        verifier="fact",
+        depth="deep",
+        items=[{"statement": "The Eiffel Tower is in Paris"}],
+    )
+    assert started.check_id
+    if started.status == "completed":
+        assert started.findings and started.findings[0].verdict
+        return
+    result = smoke_client.cancel_check(started.check_id)
+    assert result.check_id == started.check_id
+    if result.status == "cancelled":
+        again = smoke_client.cancel_check(started.check_id)
+        assert (again.check_id, again.status) == (started.check_id, "cancelled")
     else:
-        # It finished first; nothing was left to stop.
         assert result.status in ("completed", "failed")
 
 
-def test_assess_returns_typed_claims(smoke_client):
-    """``/assess`` is sync, ~15s. Returns one entry per identified claim."""
-    out = smoke_client.assess(text="Sharks don't get cancer")
-    assert out.claims, "assess returned zero claims"
-    first = out.claims[0]
-    assert first.claim
+def test_quick_check_returns_typed_findings(smoke_client):
+    """``/check`` with ``verifier="fact", depth="quick"`` is sync (~15s) and returns ``findings[]``."""
+    out = smoke_client.check(
+        verifier="fact",
+        depth="quick",
+        items=[{"statement": "Sharks don't get cancer"}],
+    )
+    assert out.findings, "check returned zero findings"
+    first = out.findings[0]
+    assert first.statement
     assert first.verdict
     assert first.confidence in ("high", "medium", "low")
 
 
 def test_request_options_reach_the_live_api(smoke_client):
     """The request options on a real call: a copy with its own retries and an
-    extra header, and a per-call timeout (the same claim as above, so the
-    API's cache usually answers it)."""
+    extra header, and a per-call timeout."""
     copy = smoke_client.with_options(max_retries=1, extra_headers={"X-Smoke-Check": "request-options"})
-    out = copy.assess(claim="Sharks don't get cancer", timeout=120)
-    assert out.claims and out.claims[0].verdict
+    out = copy.check(
+        verifier="fact",
+        depth="quick",
+        items=[{"statement": "Sharks don't get cancer"}],
+        timeout=120,
+    )
+    assert out.findings and out.findings[0].verdict
 
 
 def test_webhook_signature_roundtrip():
@@ -115,27 +121,19 @@ def test_webhook_signature_roundtrip():
 
 def test_me_usage_returns_populated_structure(smoke_client):
     u = smoke_client.usage()
-    # We don't assert exact values; just the balance + projection shape.
     assert isinstance(u.plan, str)
     assert isinstance(u.credits.remaining, int)
-    assert u.costs["verify"] > 0  # the price list is populated
+    assert u.costs["verify"] > 0
     for cap in (u.verify, u.ask, u.assess):
         assert isinstance(cap.quota_remaining, int)
         assert isinstance(cap.remaining, int)
         assert isinstance(cap.bonus, int)
-    # assess is the unit, so its block counts the whole pool one-for-one.
     assert u.assess.remaining == u.credits.remaining // u.costs["assess"]
     assert isinstance(u.extract.daily_limit, int)
 
 
-def test_extract_returns_parseable_claims(smoke_client):
-    """``/extract`` is free; just verify the SDK parses the response cleanly
-    and surfaces at least one usable claim.
-
-    Framing may set ``claim`` (single cohesive claim) OR
-    ``identified_claims`` (multiple distinct claims). Either is success;
-    the LLM picks based on the input's coherence.
-    """
+def test_extract_returns_parseable_statements(smoke_client):
+    """``/extract`` is free; verify the SDK parses ``statements[]`` cleanly."""
     brief = (
         "Albert Einstein won the 1921 Nobel Prize in Physics for his theory "
         "of general relativity. He developed the special theory of relativity "
@@ -144,6 +142,4 @@ def test_extract_returns_parseable_claims(smoke_client):
         "Advanced Study."
     )
     out = smoke_client.extract(text=brief)
-    has_atomic = bool(out.claim and out.claim.strip())
-    has_identified = bool(out.identified_claims and all(c.strip() for c in out.identified_claims))
-    assert has_atomic or has_identified, "extract returned neither claim nor identified_claims"
+    assert out.statements and all(s.statement.strip() for s in out.statements), "extract returned no statements"

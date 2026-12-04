@@ -37,6 +37,8 @@ from .errors import (
     MAX_RETRY_AFTER_SLEEP as MAX_RETRY_AFTER_SLEEP,
     NO_RETRY_429_CODES,
     UPSTREAM_503_CODES,
+    CheckFailed,
+    CheckTimeout,
     CitecheckFailed,
     CitecheckTimeout,
     LenzAPIError,
@@ -62,9 +64,11 @@ from .models import (
     LEGACY_ALIASES,
     BatchAccepted,
     BatchItemResult,
+    Check,
     Citecheck,
     CitecheckStarted,
     ExtractedClaims,
+    ExtractedStatement,
     FailureBlock,
     ReviewFull,
     ReviewList,
@@ -787,6 +791,16 @@ def _is_citecheck_body(body: Any, citecheck_id: str) -> bool:
     )
 
 
+def _is_check_body(body: Any, check_id: str) -> bool:
+    """Whether a 200 is this check: its id, a status and (when not queued) the findings list."""
+    return (
+        isinstance(body, dict)
+        and body.get("check_id") == check_id
+        and isinstance(body.get("status"), str)
+        and (body.get("status") == "queued" or body.get("findings") is None or isinstance(body.get("findings"), list))
+    )
+
+
 #: What the original response shape said of a task cancelled elsewhere, which
 #: the current one states as the status ``cancelled`` and no failure block.
 _CANCELLED_FAILURE = {
@@ -797,12 +811,32 @@ _CANCELLED_FAILURE = {
 }
 
 
-def _failure_of(job: Citecheck | ReviewFull) -> FailureBlock | None:
+def _failure_of(job: Check | Citecheck | ReviewFull) -> FailureBlock | None:
     """Why a job ended without a result: its failure block, or the cancelled
     one for a job cancelled elsewhere."""
     if job.failure is None and job.status == "cancelled":
         return FailureBlock.model_validate(_CANCELLED_FAILURE)
     return job.failure
+
+
+def _check_failed(check: Check) -> CheckFailed:
+    failure = _failure_of(_legacy_view(check))
+    reason = (failure.failure_reason or failure.code if failure else None) or ""
+    hint = (failure.hint if failure else None) or ""
+    retryable = failure.retryable if failure is not None and isinstance(failure.retryable, bool) else None
+    return CheckFailed(
+        message=f"Check failed: {reason or 'the server sent no failure block'}",
+        cause=hint or reason or "No failure block on the failed check.",
+        fix=hint or ("Retry the same request after a short wait." if retryable else "Check the request and resubmit."),
+        doc_url=(failure.docs_url if failure else "") or "https://lenz.io/docs/errors",
+        check_id=check.check_id,
+        error_code=reason,
+        failure_reason=reason,
+        failure_class=(failure.failure_class if failure else "") or "",
+        retryable=retryable,
+        hint=hint,
+        check=check,
+    )
 
 
 def _citecheck_failed(check: Citecheck) -> CitecheckFailed:
@@ -1447,6 +1481,108 @@ def _citecheck_payload(
     return payload
 
 
+def _check_item_body(item: Any, index: int, param: str) -> dict[str, Any]:
+    if isinstance(item, str):
+        if _blank(item):
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return {"statement": item}
+    if isinstance(item, ExtractedStatement):
+        dumped: dict[str, Any] = {"statement": item.statement}
+        if item.positions is not None:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if _blank(dumped["statement"]):
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, Mapping):
+        body = dict(item)
+        if "statement" not in body and "claim" in body:
+            body["statement"] = body.pop("claim")
+        stmt = body.get("statement")
+        if not isinstance(stmt, str) or _blank(stmt):
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return body
+    raise LenzUsageError(
+        f"{param}[{index}] must be a string or dict (got {type(item).__name__}).",
+        code="invalid_argument",
+        param=f"{param}[{index}]",
+    )
+
+
+def _check_payload(
+    *,
+    statement: Any = None,
+    items: Sequence[Any] | None = None,
+    statements: Sequence[Any] | None = None,
+    verifier: str = "fact",
+    depth: str | None = None,
+    suggest_rewrite: bool = False,
+    supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+    language: str = "",
+    visibility: str = "",
+    webhook_url: str | None = None,
+    wait: bool | None = None,
+) -> dict[str, Any]:
+    given_forms = sum(x is not None for x in (statement, items, statements))
+    if given_forms > 1:
+        raise LenzUsageError(
+            "check() takes one of items, statements, or statement.",
+            code="conflicting_input",
+            param="items",
+        )
+    raw_items: Sequence[Any]
+    param_name = "items"
+    if items is not None:
+        if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
+            raise LenzUsageError("items must be a list of statements or dicts.", code="invalid_argument", param="items")
+        raw_items = items
+    elif statements is not None:
+        param_name = "statements"
+        if isinstance(statements, (str, bytes)) or not isinstance(statements, Sequence):
+            raise LenzUsageError(
+                "statements must be a list of statements or dicts.", code="invalid_argument", param="statements"
+            )
+        raw_items = statements
+    elif statement is not None:
+        if isinstance(statement, str):
+            if _blank(statement):
+                raise LenzUsageError("statement is required.", code="blank_input", param="statement")
+            raw_items = [{"statement": statement}]
+        elif isinstance(statement, Sequence) and not isinstance(statement, (bytes, bytearray)):
+            raw_items = statement
+        else:
+            raise LenzUsageError(
+                f"statement must be a string or sequence (got {type(statement).__name__}).",
+                code="invalid_argument",
+                param="statement",
+            )
+    else:
+        raise LenzUsageError("items is required.", code="blank_input", param="items")
+
+    if not raw_items:
+        raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
+
+    normalized = [_check_item_body(item, idx, param_name) for idx, item in enumerate(raw_items)]
+    payload: dict[str, Any] = {
+        "verifier": verifier,
+        "items": normalized,
+    }
+    if depth:
+        payload["depth"] = depth
+    if suggest_rewrite:
+        payload["suggest_rewrite"] = True
+    if supplied_sources is not None:
+        payload["supplied_sources"] = _supplied_sources_body(supplied_sources)
+    if language:
+        payload["language"] = language
+    if visibility:
+        payload["visibility"] = visibility
+    if webhook_url is not None:
+        payload["webhook_url"] = webhook_url
+    if wait is not None:
+        payload["wait"] = bool(wait)
+    return payload
+
+
 def _no_key(idempotency: bool) -> dict[str, Any]:
     """``idempotency=False`` as a keyword for ``review`` / ``citecheck`` from
     their wait helpers, only when given: an override with the 3.1 signature
@@ -1508,7 +1644,20 @@ def _citecheck_started_by_conflict(exc: LenzError) -> CitecheckStarted | None:
     return None
 
 
-def _settled_by(started: ReviewStarted | CitecheckStarted, exc: LenzError, conflict: dict[str, Any]) -> None:
+def _check_started_by_conflict(exc: LenzError) -> Check | None:
+    """A retried submit (same key) that lands while the first attempt's
+    check is still being created answers 409 naming that check: it exists,
+    so this call started it."""
+    conflict = exc.body if isinstance(exc.body, dict) else {}
+    existing = conflict.get("check_id")
+    if exc.status_code == 409 and exc.code == "idempotency_conflict" and isinstance(existing, str) and existing:
+        check = Check(check_id=existing, status="queued")
+        _settled_by(check, exc, conflict)
+        return check
+    return None
+
+
+def _settled_by(started: ReviewStarted | CitecheckStarted | Check, exc: LenzError, conflict: dict[str, Any]) -> None:
     """``started`` as the 409 that settled the call: its ``raw`` is that
     answer's body, ``http_status`` 409, ``headers`` its headers, and
     ``settled_by_conflict`` ``True``."""
@@ -2113,5 +2262,27 @@ def _citecheck_job(
         lambda body: (
             Citecheck.model_validate(body, context=context) if _is_citecheck_body(body, citecheck_id) else None
         ),
+        timed_out,
+    )
+
+
+def _check_job(
+    check_id: str, timeout: float, context: dict[str, Any] | None = None
+) -> tuple[str, Callable[[Any], Check | None], Callable[[Check | None], Exception]]:
+    """The poll path, body reader and timeout error of a check wait."""
+
+    def timed_out(last: Check | None) -> Exception:
+        return CheckTimeout(
+            message=f"check_and_wait timed out after {timeout}s",
+            cause="The check is still running server-side.",
+            fix=f"Read it later with client.get_check('{check_id}').",
+            doc_url="https://lenz.io/docs/quickstart",
+            check_id=check_id,
+            partial=last,
+        )
+
+    return (
+        f"/checks/{_segment(check_id, '_wait_check() needs a check_id.', 'check_id')}",
+        lambda body: Check.model_validate(body, context=context) if _is_check_body(body, check_id) else None,
         timed_out,
     )
