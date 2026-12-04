@@ -3,22 +3,18 @@
 The inverse of test_cli.py: instead of mocking the SDK, this drives the real
 ``lenz`` binary as a subprocess against the live API. It's the only layer that
 catches *contract drift* — that the server still produces the shapes our mocked
-unit tests assume (the class of bug behind the `select` 422).
+unit tests assume.
 
 Tagged ``smoke`` (like test_smoke_staging.py) so it's excluded from the normal
 suite; run on demand / in the release workflow:
 
     LENZ_E2E_KEY=lenz_... pytest -m smoke
 
-Skipped if no key is set. Token-minimizing, mirroring the SDK smoke:
-  - ``verify`` runs the quickstart claim at ``--depth low``, the cheap run
-    (~60s). The API's verdict cache lasts an hour, so a hit (for example
-    from the SDK smoke just before) is a bonus, never assumed.
-  - ``assess`` reuses the same claim (sync, ~15s).
-  - ``extract`` is free (no credit charge).
-  - ``--version`` needs no API call at all.
-  - No live ``ask`` (it would burn a fresh exchange) — its thin CLI layer is
-    covered by mocks in test_cli.py and manual QA.
+Skipped if no key is set. Exercises:
+  - ``check --depth deep`` on the quickstart statement
+  - ``check`` (default ``--verifier fact --depth quick``) on the same statement
+  - ``extract`` (free, returns ``statements[]``)
+  - ``--version`` (needs no API call)
 """
 
 from __future__ import annotations
@@ -33,9 +29,7 @@ import pytest
 
 pytestmark = pytest.mark.smoke
 
-# The console script installed next to this venv's python (pip install -e .[cli]).
 _LENZ = Path(sys.executable).parent / "lenz"
-# The same quickstart claim the SDK smoke uses.
 SMOKE_CLAIM = "Sharks don't get cancer"
 
 
@@ -53,7 +47,7 @@ def _require_key_and_binary():
 
 def _run(*args: str, timeout: float = 90.0) -> subprocess.CompletedProcess[str]:
     """Run the real `lenz` binary with the key injected via env."""
-    env = {**os.environ, "LENZ_API_KEY": _key()}  # LENZ_BASE_URL passes through for staging
+    env = {**os.environ, "LENZ_API_KEY": _key()}
     return subprocess.run(
         [str(_LENZ), *args],
         capture_output=True,
@@ -70,32 +64,29 @@ def test_cli_version_runs_without_api():
 
 
 def test_cli_extract_real_contract():
-    """`extract` is free; assert the binary returns a parseable claim payload."""
+    """`extract` is free; assert the binary returns a parseable statements payload."""
     proc = _run("extract", "Einstein won the 1921 Nobel Prize for his work on relativity", "--json", timeout=60)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
-    # framing fills `claim` for a single cohesive input and/or
-    # `identified_claims` for a multi-claim input (see ExtractedClaims).
-    assert (data.get("claim") or "").strip() or data.get("identified_claims")
+    assert data.get("statements"), f"extract returned no statements: {data}"
 
 
-def test_cli_assess_real_contract():
-    proc = _run("assess", SMOKE_CLAIM, "--json", timeout=60)
+def test_cli_check_quick_real_contract():
+    proc = _run("check", SMOKE_CLAIM, "--json", timeout=60)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
-    assert data["claims"], "assess returned zero claims"
-    first = data["claims"][0]
+    assert data.get("findings"), "check returned zero findings"
+    first = data["findings"][0]
     assert first["verdict"]
     assert first["confidence"] in ("high", "medium", "low")
 
 
-def test_cli_verify_low_depth_real_contract():
-    """The quickstart claim at ``--depth low`` returns a verdict — exercises
-    submit -> poll -> completed -> render against the real server. The 150s
-    budget covers a fresh run; the subprocess limit sits above it so the CLI's
-    own timeout fires first."""
-    proc = _run("verify", SMOKE_CLAIM, "--json", "--depth", "low", "--timeout", "150", timeout=180)
+def test_cli_check_deep_real_contract():
+    """The quickstart claim at ``--depth deep`` returns a finding with ``fact.verification_id``."""
+    proc = _run("check", SMOKE_CLAIM, "--depth", "deep", "--json", "--timeout", "180", timeout=200)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
-    assert data["verdict"], "verify returned no verdict"
-    assert data["verification_id"], "verify returned no verification_id"
+    assert data.get("findings"), "check --depth deep returned no findings"
+    first = data["findings"][0]
+    assert first["verdict"], "check --depth deep returned no verdict"
+    assert first.get("fact", {}).get("verification_id"), "check --depth deep returned no fact.verification_id"

@@ -21,6 +21,7 @@ from .context import CLIState
 from .errors import CLIError
 from .render import (
     render_assess,
+    render_check,
     render_config,
     render_extract,
     render_task_status,
@@ -140,6 +141,74 @@ def extract(
         with out.working("Extracting claims…"):
             result = client.extract(text=payload, language=(language or "").strip().lower(), focus=focus, locate=locate)
         render_extract(out, result)
+
+    execute(state, needs_key=True, work=work)
+
+
+def check(
+    ctx: typer.Context,
+    statement: list[str] = typer.Argument(  # noqa: B008
+        None,
+        help="Statement(s) to check ('-' or pipe = stdin, up to 20 per call).",
+    ),
+    verifier: str = typer.Option(
+        "fact",
+        "--verifier",
+        help="Verifier to run: fact | citation | math | logic.",
+    ),
+    depth: str = typer.Option(
+        "quick",
+        "--depth",
+        help="Depth for fact checks: quick (1 credit, ~15s) or deep (10 credits, ~90s).",
+    ),
+    url: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--url",
+        help="Cited URL when --verifier citation is used.",
+    ),
+    doi: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--doi",
+        help="Cited DOI when --verifier citation is used.",
+    ),
+    timeout: float = typer.Option(180.0, "--timeout", help="Max seconds to wait."),
+) -> None:
+    """Run a verifier (fact at quick or deep depth, citation, math, or logic) on 1-20 statements."""
+    state: CLIState = ctx.obj
+    out = state.output
+
+    def work(client: Lenz) -> None:
+        raw_items = list(statement or [])
+        if not raw_items:
+            raw_items = [read_text_arg(None)]
+        elif len(raw_items) == 1 and raw_items[0] == "-":
+            raw_items = [read_text_arg("-")]
+        v_norm = verifier.strip().lower()
+        d_norm = depth.strip().lower() if v_norm == "fact" else None
+        items_payload = []
+        for s in raw_items:
+            item_dict: dict[str, str] = {"statement": s}
+            if url:
+                item_dict["url"] = url
+            if doi:
+                item_dict["doi"] = doi
+            items_payload.append(item_dict)
+        with out.working(f"Checking ({v_norm}{', ' + d_norm if d_norm else ''})…"):
+            if v_norm in ("fact", "citation") and (d_norm == "deep" or v_norm == "citation"):
+                result = client.check_and_wait(
+                    verifier=v_norm,
+                    depth=d_norm,
+                    items=items_payload,
+                    timeout=timeout,
+                )
+            else:
+                result = client.check(
+                    verifier=v_norm,
+                    depth=d_norm,
+                    items=items_payload,
+                    timeout=timeout,
+                )
+        render_check(out, result)
 
     execute(state, needs_key=True, work=work)
 

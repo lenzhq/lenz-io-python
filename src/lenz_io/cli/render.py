@@ -21,6 +21,7 @@ from lenz_io.models import (
     Assessment,
     AssessResponse,
     Audit,
+    Check,
     DebateSide,
     ExtractedClaims,
     Source,
@@ -32,13 +33,22 @@ from lenz_io.models import (
 _VERDICT_COLOR = {
     "True": "green",
     "Mostly True": "green",
+    "Accurate": "green",
+    "Mostly accurate": "green",
+    "Supported": "green",
+    "Partly supported": "yellow",
     "Mixed": "yellow",
     "Mostly False": "dark_orange3",
+    "Mostly inaccurate": "dark_orange3",
     "False": "red",
+    "Inaccurate": "red",
+    "Contradicted": "red",
+    "Unsupported": "dark_orange3",
     "Error": "red",
     # No score and no lean either way: neutral, not a colour that reads as a
     # verdict.
     "No Public Record": "grey62",
+    "Not checked": "grey62",
 }
 
 
@@ -189,6 +199,29 @@ def render_assess(out: Output, result: AssessResponse) -> None:
         )
         for other in more:
             out.console.print(f"  • {other}", markup=False, highlight=False)
+
+
+def render_check(out: Output, result: Check) -> None:
+    if out.json_mode:
+        out.emit_json(_model_json(result))
+        return
+    findings = result.findings or []
+    if not findings:
+        out.console.print("[dim]No findings returned.[/dim]")
+        return
+    for f in findings:
+        color = _VERDICT_COLOR.get(f.verdict or "", "white")
+        detail = (
+            f.failure.code if f.status == "failed" and f.failure and f.failure.code else (f.confidence or f.verifier)
+        )
+        stmt = f.statement or ""
+        out.console.print(f"[{color}]{f.verdict or '?'}[/{color}] ({detail}) — {stmt}")
+        if f.rationale:
+            out.console.print(f"    {f.rationale}", markup=False, highlight=False)
+        if f.suggestion and f.suggestion.rewrite:
+            out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
+        if f.fact and f.fact.verification_id:
+            out.console.print(f"    [dim]verification_id: {f.fact.verification_id}[/dim]")
 
 
 def _verdict_header(out: Output, v: Verification) -> None:
