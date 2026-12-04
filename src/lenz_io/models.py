@@ -2868,7 +2868,7 @@ class Suggestion(_Lax):
 class FactFindingDetail(_Lax):
     """Fact-verifier detail block on a ``Finding``."""
 
-    depth: Literal["quick", "deep"] = "quick"
+    depth: str = "quick"
     lenz_score: int | None = None
     previous_verdict: str | None = None
     verification_id: str | None = None
@@ -2922,8 +2922,8 @@ class Finding(_Lax):
     """Unified finding returned in ``review.findings`` and ``check.findings``."""
 
     index: int = 0
-    verifier: VerifierKind = "fact"
-    status: FindingStatus = "pending"
+    verifier: str = "fact"
+    status: str = "pending"
     is_issue: bool = False
     statement: str | None = None
     positions: list[Position] | None = None
@@ -2944,9 +2944,9 @@ class Check(Result):
     ``POST /checks/{check_id}/cancel``."""
 
     check_id: str = ""
-    verifier: VerifierKind = "fact"
-    status: Literal["queued", "running", "completed", "failed", "cancelled"] = "queued"
-    outcome: Literal["clean", "issues_found", "incomplete", "unchecked"] | None = None
+    verifier: str = "fact"
+    status: str = "queued"
+    outcome: str | None = None
     created_at: str = ""
     completed_at: str | None = None
     language: str = "en"

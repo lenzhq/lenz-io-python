@@ -792,12 +792,12 @@ def _is_citecheck_body(body: Any, citecheck_id: str) -> bool:
 
 
 def _is_check_body(body: Any, check_id: str) -> bool:
-    """Whether a 200 is this check: its id, a status and the findings list."""
+    """Whether a 200 is this check: its id, a status and (when not queued) the findings list."""
     return (
         isinstance(body, dict)
         and body.get("check_id") == check_id
         and isinstance(body.get("status"), str)
-        and isinstance(body.get("findings"), list)
+        and (body.get("status") == "queued" or body.get("findings") is None or isinstance(body.get("findings"), list))
     )
 
 
@@ -821,7 +821,7 @@ def _failure_of(job: Check | Citecheck | ReviewFull) -> FailureBlock | None:
 
 def _check_failed(check: Check) -> CheckFailed:
     failure = _failure_of(_legacy_view(check))
-    reason = (failure.failure_reason if failure else None) or ""
+    reason = (failure.failure_reason or failure.code if failure else None) or ""
     hint = (failure.hint if failure else None) or ""
     retryable = failure.retryable if failure is not None and isinstance(failure.retryable, bool) else None
     return CheckFailed(
