@@ -159,6 +159,7 @@ from .models import (
     CheckItemInput,
     Citecheck,
     CitecheckStarted,
+    ClaimLocation,
     ExtractedClaims,
     ExtractedStatement,
     Progress,
@@ -2200,10 +2201,12 @@ class AsyncLenz:
 
     async def check(
         self,
-        statement: str | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
+        statement: str
+        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation]
+        | None = None,
         *,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | str] | None = None,
-        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | str] | None = None,
+        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation] | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,
@@ -2293,12 +2296,14 @@ class AsyncLenz:
 
     async def check_and_wait(
         self,
-        statement: str | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
+        statement: str
+        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation]
+        | None = None,
         *,
         timeout: float = 600.0,
         on_update: Callable[[Check], Awaitable[object] | None] | None = None,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | str] | None = None,
-        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | str] | None = None,
+        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation] | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,

@@ -67,6 +67,7 @@ from .models import (
     Check,
     Citecheck,
     CitecheckStarted,
+    ClaimLocation,
     ExtractedClaims,
     ExtractedStatement,
     FailureBlock,
@@ -1495,14 +1496,23 @@ def _citecheck_payload(
     return payload
 
 
-def _check_item_body(item: Any, index: int, param: str) -> dict[str, Any]:
+def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool = False) -> dict[str, Any]:
     if isinstance(item, str):
         if _blank(item):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return {"statement": item}
     if isinstance(item, ExtractedStatement):
         dumped: dict[str, Any] = {"statement": item.statement}
-        if item.positions is not None:
+        if item.positions is not None and not has_review_id:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if _blank(dumped["statement"]):
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, ClaimLocation):
+        dumped = {"statement": item.claim}
+        if item.index is not None and has_review_id:
+            dumped["review_index"] = item.index
+        if item.positions is not None and not has_review_id:
             dumped["positions"] = [p.model_dump() for p in item.positions]
         if _blank(dumped["statement"]):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
@@ -1584,6 +1594,7 @@ def _check_payload(
                 param="citation_indexes",
             )
         normalized_citation_indexes = []
+        seen_citation_indexes: set[int] = set()
         for idx, val in enumerate(citation_indexes):
             if isinstance(val, bool) or not isinstance(val, int) or val < 0:
                 raise LenzUsageError(
@@ -1591,6 +1602,13 @@ def _check_payload(
                     code="invalid_argument",
                     param=f"citation_indexes[{idx}]",
                 )
+            if val in seen_citation_indexes:
+                raise LenzUsageError(
+                    f"citation_indexes[{idx}] duplicates index {val}.",
+                    code="invalid_argument",
+                    param=f"citation_indexes[{idx}]",
+                )
+            seen_citation_indexes.add(val)
             normalized_citation_indexes.append(val)
         if verifier != "citation" or normalized_review_id is None:
             raise LenzUsageError(
@@ -1606,9 +1624,9 @@ def _check_payload(
             )
 
     normalized_items: list[dict[str, Any]] | None = None
+    param_name = "items"
     if normalized_citation_indexes is None:
         raw_items: Sequence[Any]
-        param_name = "items"
         if items is not None:
             if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
                 raise LenzUsageError(
@@ -1623,6 +1641,7 @@ def _check_payload(
                 )
             raw_items = statements
         elif statement is not None:
+            param_name = "statement"
             if isinstance(statement, str):
                 if _blank(statement):
                     raise LenzUsageError("statement is required.", code="blank_input", param="statement")
@@ -1641,9 +1660,20 @@ def _check_payload(
         if not raw_items:
             raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
 
-        normalized_items = [_check_item_body(item, idx, param_name) for idx, item in enumerate(raw_items)]
+        normalized_items = [
+            _check_item_body(item, idx, param_name, has_review_id=normalized_review_id is not None)
+            for idx, item in enumerate(raw_items)
+        ]
 
-    if normalized_review_id is not None:
+    if normalized_review_id is None:
+        for idx, item_body in enumerate(normalized_items or ()):
+            if item_body.get("review_index") is not None:
+                raise LenzUsageError(
+                    f"{param_name}[{idx}].review_index requires review_id.",
+                    code="invalid_argument",
+                    param=f"{param_name}[{idx}].review_index",
+                )
+    else:
         if context is not None:
             raise LenzUsageError(
                 "When review_id is set, context is inherited from the review.",
@@ -1667,13 +1697,13 @@ def _check_payload(
                 raise LenzUsageError(
                     "When review_id is set, item context is inherited from the review.",
                     code="conflicting_input",
-                    param=f"items[{idx}].context",
+                    param=f"{param_name}[{idx}].context",
                 )
             if item_body.get("positions") is not None:
                 raise LenzUsageError(
                     "When review_id is set, item positions are inherited from the review.",
                     code="conflicting_input",
-                    param=f"items[{idx}].positions",
+                    param=f"{param_name}[{idx}].positions",
                 )
 
     payload: dict[str, Any] = {"verifier": verifier}

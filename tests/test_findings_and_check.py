@@ -543,6 +543,47 @@ def test_check_with_review_id_and_review_index(any_client) -> None:
             }
 
 
+def test_check_with_review_id_and_model_items(any_client) -> None:
+    from lenz_io import MoreClaimLocation, Position
+
+    completed_body = {
+        "check_id": "chk_rev_models",
+        "verifier": "fact",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:00:12Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 2},
+        "findings": [_sample_fact_finding_dict()],
+        "failure": None,
+    }
+    loc = MoreClaimLocation(
+        claim="The EU AI Act took effect in March 2024.",
+        positions=[Position(start=0, end=40, text="The EU AI Act took effect in March 2024.")],
+        index=30,
+    )
+    ext = ExtractedStatement(
+        statement="Water boils at 100 C.",
+        positions=[Position(start=41, end=62, text="Water boils at 100 C.")],
+    )
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        post_route = mock.post("/check").respond(200, json=completed_body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            res = client.check(items=[loc, ext], review_id="rev_parent_1")
+            assert res.check_id == "chk_rev_models"
+            sent = json.loads(post_route.calls.last.request.content)
+            assert sent == {
+                "verifier": "fact",
+                "review_id": "rev_parent_1",
+                "items": [
+                    {"statement": "The EU AI Act took effect in March 2024.", "review_index": 30},
+                    {"statement": "Water boils at 100 C."},
+                ],
+            }
+
+
 def test_check_with_review_id_and_citation_indexes(any_client) -> None:
     completed_body = {
         "check_id": "chk_cit_1",
@@ -560,6 +601,13 @@ def test_check_with_review_id_and_citation_indexes(any_client) -> None:
     with respx.mock(base_url="https://lenz.io/api/v1") as mock:
         post_route = mock.post("/check").respond(200, json=completed_body)
         with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            res_direct = client.check(
+                verifier="citation",
+                review_id="rev_parent_1",
+                citation_indexes=[2, 5],
+            )
+            assert res_direct.check_id == "chk_cit_1"
+
             res = client.check_and_wait(
                 verifier="citation",
                 review_id="rev_parent_1",
@@ -576,13 +624,10 @@ def test_check_with_review_id_and_citation_indexes(any_client) -> None:
 
 def test_check_review_context_validation(any_client) -> None:
     with any_client.make(api_key="lenz_" + "a" * 32) as client:
-        with pytest.raises(LenzUsageError) as exc:
-            client.check("stmt", review_id="   ")
-        assert exc.value.param == "review_id"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check("stmt", review_id="a" * 65)
-        assert exc.value.param == "review_id"
+        for bad_rid in ("   ", "a" * 65, 123):
+            with pytest.raises(LenzUsageError) as exc:
+                client.check("stmt", review_id=bad_rid)  # type: ignore[arg-type]
+            assert exc.value.param == "review_id"
 
         with pytest.raises(LenzUsageError) as exc:
             client.check(verifier="citation", citation_indexes=[0])
@@ -591,6 +636,11 @@ def test_check_review_context_validation(any_client) -> None:
         with pytest.raises(LenzUsageError) as exc:
             client.check(verifier="fact", review_id="rev_1", citation_indexes=[0])
         assert exc.value.param == "citation_indexes"
+
+        for bad_cidx in (5, "12"):
+            with pytest.raises(LenzUsageError) as exc:
+                client.check(verifier="citation", review_id="rev_1", citation_indexes=bad_cidx)  # type: ignore[arg-type]
+            assert exc.value.param == "citation_indexes"
 
         with pytest.raises(LenzUsageError) as exc:
             client.check(verifier="citation", review_id="rev_1", citation_indexes=[])
@@ -609,11 +659,20 @@ def test_check_review_context_validation(any_client) -> None:
         assert exc.value.param == "citation_indexes[0]"
 
         with pytest.raises(LenzUsageError) as exc:
+            client.check(verifier="citation", review_id="rev_1", citation_indexes=[2, 2])
+        assert exc.value.param == "citation_indexes[1]"
+
+        with pytest.raises(LenzUsageError) as exc:
             client.check(items=["stmt"], verifier="citation", review_id="rev_1", citation_indexes=[0])
         assert exc.value.code == "conflicting_input"
 
+        for bad_ridx in (-1, True, "3", 1.0):
+            with pytest.raises(LenzUsageError) as exc:
+                client.check(items=[{"statement": "stmt", "review_index": bad_ridx}], review_id="rev_1")
+            assert exc.value.param == "items[0].review_index"
+
         with pytest.raises(LenzUsageError) as exc:
-            client.check(items=[{"statement": "stmt", "review_index": -1}], review_id="rev_1")
+            client.check(items=[{"statement": "stmt", "review_index": 2}])
         assert exc.value.param == "items[0].review_index"
 
         with pytest.raises(LenzUsageError) as exc:
@@ -629,22 +688,27 @@ def test_check_review_context_validation(any_client) -> None:
         assert exc.value.code == "conflicting_input"
 
         with pytest.raises(LenzUsageError) as exc:
-            client.check(items=[{"statement": "stmt", "context": "ctx"}], review_id="rev_1")
+            client.check(statements=[{"statement": "stmt", "context": "ctx"}], review_id="rev_1")
         assert exc.value.code == "conflicting_input"
+        assert exc.value.param == "statements[0].context"
 
         with pytest.raises(LenzUsageError) as exc:
             client.check(
-                items=[{"statement": "stmt", "positions": [{"start": 0, "end": 4, "text": "stmt"}]}],
+                statements=[{"statement": "stmt", "positions": [{"start": 0, "end": 4, "text": "stmt"}]}],
                 review_id="rev_1",
             )
         assert exc.value.code == "conflicting_input"
+        assert exc.value.param == "statements[0].positions"
 
 
 def test_more_claim_location_parses_index() -> None:
+    import lenz_io
     from lenz_io import CheckItemInput, ClaimLocation, MoreClaimLocation
 
     assert MoreClaimLocation is ClaimLocation
-    assert CheckItemInput is not None
+    assert "CheckItemInput" in lenz_io.__all__
+    assert "MoreClaimLocation" in lenz_io.__all__
+    assert "review_index" in CheckItemInput.__annotations__
     loc = MoreClaimLocation.model_validate(
         {"claim": "Extra statement.", "positions": [{"start": 10, "end": 26, "text": "Extra statement."}], "index": 31}
     )
