@@ -2201,7 +2201,9 @@ class AsyncLenz:
         verifier: VerifierKind | str = "fact",
         depth: Literal["quick", "deep"] | str | None = None,
         suggest_rewrite: bool = False,
+        context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2223,7 +2225,9 @@ class AsyncLenz:
             verifier=verifier,
             depth=depth,
             suggest_rewrite=suggest_rewrite,
+            context=context,
             supplied_sources=supplied_sources,
+            exclude_sources=exclude_sources,
             language=language,
             visibility=visibility,
             webhook_url=webhook_url,
@@ -2289,7 +2293,9 @@ class AsyncLenz:
         verifier: VerifierKind | str = "fact",
         depth: Literal["quick", "deep"] | str | None = None,
         suggest_rewrite: bool = False,
+        context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2322,8 +2328,12 @@ class AsyncLenz:
         key = _job_key(idempotency_key, idempotency)
         with _carrying_key(key):
             call_kw: dict[str, Any] = {}
+            if context is not None:
+                call_kw["context"] = context
             if supplied_sources is not None:
                 call_kw["supplied_sources"] = supplied_sources
+            if exclude_sources is not None:
+                call_kw["exclude_sources"] = exclude_sources
             started = await self.check(
                 statement,
                 items=items,

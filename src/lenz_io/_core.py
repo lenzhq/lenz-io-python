@@ -1516,7 +1516,9 @@ def _check_payload(
     verifier: str = "fact",
     depth: str | None = None,
     suggest_rewrite: bool = False,
+    context: str | None = None,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+    exclude_sources: Sequence[str] | None = None,
     language: str = "",
     visibility: str = "",
     webhook_url: str | None = None,
@@ -1570,8 +1572,18 @@ def _check_payload(
         payload["depth"] = depth
     if suggest_rewrite:
         payload["suggest_rewrite"] = True
+    if context is not None:
+        payload["context"] = context
     if supplied_sources is not None:
         payload["supplied_sources"] = _supplied_sources_body(supplied_sources)
+    if exclude_sources is not None:
+        if isinstance(exclude_sources, (str, bytes)) or not isinstance(exclude_sources, Sequence):
+            raise LenzUsageError(
+                "exclude_sources must be a list of URLs, DOIs, or domains.",
+                code="invalid_argument",
+                param="exclude_sources",
+            )
+        payload["exclude_sources"] = list(exclude_sources)
     if language:
         payload["language"] = language
     if visibility:
