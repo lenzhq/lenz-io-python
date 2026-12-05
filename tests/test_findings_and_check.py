@@ -691,6 +691,91 @@ def test_more_claim_location_parses_index() -> None:
     assert MoreClaimLocation.model_validate({"claim": "Legacy."}).index is None
 
 
+def test_review_unchecked_items_and_check_passthrough(any_client) -> None:
+    import lenz_io
+    from lenz_io import UncheckedItem
+
+    assert "UncheckedItem" in lenz_io.__all__
+    payload = {
+        "review_id": "rev_unc_1",
+        "view": "full",
+        "status": "completed",
+        "outcome": "clean",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:01:00Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "policy": {},
+        "summary": {},
+        "credits": {"charged": 30},
+        "findings": [],
+        "unchecked": [
+            {
+                "verifier": "fact",
+                "index": 30,
+                "statement": "Unchecked fact statement.",
+                "citation": None,
+                "positions": [{"start": 100, "end": 125}],
+            },
+            {
+                "verifier": "citation",
+                "index": 4,
+                "statement": "Unchecked cited sentence.",
+                "citation": "10.1038/nature12373",
+                "positions": [{"start": 130, "end": 155}],
+            },
+        ],
+        "issues": [],
+        "failures": [],
+        "citation_issues": [],
+        "citation_failures": [],
+        "claims": [],
+        "citations": [],
+        "failure": None,
+    }
+    full = ReviewFull.model_validate(payload)
+    assert full.unchecked is not None
+    assert len(full.unchecked) == 2
+    assert isinstance(full.unchecked[0], UncheckedItem)
+    assert full.unchecked[0].verifier == "fact"
+    assert full.unchecked[0].index == 30
+    assert full.unchecked[0].citation is None
+    assert full.unchecked[1].verifier == "citation"
+    assert full.unchecked[1].index == 4
+    assert full.unchecked[1].citation == "10.1038/nature12373"
+
+    completed_body = {
+        "check_id": "chk_unc_1",
+        "verifier": "citation",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-10-12T10:02:00Z",
+        "completed_at": "2026-10-12T10:02:10Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 1},
+        "findings": [_sample_citation_finding_dict()],
+        "failure": None,
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        post_route = mock.post("/check").respond(200, json=completed_body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            res = client.check(items=[full.unchecked[1]], verifier="citation", review_id="rev_unc_1")
+            assert res.check_id == "chk_unc_1"
+            sent = json.loads(post_route.calls.last.request.content)
+            assert sent == {
+                "verifier": "citation",
+                "review_id": "rev_unc_1",
+                "items": [
+                    {
+                        "statement": "Unchecked cited sentence.",
+                        "review_index": 4,
+                        "citation": "10.1038/nature12373",
+                    }
+                ],
+            }
+
+
 @pytest.mark.parametrize("event_name", ["check.completed", "check.failed", "check.cancelled"])
 def test_check_webhooks_parse_and_verify(event_name: str) -> None:
     status = event_name.split(".")[1]

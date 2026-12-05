@@ -175,6 +175,7 @@ from .models import (
     TaskAccepted,
     TaskAcceptedResult,
     TaskStatus,
+    UncheckedItem,
     Usage,
     Verification,
     VerificationList,
@@ -2203,13 +2204,35 @@ class AsyncLenz:
     async def check(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
+        | Sequence[
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+        ]
         | None = None,
         *,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        items: Sequence[
+            CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+            | str
+        ]
         | None = None,
         statements: Sequence[
-            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",
@@ -2301,15 +2324,37 @@ class AsyncLenz:
     async def check_and_wait(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
+        | Sequence[
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+        ]
         | None = None,
         *,
         timeout: float = 600.0,
         on_update: Callable[[Check], Awaitable[object] | None] | None = None,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        items: Sequence[
+            CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+            | str
+        ]
         | None = None,
         statements: Sequence[
-            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",

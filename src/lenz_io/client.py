@@ -272,6 +272,7 @@ from .models import (
     TaskAccepted as TaskAccepted,
     TaskAcceptedResult as TaskAcceptedResult,
     TaskStatus as TaskStatus,
+    UncheckedItem as UncheckedItem,
     Usage as Usage,
     Verification as Verification,
     VerificationList as VerificationList,
@@ -2159,13 +2160,35 @@ class Lenz:
     def check(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
+        | Sequence[
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+        ]
         | None = None,
         *,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        items: Sequence[
+            CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+            | str
+        ]
         | None = None,
         statements: Sequence[
-            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",
@@ -2255,15 +2278,37 @@ class Lenz:
     def check_and_wait(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
+        | Sequence[
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+        ]
         | None = None,
         *,
         timeout: float = 600.0,
         on_update: Callable[[Check], None] | None = None,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        items: Sequence[
+            CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
+            | str
+        ]
         | None = None,
         statements: Sequence[
-            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+            str
+            | CheckItemInput
+            | dict[str, Any]
+            | ExtractedStatement
+            | ClaimLocation
+            | ReviewMoreCitation
+            | UncheckedItem
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",

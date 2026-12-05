@@ -77,6 +77,7 @@ from .models import (
     ReviewStarted,
     SuppliedSource,
     TaskStatus,
+    UncheckedItem,
     Verification,
     VerificationList,
     _Body,
@@ -1520,6 +1521,17 @@ def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool =
         return dumped
     if isinstance(item, ReviewMoreCitation):
         return {"review_index": item.index}
+    if isinstance(item, UncheckedItem):
+        dumped = {"statement": item.statement}
+        if has_review_id:
+            dumped["review_index"] = item.index
+        elif item.positions:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if item.citation is not None:
+            dumped["citation"] = item.citation
+        if _blank(dumped["statement"]) and dumped.get("review_index") is None:
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
     if isinstance(item, Mapping):
         body = dict(item)
         if "statement" not in body and "claim" in body:
