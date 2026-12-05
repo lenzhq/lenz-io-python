@@ -221,7 +221,7 @@ def render_check(out: Output, result: Check) -> None:
         if f.suggestion and f.suggestion.rewrite:
             out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
         if f.fact and f.fact.url:
-            out.console.print(f"    [dim]{f.fact.url}[/dim]")
+            out.console.print(f"    [dim]{escape(f.fact.url)}[/dim]")
 
 
 def _verdict_header(out: Output, v: Verification) -> None:

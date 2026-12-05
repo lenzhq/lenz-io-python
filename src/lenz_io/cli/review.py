@@ -79,6 +79,14 @@ def review(
         ),
     ),
     issues: bool = typer.Option(False, "--issues", help="Print only the issues (and any failed rows)."),
+    max_checks: int | None = typer.Option(
+        None,
+        "--max-checks",
+        metavar="N",
+        min=0,
+        max=100,
+        help="Check at most N items across all verifiers (0-100, default 30).",
+    ),
     max_assessments: int = typer.Option(
         None,
         "--max-assessments",
@@ -215,6 +223,7 @@ def review(
             if file_path is not None:
                 started = client.review_file(
                     file_path,
+                    max_checks=max_checks,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
                     max_citations=citations,
@@ -228,6 +237,7 @@ def review(
                 assert text is not None
                 started = client.review(
                     text,
+                    max_checks=max_checks,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
                     max_citations=citations,

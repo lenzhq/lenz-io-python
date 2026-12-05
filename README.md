@@ -6,14 +6,14 @@ Official Python SDK for the [Lenz Accuracy Verification API](https://lenz.io/dev
 
 - `review` — review a whole draft, public URL, or uploaded file in one call: extract statements, run verifiers (`fact`, `citation`, `math`, `visual`, `logic`), escalate doubtful factual statements to a deep check, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`. Async, 2-4 min.
 - `extract` — pull checkable statements out of any text, URL, or file (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. Free, 1000 calls/account/day (shared across your API keys).
-- `check` — run a specific verifier (`fact` at `quick` or `deep` depth, `citation`, `math`, or `logic`) on 1 to 20 structured statements and get back `findings[]`.
+- `check` — run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 structured statements and get back `findings[]`.
 - `assess` — fast 3-model panel verdict in ~15s. Sync, paid.
 - `verify` — full multi-model pipeline with citations in ~90s. Async, paid.
 - `citecheck` — the citation check on its own: does each source a draft cites say what the draft says? Async.
 
 Built for teams whose AI output is async or document-shaped: legal-memo
 generators, deep-research products, due-diligence platforms, vertical
-agents producing structured deliverables. `/check` with `depth="quick"` is fast
+agents producing structured deliverables. `/check` is fast
 enough to gate synchronous workflows too.
 
 ## First call
@@ -46,7 +46,7 @@ extracted = client.extract(text="The Great Wall of China is visible from space."
 statements = [s.statement for s in extracted.statements]
 
 # 3. /check — run a specific verifier on 1 to 20 statements
-checked = client.check_and_wait(items=statements, verifier="fact", depth="quick")
+checked = client.check_and_wait(items=statements, verifier="fact")
 for f in checked.findings:
     print(f.verdict, f.confidence, f.rationale)
 ```
@@ -89,20 +89,20 @@ for f in review.findings:
 
 # Past the cap: send the remaining claims to /check in one batch
 if review.more_claims:
-    more = client.check_and_wait(items=review.more_claims[:20], verifier="fact", depth="quick")
+    more = client.check_and_wait(items=review.more_claims[:20], verifier="fact")
 ```
 
-**Which claims get the deep check.** A claim is deep-checked when its quick
-verdict is `False`, `Mostly False`, `Mixed` or `No Public Record`, or its
-confidence is `low`, up to five of them. Change the rule with flat keyword arguments:
+**Controlling check volume.** Set `max_checks` (0-100, default 30) to cap total
+checks across all verifiers, or adjust legacy escalation rules with flat keyword arguments:
 
 ```python
 client.review_and_wait(
     text=draft,
+    max_checks=30,  # total checks across all verifiers (0-100, default 30)
     verdicts=["False", "Mostly False"],  # quick verdicts that get a deep check ([] = none)
     confidence=["low", "medium"],  # confidence bands that get one ([] = none)
     max_verifications=10,  # the deep-check cap (0 = quick checks only)
-    max_assessments=30,  # how many of the draft's claims get a quick verdict (0-50)
+    max_assessments=30,  # how many of the draft's claims get checked (0-100)
     max_citations=10,  # check up to 10 cited sources (0-20)
     suggest_edits=True,  # compute suggestion.rewrite and suggestion.edits
 )
@@ -385,27 +385,21 @@ client = Lenz(api_key="lenz_...")
 extracted = client.extract(text=llm_output)
 statements = [s.statement for s in extracted.statements]
 
-# 2. check (quick) — fast verdict on up to 20 statements per call
-quick = client.check_and_wait(
+# 2. check — verify up to 20 statements per call
+checked = client.check_and_wait(
     items=statements[:20],
     verifier="fact",
-    depth="quick",
     suggest_rewrite=True,
 )
-for f in quick.findings:
+for f in checked.findings:
     if f.status == "failed":
         print("failed", f.failure.code if f.failure else "", f.statement)
         continue
     print(f.verdict, f.confidence, f.statement)
     if f.rationale:
         print("  ", f.rationale)
-
-# 3. check (deep) — escalate the low-confidence statements to the full pipeline
-doubtful = [f.statement for f in quick.findings if f.status == "completed" and f.confidence == "low" and f.statement]
-if doubtful:
-    deep = client.check_and_wait(items=doubtful[:20], verifier="fact", depth="deep")
-    for f in deep.findings:
-        print(f.verdict, f.fact.lenz_score if f.fact else None, f.rationale)
+    if f.fact and f.fact.url:
+        print("  ", f.fact.url)
 ```
 
 `assess(claims=[...])` takes up to 20 claims per call and always answers
@@ -907,8 +901,9 @@ One pool per account funds every billable call, at a fixed weight:
 
 | Call | Credits |
 |---|---|
-| `check` (`verifier="fact"`, `depth="quick"`) / `assess` | 1 per statement; failed rows are free |
-| `check` (`verifier="fact"`, `depth="deep"`) / `verify` | **10** per statement |
+| `check` (`verifier="fact"`) | adaptive per statement; failed rows are free |
+| `assess` (deprecated) | 1 per statement; failed rows are free |
+| `verify` (deprecated) | **10** per statement |
 | `check` (`verifier="citation"`) / `citecheck` | 1 per checked citation |
 | `extract` | 0 — free at the pool, bounded by the daily fair-use cap instead |
 
