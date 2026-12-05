@@ -220,8 +220,8 @@ def render_check(out: Output, result: Check) -> None:
             out.console.print(f"    {f.rationale}", markup=False, highlight=False)
         if f.suggestion and f.suggestion.rewrite:
             out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
-        if f.fact and f.fact.verification_id:
-            out.console.print(f"    [dim]verification_id: {f.fact.verification_id}[/dim]")
+        if f.fact and f.fact.url:
+            out.console.print(f"    [dim]{escape(f.fact.url)}[/dim]")
 
 
 def _verdict_header(out: Output, v: Verification) -> None:

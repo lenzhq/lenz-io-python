@@ -1397,6 +1397,18 @@ def _select_texts(claims: list[str] | None, texts: list[str] | None) -> list[str
     return chosen
 
 
+def _validate_max_checks(max_checks: int | None) -> int | None:
+    if max_checks is None:
+        return None
+    if isinstance(max_checks, bool) or not isinstance(max_checks, int) or not 0 <= max_checks <= 100:
+        raise LenzUsageError(
+            f"max_checks must be an integer between 0 and 100 (got {max_checks!r}).",
+            code="invalid_argument",
+            param="max_checks",
+        )
+    return max_checks
+
+
 def _review_payload(
     *,
     text: str,
@@ -1410,10 +1422,14 @@ def _review_payload(
     webhook_url: str | None,
     visibility: str,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+    max_checks: int | None = None,
 ) -> dict[str, Any]:
     if not text or not text.strip():
         raise LenzUsageError(_API_REVIEW_BLANK, code="blank_input", param="text")
+    validated_max_checks = _validate_max_checks(max_checks)
     payload: dict[str, Any] = {"text": text}
+    if validated_max_checks is not None:
+        payload["max_checks"] = validated_max_checks
     if language:
         payload["language"] = language
     if webhook_url is not None:
@@ -1512,7 +1528,6 @@ def _check_payload(
     items: Sequence[Any] | None = None,
     statements: Sequence[Any] | None = None,
     verifier: str = "fact",
-    depth: str | None = None,
     suggest_rewrite: bool = False,
     context: str | None = None,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
@@ -1566,8 +1581,6 @@ def _check_payload(
         "verifier": verifier,
         "items": normalized,
     }
-    if depth:
-        payload["depth"] = depth
     if suggest_rewrite:
         payload["suggest_rewrite"] = True
     if context is not None:

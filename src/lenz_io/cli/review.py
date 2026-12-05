@@ -79,13 +79,21 @@ def review(
         ),
     ),
     issues: bool = typer.Option(False, "--issues", help="Print only the issues (and any failed rows)."),
+    max_checks: int | None = typer.Option(
+        None,
+        "--max-checks",
+        metavar="N",
+        min=0,
+        max=100,
+        help="Check at most N items across all verifiers (0-100, default 30).",
+    ),
     max_assessments: int = typer.Option(
         None,
         "--max-assessments",
         metavar="N",
         min=0,
-        max=50,
-        help="Quick-check at most N claims (0-50, default 30; 0 = no claim, e.g. with --max-citations).",
+        max=100,
+        help="Quick-check at most N claims (0-100, default 30; 0 = no claim, e.g. with --max-citations).",
     ),
     max_verifications: int = typer.Option(
         None, "--max-verifications", metavar="N", help="Deep-check at most N claims (default 5; 0 = quick checks only)."
@@ -215,6 +223,7 @@ def review(
             if file_path is not None:
                 started = client.review_file(
                     file_path,
+                    max_checks=max_checks,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
                     max_citations=citations,
@@ -228,6 +237,7 @@ def review(
                 assert text is not None
                 started = client.review(
                     text,
+                    max_checks=max_checks,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
                     max_citations=citations,

@@ -573,7 +573,7 @@ def test_links_only_review_sends_max_assessments_zero(draft):
     assert body["escalate"] == {"max_assessments": 0, "max_citations": 20}
 
 
-@pytest.mark.parametrize("value", ["5", "50"])
+@pytest.mark.parametrize("value", ["5", "50", "100"])
 def test_max_assessments_is_sent(draft, value):
     with respx.mock(base_url=BASE) as r:
         post, _ = _serve(r, "review_completed.json")
@@ -585,11 +585,29 @@ def test_max_assessments_is_sent(draft, value):
     }
 
 
-@pytest.mark.parametrize("value", ["-1", "51"])
+@pytest.mark.parametrize("value", ["-1", "101"])
 def test_max_assessments_out_of_range_is_refused(draft, value):
     with respx.mock(base_url=BASE, assert_all_called=False) as r:
         post, _ = _serve(r, "review_completed.json")
         result = _invoke("review", draft, "--max-assessments", value, "--json")
+    assert result.exit_code == 2
+    assert not post.called
+
+
+@pytest.mark.parametrize("value", ["0", "50", "100"])
+def test_max_checks_is_sent(draft, value):
+    with respx.mock(base_url=BASE) as r:
+        post, _ = _serve(r, "review_completed.json")
+        result = _invoke("review", draft, "--max-checks", value, "--json")
+    assert result.exit_code == 1, result.output
+    assert json.loads(post.calls.last.request.content)["max_checks"] == int(value)
+
+
+@pytest.mark.parametrize("value", ["-1", "101"])
+def test_max_checks_out_of_range_is_refused(draft, value):
+    with respx.mock(base_url=BASE, assert_all_called=False) as r:
+        post, _ = _serve(r, "review_completed.json")
+        result = _invoke("review", draft, "--max-checks", value, "--json")
     assert result.exit_code == 2
     assert not post.called
 

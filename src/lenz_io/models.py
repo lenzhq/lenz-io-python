@@ -2261,6 +2261,7 @@ class EscalationPolicy(_Lax):
     confidence: list[str] = Field(default_factory=list)
     max_assessments: int = 20
     max_verifications: int = 5
+    max_checks: int | None = None
     #: How many of the draft's citations the review checks; ``0`` (or
     #: ``None`` from an older server) when it checks none.
     max_citations: int | None = None
@@ -2817,7 +2818,7 @@ class ReviewCitationFailure(_Lax):
 # ── Unified findings & /check ───────────────────────────────────────────
 
 VerifierKind: TypeAlias = Literal["fact", "citation", "math", "visual", "logic"]
-FindingStatus: TypeAlias = Literal["pending", "running", "verifying", "completed", "failed", "cancelled"]
+FindingStatus: TypeAlias = Literal["completed", "failed"]
 AccuracyVerdict: TypeAlias = Literal[
     "Accurate",
     "Mostly accurate",
@@ -2866,15 +2867,8 @@ class Suggestion(_Lax):
 class FactFindingDetail(_Lax):
     """Fact-verifier detail block on a ``Finding``."""
 
-    depth: str = "quick"
-    lenz_score: int | None = None
-    previous_verdict: str | None = None
-    verification_id: str | None = None
-    url: str | None = None
-    searched_pages: list[SearchedPage] = Field(default_factory=list)
     sources: list[TraceSource] = Field(default_factory=list)
-    sources_researched: int | None = None
-    evidence_count: int | None = None
+    url: str | None = None
 
 
 class CitationCited(_Lax):
@@ -2921,7 +2915,7 @@ class Finding(_Lax):
 
     index: int = 0
     verifier: str = "fact"
-    status: str = "pending"
+    status: str = "completed"
     is_issue: bool = False
     statement: str | None = None
     positions: list[Position] | None = None

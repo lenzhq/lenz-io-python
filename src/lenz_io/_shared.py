@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from ._core import _supplied_sources_body
+from ._core import _supplied_sources_body, _validate_max_checks
 from .errors import LenzUsageError
 from .models import (
     FileInput as FileInput,
@@ -249,6 +249,7 @@ def _prepare_review_file_multipart(
     *,
     filename: str | None = None,
     content_type: str | None = None,
+    max_checks: int | None = None,
     max_assessments: int | None = None,
     max_citations: int | None = None,
     suggest_edits: bool | None = None,
@@ -267,6 +268,7 @@ def _prepare_review_file_multipart(
 
     Accepts Word (.docx), PDF (.pdf), image (.png, .jpg, .webp), and audio (.mp3, .m4a, .wav, .ogg, .webm) files.
     """
+    validated_max_checks = _validate_max_checks(max_checks)
     _validate_page_range_numbers(start_page, end_page)
     resolved_filename, file_bytes, resolved_content_type = _read_upload_file(
         file, filename=filename, content_type=content_type, action="review"
@@ -277,8 +279,10 @@ def _prepare_review_file_multipart(
     }
 
     # Allowed top-level form fields on the server: language, visibility, webhook_url, escalate, supplied_sources,
-    # start_page, end_page. max_assessments, max_citations, and suggest_edits belong inside the escalate JSON object.
+    # max_checks, start_page, end_page. max_assessments, max_citations, and suggest_edits belong inside escalate JSON.
     data: dict[str, str] = {}
+    if validated_max_checks is not None:
+        data["max_checks"] = str(validated_max_checks)
     if language:
         data["language"] = language
     if webhook_url is not None:

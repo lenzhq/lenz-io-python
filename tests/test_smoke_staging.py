@@ -6,9 +6,9 @@ are skipped if the env var is absent.
 
 These exercise the SDK against the live API:
   1. ``extract`` — free, parses ``statements[]``
-  2. ``check(verifier="fact", depth="quick")`` — fast 3-model verdict, returns ``findings[]``
-  3. ``check_and_wait(verifier="fact", depth="deep")`` — full multi-model verification pipeline
-  4. ``cancel_check`` — a ``depth="deep"`` check stopped right after it starts
+  2. ``check(verifier="fact")`` — fact check, returns ``findings[]``
+  3. ``check_and_wait(verifier="fact")`` — submit and wait for completion
+  4. ``cancel_check`` — a fact check stopped right after it starts
   5. request options — ``with_options`` and a per-call ``timeout`` on ``check``
 
 Plus webhook signature roundtrip + ``/me/usage`` shape.
@@ -47,10 +47,9 @@ def smoke_client():
 
 
 def test_quickstart_claim_checks_at_deep_depth(smoke_client):
-    """The quickstart statement through a real ``/check`` deep run."""
+    """The quickstart statement through a real ``/check`` run."""
     res = smoke_client.check_and_wait(
         verifier="fact",
-        depth="deep",
         items=[{"statement": "Sharks don't get cancer"}],
         timeout=180,
     )
@@ -64,7 +63,6 @@ def test_a_check_can_be_cancelled(smoke_client):
     """
     started = smoke_client.check(
         verifier="fact",
-        depth="deep",
         items=[{"statement": "The Eiffel Tower is in Paris"}],
     )
     assert started.check_id
@@ -81,10 +79,9 @@ def test_a_check_can_be_cancelled(smoke_client):
 
 
 def test_quick_check_returns_typed_findings(smoke_client):
-    """``/check`` with ``verifier="fact", depth="quick"`` is sync (~15s) and returns ``findings[]``."""
+    """``/check`` with ``verifier="fact"`` returns ``findings[]``."""
     out = smoke_client.check(
         verifier="fact",
-        depth="quick",
         items=[{"statement": "Sharks don't get cancer"}],
     )
     assert out.findings, "check returned zero findings"
@@ -100,7 +97,6 @@ def test_request_options_reach_the_live_api(smoke_client):
     copy = smoke_client.with_options(max_retries=1, extra_headers={"X-Smoke-Check": "request-options"})
     out = copy.check(
         verifier="fact",
-        depth="quick",
         items=[{"statement": "Sharks don't get cancer"}],
         timeout=120,
     )

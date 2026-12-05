@@ -1363,6 +1363,7 @@ class AsyncLenz:
         *,
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
+        max_checks: int | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
         max_citations: int | None = None,
@@ -1387,8 +1388,9 @@ class AsyncLenz:
         direct ``.png``/``.jpg``/``.webp`` image URL, or direct ``.mp3``/``.m4a``/``.wav``/``.ogg``/``.webm``
         audio URL).
 
-        Every claim in the draft gets a quick verdict (up to
-        ``max_assessments``, 0-50, default 30, most check-worthy first). The ones
+        ``max_checks`` (0-100, default 30) caps total checks across all
+        verifiers. Every claim in the draft gets checked (up to
+        ``max_assessments``, 0-100, default 30, most check-worthy first). The ones
         whose quick verdict is in ``verdicts`` (default ``["False",
         "Mostly False", "Mixed", "No Public Record"]``) OR whose confidence is in ``confidence``
         (default ``["low"]``) get a deep check, up to ``max_verifications``
@@ -1449,6 +1451,7 @@ class AsyncLenz:
             text=text,
             verdicts=verdicts,
             confidence=confidence,
+            max_checks=max_checks,
             max_assessments=max_assessments,
             max_verifications=max_verifications,
             max_citations=max_citations,
@@ -1678,6 +1681,7 @@ class AsyncLenz:
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
+        max_checks: int | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
         max_citations: int | None = None,
@@ -1736,6 +1740,8 @@ class AsyncLenz:
         key = _job_key(idempotency_key, idempotency)
         with _carrying_key(key):
             call_kw: dict[str, Any] = {}
+            if max_checks is not None:
+                call_kw["max_checks"] = max_checks
             if supplied_sources is not None:
                 call_kw["supplied_sources"] = supplied_sources
             started = await self.review(
@@ -1793,6 +1799,7 @@ class AsyncLenz:
         *,
         filename: str | None = None,
         content_type: str | None = None,
+        max_checks: int | None = None,
         max_assessments: int | None = None,
         max_citations: int | None = None,
         suggest_edits: bool | None = None,
@@ -1827,6 +1834,7 @@ class AsyncLenz:
             file,
             filename=filename,
             content_type=content_type,
+            max_checks=max_checks,
             max_assessments=max_assessments,
             max_citations=max_citations,
             suggest_edits=suggest_edits,
@@ -1872,6 +1880,7 @@ class AsyncLenz:
         content_type: str | None = None,
         timeout: float = 600.0,
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
+        max_checks: int | None = None,
         max_assessments: int | None = None,
         max_citations: int | None = None,
         suggest_edits: bool | None = None,
@@ -1900,6 +1909,9 @@ class AsyncLenz:
         options = _call_options(None, max_retries, extra_headers, "review_file_and_wait()")
         key = _job_key(idempotency_key, idempotency)
         with _carrying_key(key):
+            call_kw: dict[str, Any] = {}
+            if max_checks is not None:
+                call_kw["max_checks"] = max_checks
             started = await self.review_file(
                 file,
                 filename=filename,
@@ -1920,6 +1932,7 @@ class AsyncLenz:
                 idempotency_key=key,
                 **_given(options),
                 **_no_key(key is not None),
+                **call_kw,
             )
             logger.info("Submitted file review: %s", started.review_id)
             return await self._wait_review(
@@ -2191,7 +2204,6 @@ class AsyncLenz:
         items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
         statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
         verifier: VerifierKind | str = "fact",
-        depth: Literal["quick", "deep"] | str | None = None,
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
@@ -2215,7 +2227,6 @@ class AsyncLenz:
             items=items,
             statements=statements,
             verifier=verifier,
-            depth=depth,
             suggest_rewrite=suggest_rewrite,
             context=context,
             supplied_sources=supplied_sources,
@@ -2283,7 +2294,6 @@ class AsyncLenz:
         items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
         statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
         verifier: VerifierKind | str = "fact",
-        depth: Literal["quick", "deep"] | str | None = None,
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
@@ -2331,7 +2341,6 @@ class AsyncLenz:
                 items=items,
                 statements=statements,
                 verifier=verifier,
-                depth=depth,
                 suggest_rewrite=suggest_rewrite,
                 language=language,
                 visibility=visibility,

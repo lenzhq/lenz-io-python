@@ -8,10 +8,14 @@ All notable changes to this SDK are documented here. Format follows
 
 ### Added
 
-- `check`, `check_and_wait`, `get_check`, and `cancel_check` (on `Lenz` and `AsyncLenz`): run any of the five peer verifiers (`fact` at `depth="quick"` or `depth="deep"`, `citation`, `math`, `visual`, `logic`) on 1 to 20 items (`POST /api/v1/check`, `GET /api/v1/checks/{check_id}`, `POST /api/v1/checks/{check_id}/cancel`) and receive unified `Finding` objects (`Check`, `CheckStarted`, `CheckCompletedWebhookPayload`, `CheckFailedWebhookPayload`).
-- Unified `Finding` model (`review.findings` and `check.findings`) with the 13-key universal spine (`index`, `verifier`, `status`, `is_issue`, `statement`, `positions`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`, `failure`), `FindingSuggestion`, `FactFindingDetail`, `CitationFindingDetail`, `CitationCited`, `CitationSource`, and `CitationRegistry`.
+- `check`, `check_and_wait`, `get_check`, and `cancel_check` (on `Lenz` and `AsyncLenz`): run a verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items (`POST /api/v1/check`, `GET /api/v1/checks/{check_id}`, `POST /api/v1/checks/{check_id}/cancel`) and receive unified `Finding` objects (`Check`, `CheckWebhookPayload`).
+- Unified `Finding` model (`review.findings` and `check.findings`) with the 13-key universal spine (`index`, `verifier`, `status`, `is_issue`, `statement`, `positions`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`, `failure`), `FindingStatus = Literal["completed", "failed"]` (`Finding.status` defaults to `"completed"`), `Suggestion`, stage-agnostic `FactFindingDetail` (`sources`, `url`), `CitationFindingDetail`, `CitationCited`, `CitationSourcePage`, and `CitationRegistry`.
 - `ExtractedStatement` (`out.statements` on `extract` and `extract_file`), with `statement` and `positions`.
-- Top-level `max_citations` and `suggest_edits` keyword arguments on `review`, `review_and_wait`, `review_file`, and `review_file_and_wait`.
+- Top-level `max_checks` (0–100) on `review`, `review_and_wait`, `review_file`, `review_file_and_wait`, `EscalationPolicy`, and CLI `lenz review --max-checks`, plus `max_citations` and `suggest_edits` keyword arguments; raised `max_assessments` ceiling from 50 to 100 (including CLI `--max-assessments`).
+
+### Removed
+
+- Retired `depth` parameter from `check()`, `check_and_wait()`, and CLI `lenz check` (`--depth`), as well as retired stage-specific fields from `FactFindingDetail` (`depth`, `lenz_score`, `previous_verdict`, `verification_id`, `searched_pages`, `sources_researched`, `evidence_count`; `_Lax` continues tolerating extra wire keys).
 
 ### Deprecated
 
