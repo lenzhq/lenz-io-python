@@ -247,6 +247,7 @@ from .models import (
     CancelResult as CancelResult,
     Certificate as Certificate,
     Check as Check,
+    CheckItemInput as CheckItemInput,
     CheckResult as CheckResult,
     Citecheck as Citecheck,
     CitecheckStarted as CitecheckStarted,
@@ -2155,15 +2156,17 @@ class Lenz:
 
     def check(
         self,
-        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        statement: str | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
         *,
-        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
-        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
+        review_id: str | None = None,
+        citation_indexes: Sequence[int] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2175,7 +2178,8 @@ class Lenz:
         idempotency: bool = True,
     ) -> Check:
         """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
-        1 to 20 structured statements and return unified ``findings[]``.
+        1 to 20 structured statements (or ``citation_indexes`` when ``review_id``
+        is set with ``verifier="citation"``) and return unified ``findings[]``.
         """
         options = _call_options(timeout, max_retries, extra_headers, "check()")
         payload = _check_payload(
@@ -2187,6 +2191,8 @@ class Lenz:
             context=context,
             supplied_sources=supplied_sources,
             exclude_sources=exclude_sources,
+            review_id=review_id,
+            citation_indexes=citation_indexes,
             language=language,
             visibility=visibility,
             webhook_url=webhook_url,
@@ -2241,17 +2247,19 @@ class Lenz:
 
     def check_and_wait(
         self,
-        statement: str | Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        statement: str | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
         *,
         timeout: float = 600.0,
         on_update: Callable[[Check], None] | None = None,
-        items: Sequence[dict[str, Any] | ExtractedStatement | str] | None = None,
-        statements: Sequence[str | dict[str, Any] | ExtractedStatement] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | str] | None = None,
+        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement] | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
+        review_id: str | None = None,
+        citation_indexes: Sequence[int] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2274,6 +2282,10 @@ class Lenz:
                 call_kw["supplied_sources"] = supplied_sources
             if exclude_sources is not None:
                 call_kw["exclude_sources"] = exclude_sources
+            if review_id is not None:
+                call_kw["review_id"] = review_id
+            if citation_indexes is not None:
+                call_kw["citation_indexes"] = citation_indexes
             started = self.check(
                 statement,
                 items=items,

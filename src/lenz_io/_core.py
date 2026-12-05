@@ -1514,6 +1514,14 @@ def _check_item_body(item: Any, index: int, param: str) -> dict[str, Any]:
         stmt = body.get("statement")
         if not isinstance(stmt, str) or _blank(stmt):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        if "review_index" in body and body["review_index"] is not None:
+            ridx = body["review_index"]
+            if isinstance(ridx, bool) or not isinstance(ridx, int) or ridx < 0:
+                raise LenzUsageError(
+                    f"{param}[{index}].review_index must be a non-negative integer (got {ridx!r}).",
+                    code="invalid_argument",
+                    param=f"{param}[{index}].review_index",
+                )
         return body
     raise LenzUsageError(
         f"{param}[{index}] must be a string or dict (got {type(item).__name__}).",
@@ -1532,11 +1540,23 @@ def _check_payload(
     context: str | None = None,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
     exclude_sources: Sequence[str] | None = None,
+    review_id: str | None = None,
+    citation_indexes: Sequence[int] | None = None,
     language: str = "",
     visibility: str = "",
     webhook_url: str | None = None,
     wait: bool | None = None,
 ) -> dict[str, Any]:
+    normalized_review_id: str | None = None
+    if review_id is not None:
+        if not isinstance(review_id, str) or not review_id.strip() or len(review_id.strip()) > 64:
+            raise LenzUsageError(
+                "review_id must be a non-empty string of at most 64 characters.",
+                code="invalid_argument",
+                param="review_id",
+            )
+        normalized_review_id = review_id.strip()
+
     given_forms = sum(x is not None for x in (statement, items, statements))
     if given_forms > 1:
         raise LenzUsageError(
@@ -1544,43 +1564,125 @@ def _check_payload(
             code="conflicting_input",
             param="items",
         )
-    raw_items: Sequence[Any]
-    param_name = "items"
-    if items is not None:
-        if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
-            raise LenzUsageError("items must be a list of statements or dicts.", code="invalid_argument", param="items")
-        raw_items = items
-    elif statements is not None:
-        param_name = "statements"
-        if isinstance(statements, (str, bytes)) or not isinstance(statements, Sequence):
+
+    normalized_citation_indexes: list[int] | None = None
+    if citation_indexes is not None:
+        if isinstance(citation_indexes, (str, bytes)) or not isinstance(citation_indexes, Sequence):
             raise LenzUsageError(
-                "statements must be a list of statements or dicts.", code="invalid_argument", param="statements"
-            )
-        raw_items = statements
-    elif statement is not None:
-        if isinstance(statement, str):
-            if _blank(statement):
-                raise LenzUsageError("statement is required.", code="blank_input", param="statement")
-            raw_items = [{"statement": statement}]
-        elif isinstance(statement, Sequence) and not isinstance(statement, (bytes, bytearray)):
-            raw_items = statement
-        else:
-            raise LenzUsageError(
-                f"statement must be a string or sequence (got {type(statement).__name__}).",
+                "citation_indexes must be a list of non-negative integers.",
                 code="invalid_argument",
-                param="statement",
+                param="citation_indexes",
             )
-    else:
-        raise LenzUsageError("items is required.", code="blank_input", param="items")
+        if not citation_indexes:
+            raise LenzUsageError(
+                "citation_indexes must contain 1 to 20 indexes.", code="empty_list", param="citation_indexes"
+            )
+        if len(citation_indexes) > 20:
+            raise LenzUsageError(
+                "citation_indexes must contain at most 20 indexes.",
+                code="invalid_argument",
+                param="citation_indexes",
+            )
+        normalized_citation_indexes = []
+        for idx, val in enumerate(citation_indexes):
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                raise LenzUsageError(
+                    f"citation_indexes[{idx}] must be a non-negative integer (got {val!r}).",
+                    code="invalid_argument",
+                    param=f"citation_indexes[{idx}]",
+                )
+            normalized_citation_indexes.append(val)
+        if verifier != "citation" or normalized_review_id is None:
+            raise LenzUsageError(
+                "citation_indexes requires verifier='citation' and review_id.",
+                code="invalid_argument",
+                param="citation_indexes",
+            )
+        if given_forms > 0:
+            raise LenzUsageError(
+                "citation_indexes cannot be combined with items, statements, or statement.",
+                code="conflicting_input",
+                param="citation_indexes",
+            )
 
-    if not raw_items:
-        raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
+    normalized_items: list[dict[str, Any]] | None = None
+    if normalized_citation_indexes is None:
+        raw_items: Sequence[Any]
+        param_name = "items"
+        if items is not None:
+            if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
+                raise LenzUsageError(
+                    "items must be a list of statements or dicts.", code="invalid_argument", param="items"
+                )
+            raw_items = items
+        elif statements is not None:
+            param_name = "statements"
+            if isinstance(statements, (str, bytes)) or not isinstance(statements, Sequence):
+                raise LenzUsageError(
+                    "statements must be a list of statements or dicts.", code="invalid_argument", param="statements"
+                )
+            raw_items = statements
+        elif statement is not None:
+            if isinstance(statement, str):
+                if _blank(statement):
+                    raise LenzUsageError("statement is required.", code="blank_input", param="statement")
+                raw_items = [{"statement": statement}]
+            elif isinstance(statement, Sequence) and not isinstance(statement, (bytes, bytearray)):
+                raw_items = statement
+            else:
+                raise LenzUsageError(
+                    f"statement must be a string or sequence (got {type(statement).__name__}).",
+                    code="invalid_argument",
+                    param="statement",
+                )
+        else:
+            raise LenzUsageError("items is required.", code="blank_input", param="items")
 
-    normalized = [_check_item_body(item, idx, param_name) for idx, item in enumerate(raw_items)]
-    payload: dict[str, Any] = {
-        "verifier": verifier,
-        "items": normalized,
-    }
+        if not raw_items:
+            raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
+
+        normalized_items = [_check_item_body(item, idx, param_name) for idx, item in enumerate(raw_items)]
+
+    if normalized_review_id is not None:
+        if context is not None:
+            raise LenzUsageError(
+                "When review_id is set, context is inherited from the review.",
+                code="conflicting_input",
+                param="context",
+            )
+        if exclude_sources is not None:
+            raise LenzUsageError(
+                "When review_id is set, exclude_sources are inherited from the review.",
+                code="conflicting_input",
+                param="exclude_sources",
+            )
+        if supplied_sources is not None:
+            raise LenzUsageError(
+                "When review_id is set, supplied_sources are inherited from the review.",
+                code="conflicting_input",
+                param="supplied_sources",
+            )
+        for idx, item_body in enumerate(normalized_items or ()):
+            if item_body.get("context") is not None:
+                raise LenzUsageError(
+                    "When review_id is set, item context is inherited from the review.",
+                    code="conflicting_input",
+                    param=f"items[{idx}].context",
+                )
+            if item_body.get("positions") is not None:
+                raise LenzUsageError(
+                    "When review_id is set, item positions are inherited from the review.",
+                    code="conflicting_input",
+                    param=f"items[{idx}].positions",
+                )
+
+    payload: dict[str, Any] = {"verifier": verifier}
+    if normalized_items is not None:
+        payload["items"] = normalized_items
+    if normalized_review_id is not None:
+        payload["review_id"] = normalized_review_id
+    if normalized_citation_indexes is not None:
+        payload["citation_indexes"] = normalized_citation_indexes
     if suggest_rewrite:
         payload["suggest_rewrite"] = True
     if context is not None:

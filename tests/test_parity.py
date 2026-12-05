@@ -443,6 +443,8 @@ def test_model_schemas_match_the_previous_release() -> None:
     # ``language`` is a field of other models too, so it is dropped from
     # ``ExtractedClaims`` alone; ``test_extract_result_exposes_language`` pins it.
     added_to_models = {
+        "ClaimLocation": {"index"},
+        "ExtractedClaim": {"index"},
         "ExtractedClaims": {"language"},
         "Verification": {"url"},
         "VerificationListItem": {"url"},
@@ -513,7 +515,7 @@ def test_model_schemas_match_the_previous_release() -> None:
     for key, schema in current.items():
         for gone in added_to_models.get(key.split(":")[0], ()):
             schema["properties"].pop(gone, None)
-        for model_name in ("Verification", "VerificationListItem"):
+        for model_name in ("ClaimLocation", "ExtractedClaim", "Verification", "VerificationListItem"):
             if "$defs" in schema and model_name in schema["$defs"]:
                 for gone in added_to_models[model_name]:
                     schema["$defs"][model_name].get("properties", {}).pop(gone, None)
