@@ -314,6 +314,8 @@ def test_check_get_check_and_cancel_check(any_client) -> None:
                 verifier="fact",
                 depth="quick",
                 suggest_rewrite=True,
+                context="EU Regulation 2024/1689",
+                exclude_sources=["acme.com"],
             )
             assert isinstance(res, Check)
             assert res.check_id == "chk_123"
@@ -326,6 +328,8 @@ def test_check_get_check_and_cancel_check(any_client) -> None:
                 "verifier": "fact",
                 "depth": "quick",
                 "suggest_rewrite": True,
+                "context": "EU Regulation 2024/1689",
+                "exclude_sources": ["acme.com"],
                 "items": [{"statement": "The EU AI Act took effect in March 2024."}],
             }
 
@@ -448,6 +452,11 @@ def test_check_input_validation() -> None:
     with pytest.raises(LenzUsageError) as exc_info3:
         client.check("stmt", items=["other"])
     assert exc_info3.value.code == "conflicting_input"
+
+    with pytest.raises(LenzUsageError) as exc_info4:
+        client.check("stmt", exclude_sources="acme.com")  # type: ignore[arg-type]
+    assert exc_info4.value.code == "invalid_argument"
+    assert exc_info4.value.param == "exclude_sources"
 
 
 @pytest.mark.parametrize("event_name", ["check.completed", "check.failed", "check.cancelled"])
