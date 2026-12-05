@@ -18,7 +18,6 @@
     ],
     "max_assessments": 20,
     "max_verifications": 5,
-    "depth": "standard",
     "max_citations": 0,
     "suggest_edits": false
   },

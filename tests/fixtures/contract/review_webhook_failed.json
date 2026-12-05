@@ -22,8 +22,7 @@
         "low"
       ],
       "max_assessments": 20,
-      "max_verifications": 5,
-      "depth": "standard"
+      "max_verifications": 5
     },
     "summary": {
       "claims_selected": null,

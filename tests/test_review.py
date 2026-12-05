@@ -97,7 +97,6 @@ class TestSubmit:
                 confidence=["low", "medium"],
                 max_assessments=5,
                 max_verifications=0,
-                depth="low",
             )
         body = json.loads(route.calls.last.request.content)
         assert body["escalate"] == {
@@ -105,7 +104,6 @@ class TestSubmit:
             "confidence": ["low", "medium"],
             "max_assessments": 5,
             "max_verifications": 0,
-            "depth": "low",
         }
         # Nothing of the policy leaks to the top level, where the server
         # rejects an unknown field with a 422 rather than ignoring it.
@@ -455,8 +453,8 @@ class TestReviewAndWait:
         with respx.mock(base_url=BASE) as r:
             post = r.post("/review").respond(202, json=_load("review_accepted.json"))
             r.get("/reviews/442b6aa9").respond(200, json=_load("review_completed.json"))
-            client.review_and_wait(text="draft", max_verifications=2, depth="low")
-        assert json.loads(post.calls.last.request.content)["escalate"] == {"max_verifications": 2, "depth": "low"}
+            client.review_and_wait(text="draft", max_verifications=2)
+        assert json.loads(post.calls.last.request.content)["escalate"] == {"max_verifications": 2}
 
     def test_poll_interval_has_a_five_second_floor(self, client, no_sleep):
         fast = _load("review_assessing.json")

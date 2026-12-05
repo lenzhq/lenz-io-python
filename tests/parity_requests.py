@@ -39,7 +39,6 @@ CALLS: list[tuple[str, str, str, dict[str, Any], dict[str, Any]]] = [
             "confidence": ["low"],
             "max_assessments": 5,
             "max_verifications": 2,
-            "depth": "low",
             "max_citations": 3,
             "suggest_edits": True,
             "language": "de",

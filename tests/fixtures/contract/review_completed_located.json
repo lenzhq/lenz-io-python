@@ -16,8 +16,7 @@
       "low"
     ],
     "max_assessments": 20,
-    "max_verifications": 2,
-    "depth": "low"
+    "max_verifications": 2
   },
   "summary": {
     "claims_selected": 4,
@@ -82,7 +81,7 @@
         "disposition": "planned"
       },
       "key_finding": "EY reported 28% full compliance among surveyed organizations.",
-      "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany’s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below “about 40%,” and the evidence concerns German companies rather than all European companies, making the claim’s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
+      "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany\u2019s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below \u201cabout 40%,\u201d and the evidence concerns German companies rather than all European companies, making the claim\u2019s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
       "suggested_rewrite": null,
       "failure": null
     }
@@ -137,10 +136,10 @@
         "confidence": "high",
         "lenz_score": 1,
         "key_finding": "The EU AI Act entered into force on 1 August 2024.",
-        "executive_summary": "The EU AI Act entered into force on 1 August 2024, so the March date is incorrect. Official EUR-Lex records and European Commission material directly establish the legal date. March 2024 refers to the European Parliament’s position vote, a legislative step rather than entry into force.",
+        "executive_summary": "The EU AI Act entered into force on 1 August 2024, so the March date is incorrect. Official EUR-Lex records and European Commission material directly establish the legal date. March 2024 refers to the European Parliament\u2019s position vote, a legislative step rather than entry into force.",
         "suggested_rewrite": "The EU AI Act entered into force on 1 August 2024.",
         "warnings": [
-          "“Entry into force” is a precise legal milestone and should not be equated with a parliamentary vote.",
+          "\u201cEntry into force\u201d is a precise legal milestone and should not be equated with a parliamentary vote.",
           "Several EUR-Lex links are duplicate presentations of the same regulation, not independent sources.",
           "The March 2024 date identifies a legislative step, not when the Act took legal effect."
         ],
@@ -171,7 +170,7 @@
         "status": "completed",
         "verdict": "True",
         "confidence": "high",
-        "rationale": "Article 113(b) of the EU AI Act made Chapter V, which contains the obligations for providers of general-purpose AI models, applicable from 2 August 2025. The claim is accurate as a general statement, although models placed on the market before that date benefit from a transition period until 2 August 2027, and the Commission’s fining powers for these obligations began on 2 August 2026.",
+        "rationale": "Article 113(b) of the EU AI Act made Chapter V, which contains the obligations for providers of general-purpose AI models, applicable from 2 August 2025. The claim is accurate as a general statement, although models placed on the market before that date benefit from a transition period until 2 August 2027, and the Commission\u2019s fining powers for these obligations began on 2 August 2026.",
         "dissent": null,
         "verification_url": null,
         "error_code": null,
@@ -205,7 +204,7 @@
         "status": "completed",
         "verdict": "True",
         "confidence": "high",
-        "rationale": "The claim accurately states the maximum percentage-based penalty for non-compliance with the EU AI Act’s prohibited-practices rules. Article 99 permits fines of up to €35 million or, for an undertaking, 7% of its total worldwide annual turnover for the preceding financial year, whichever is higher; the exact caveat is that the percentage applies to undertakings and the amount imposed depends on the circumstances.",
+        "rationale": "The claim accurately states the maximum percentage-based penalty for non-compliance with the EU AI Act\u2019s prohibited-practices rules. Article 99 permits fines of up to \u20ac35 million or, for an undertaking, 7% of its total worldwide annual turnover for the preceding financial year, whichever is higher; the exact caveat is that the percentage applies to undertakings and the amount imposed depends on the circumstances.",
         "dissent": null,
         "verification_url": null,
         "error_code": null,
@@ -239,7 +238,7 @@
         "status": "completed",
         "verdict": "Mostly False",
         "confidence": "low",
-        "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany’s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below “about 40%,” and the evidence concerns German companies rather than all European companies, making the claim’s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
+        "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany\u2019s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below \u201cabout 40%,\u201d and the evidence concerns German companies rather than all European companies, making the claim\u2019s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
         "dissent": null,
         "verification_url": null,
         "error_code": null,

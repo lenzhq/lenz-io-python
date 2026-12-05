@@ -1365,7 +1365,6 @@ class Lenz:
         confidence: list[str] | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
-        depth: str | None = None,
         max_citations: int | None = None,
         suggest_edits: bool = False,
         language: str = "",
@@ -1393,7 +1392,7 @@ class Lenz:
         whose quick verdict is in ``verdicts`` (default ``["False",
         "Mostly False", "Mixed", "No Public Record"]``) OR whose confidence is in ``confidence``
         (default ``["low"]``) get a deep check, up to ``max_verifications``
-        (default 5; ``0`` makes a quick-only review) at ``depth``
+        (default 5; ``0`` makes a quick-only review)
         (``"standard"``, the default, or ``"low"``). When ``supplied_sources``
         are provided, claims contradicted by a supplied source are also
         deep-checked. ``None`` leaves a knob at
@@ -1423,7 +1422,7 @@ class Lenz:
         extra credits, and the review completes once they are settled.
         ``False`` sends nothing.
 
-        Credits: 1 per claim assessed, plus 10 (5 at ``depth="low"``) per
+        Credits: 1 per claim assessed, plus 10 per
         deep check. ``credits.charged`` on the review says what it cost.
 
         ``webhook_url``: ``None`` (default) sends ``review.completed`` /
@@ -1452,7 +1451,6 @@ class Lenz:
             confidence=confidence,
             max_assessments=max_assessments,
             max_verifications=max_verifications,
-            depth=depth,
             max_citations=max_citations,
             suggest_edits=suggest_edits,
             language=language,
@@ -1682,7 +1680,6 @@ class Lenz:
         confidence: list[str] | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
-        depth: str | None = None,
         max_citations: int | None = None,
         suggest_edits: bool = False,
         language: str = "",
@@ -1731,7 +1728,6 @@ class Lenz:
                 confidence=confidence,
                 max_assessments=max_assessments,
                 max_verifications=max_verifications,
-                depth=depth,
                 max_citations=max_citations,
                 suggest_edits=suggest_edits,
                 language=language,
@@ -1786,7 +1782,6 @@ class Lenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_verifications: int | None = None,
-        depth: str | None = None,
         start_page: int | None = None,
         end_page: int | None = None,
         idempotency_key: str | None = None,
@@ -1821,7 +1816,6 @@ class Lenz:
             verdicts=verdicts,
             confidence=confidence,
             max_verifications=max_verifications,
-            depth=depth,
             start_page=start_page,
             end_page=end_page,
         )
@@ -1867,7 +1861,6 @@ class Lenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_verifications: int | None = None,
-        depth: str | None = None,
         start_page: int | None = None,
         end_page: int | None = None,
         idempotency_key: str | None = None,
@@ -1899,7 +1892,6 @@ class Lenz:
                 verdicts=verdicts,
                 confidence=confidence,
                 max_verifications=max_verifications,
-                depth=depth,
                 start_page=start_page,
                 end_page=end_page,
                 idempotency_key=key,
