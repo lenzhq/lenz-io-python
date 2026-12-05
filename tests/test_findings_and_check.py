@@ -71,12 +71,7 @@ def _sample_fact_finding_dict() -> dict:
             ],
         },
         "fact": {
-            "depth": "deep",
-            "lenz_score": 2,
-            "previous_verdict": "Inaccurate",
-            "verification_id": "v_12345678",
             "url": "https://lenz.io/c/v_12345678",
-            "searched_pages": [{"title": "EU AI Act timeline", "url": "https://artificialintelligenceact.eu/"}],
             "sources": [
                 {
                     "title": "Regulation (EU) 2024/1689",
@@ -84,8 +79,6 @@ def _sample_fact_finding_dict() -> dict:
                     "source_name": "EUR-Lex",
                 }
             ],
-            "sources_researched": 14,
-            "evidence_count": 6,
         },
         "citation": None,
         "failure": None,
@@ -193,11 +186,11 @@ def test_review_findings_models_parse_fact_and_citation_details() -> None:
     assert isinstance(f0.suggestion.edits[0], SuggestedEditItem)
     assert f0.suggestion.edits[0].replacement == "entered into force on 1 August 2024"
     assert isinstance(f0.fact, FactFindingDetail)
-    assert f0.fact.depth == "deep"
-    assert f0.fact.lenz_score == 2
-    assert f0.fact.verification_id == "v_12345678"
-    assert f0.fact.sources_researched == 14
-    assert f0.fact.evidence_count == 6
+    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url"}
+    assert f0.fact.url == "https://lenz.io/c/v_12345678"
+    assert len(f0.fact.sources) == 1
+    assert f0.fact.sources[0].source_name == "EUR-Lex"
+    assert Finding().status == "completed"
 
     f1 = full.findings[1]
     assert f1.verifier == "citation"
@@ -275,11 +268,36 @@ def test_review_sends_max_citations_and_suggest_edits(any_client) -> None:
     with respx.mock(base_url="https://lenz.io/api/v1") as mock:
         route = mock.post("/review").respond(202, json={"review_id": "rev_1", "status": "queued"})
         with any_client.make(api_key="lenz_" + "a" * 32) as client:
-            started = client.review("Draft text.", max_citations=8, suggest_edits=True)
+            started = client.review("Draft text.", max_checks=45, max_citations=8, suggest_edits=True)
     assert started.review_id == "rev_1"
     sent = json.loads(route.calls.last.request.content)
+    assert sent["max_checks"] == 45
     assert sent["escalate"]["max_citations"] == 8
     assert sent["escalate"]["suggest_edits"] is True
+
+
+def test_review_file_sends_max_checks_form_field(any_client) -> None:
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        route = mock.post("/review/file").respond(202, json={"review_id": "rev_file_1", "status": "queued"})
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            started = client.review_file(b"%PDF-1.4 fake", filename="draft.pdf", max_checks=75)
+    assert started.review_id == "rev_file_1"
+    content = route.calls.last.request.content
+    assert b'name="max_checks"\r\n\r\n75' in content
+
+
+@pytest.mark.parametrize("bad_value", [-1, 101, True])
+def test_review_max_checks_validation(bad_value: object) -> None:
+    client = Lenz(api_key="lenz_" + "a" * 32)
+    with pytest.raises(LenzUsageError) as exc_info:
+        client.review("Draft text.", max_checks=bad_value)  # type: ignore[arg-type]
+    assert exc_info.value.code == "invalid_argument"
+    assert exc_info.value.param == "max_checks"
+
+    with pytest.raises(LenzUsageError) as exc_info2:
+        client.review_file(b"%PDF-1.4 fake", filename="draft.pdf", max_checks=bad_value)  # type: ignore[arg-type]
+    assert exc_info2.value.code == "invalid_argument"
+    assert exc_info2.value.param == "max_checks"
 
 
 def test_check_get_check_and_cancel_check(any_client) -> None:
@@ -312,7 +330,6 @@ def test_check_get_check_and_cancel_check(any_client) -> None:
             res = client.check(
                 items=["The EU AI Act took effect in March 2024."],
                 verifier="fact",
-                depth="quick",
                 suggest_rewrite=True,
                 context="EU Regulation 2024/1689",
                 exclude_sources=["acme.com"],
@@ -326,7 +343,6 @@ def test_check_get_check_and_cancel_check(any_client) -> None:
             sent = json.loads(post_route.calls.last.request.content)
             assert sent == {
                 "verifier": "fact",
-                "depth": "quick",
                 "suggest_rewrite": True,
                 "context": "EU Regulation 2024/1689",
                 "exclude_sources": ["acme.com"],
@@ -398,7 +414,6 @@ def test_check_and_wait_sync_and_polling(any_client, monkeypatch: pytest.MonkeyP
             final = client.check_and_wait(
                 statements=[ExtractedStatement(statement="The EU AI Act took effect in March 2024.")],
                 verifier="fact",
-                depth="deep",
                 on_update=lambda c: updates.append(c.status),
             )
 

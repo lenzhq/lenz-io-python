@@ -156,11 +156,6 @@ def check(
         "--verifier",
         help="Verifier to run: fact | citation | math | logic.",
     ),
-    depth: str = typer.Option(
-        "quick",
-        "--depth",
-        help="Depth for fact checks: quick (1 credit, ~15s) or deep (10 credits, ~90s).",
-    ),
     url: Optional[str] = typer.Option(  # noqa: UP045
         None,
         "--url",
@@ -173,7 +168,7 @@ def check(
     ),
     timeout: float = typer.Option(180.0, "--timeout", help="Max seconds to wait."),
 ) -> None:
-    """Run a verifier (fact at quick or deep depth, citation, math, or logic) on 1-20 statements."""
+    """Run a verifier (fact, citation, math, or logic) on 1-20 statements."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -184,7 +179,6 @@ def check(
         elif len(raw_items) == 1 and raw_items[0] == "-":
             raw_items = [read_text_arg("-")]
         v_norm = verifier.strip().lower()
-        d_norm = depth.strip().lower() if v_norm == "fact" else None
         items_payload = []
         for s in raw_items:
             item_dict: dict[str, str] = {"statement": s}
@@ -193,18 +187,16 @@ def check(
             if doi:
                 item_dict["doi"] = doi
             items_payload.append(item_dict)
-        with out.working(f"Checking ({v_norm}{', ' + d_norm if d_norm else ''})…"):
-            if v_norm in ("fact", "citation") and (d_norm == "deep" or v_norm == "citation"):
+        with out.working(f"Checking ({v_norm})…"):
+            if v_norm in ("fact", "citation"):
                 result = client.check_and_wait(
                     verifier=v_norm,
-                    depth=d_norm,
                     items=items_payload,
                     timeout=timeout,
                 )
             else:
                 result = client.check(
                     verifier=v_norm,
-                    depth=d_norm,
                     items=items_payload,
                     timeout=timeout,
                 )

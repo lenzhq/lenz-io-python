@@ -734,3 +734,75 @@ def test_verification_carries_url_and_tolerates_absence():
     item_raw.pop("url", None)
     item_without_url = VerificationListItem.model_validate(item_raw)
     assert item_without_url.url is None
+
+
+def test_unified_fact_check_contract():
+    """``FactFindingDetail``, ``FindingStatus``, ``Finding.status``, ``EscalationPolicy.max_checks``,
+    and ``Check`` match the unified stage-agnostic fact-check schema."""
+    from lenz_io.models import Check, EscalationPolicy, FactFindingDetail, Finding, FindingStatus
+
+    assert typing.get_args(FindingStatus) == ("completed", "failed")
+    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url"}
+    assert Finding().status == "completed"
+    assert EscalationPolicy().max_checks is None
+    assert EscalationPolicy.model_validate({"max_checks": 40}).max_checks == 40
+
+    # _Lax still tolerates retired wire keys from older responses without raising.
+    legacy_detail = FactFindingDetail.model_validate(
+        {
+            "depth": "deep",
+            "lenz_score": 2,
+            "verification_id": "v_old",
+            "url": "https://lenz.io/c/v_old",
+            "sources": [{"title": "Example", "url": "https://example.com", "source_name": "Example"}],
+        }
+    )
+    assert legacy_detail.url == "https://lenz.io/c/v_old"
+    assert len(legacy_detail.sources) == 1
+
+    check_payload = {
+        "check_id": "chk_unified_1",
+        "verifier": "fact",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:00:12Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 1},
+        "findings": [
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "is_issue": True,
+                "statement": "The EU AI Act took effect in March 2024.",
+                "positions": [{"start": 0, "end": 40, "text": "The EU AI Act took effect in March 2024."}],
+                "verdict": "Inaccurate",
+                "confidence": "high",
+                "rationale": "The EU AI Act entered into force on 1 August 2024.",
+                "suggestion": {
+                    "rewrite": "The EU AI Act entered into force on 1 August 2024.",
+                    "edits": [],
+                },
+                "fact": {
+                    "sources": [
+                        {
+                            "title": "Regulation (EU) 2024/1689",
+                            "url": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+                            "source_name": "EUR-Lex",
+                        }
+                    ],
+                    "url": "https://lenz.io/c/v_12345678",
+                },
+                "citation": None,
+                "failure": None,
+            }
+        ],
+        "failure": None,
+    }
+    errors = _check(check_payload, Check)
+    assert errors == []
+    parsed = Check.model_validate(check_payload)
+    assert parsed.findings[0].fact is not None
+    assert parsed.findings[0].fact.url == "https://lenz.io/c/v_12345678"

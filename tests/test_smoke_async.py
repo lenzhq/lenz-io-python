@@ -36,7 +36,6 @@ async def client() -> AsyncIterator[AsyncLenz]:
 async def test_quick_check(client: AsyncLenz) -> None:
     out = await client.check(
         verifier="fact",
-        depth="quick",
         items=[{"statement": "The Great Wall of China is visible from space with the naked eye."}],
     )
     assert out.findings and out.findings[0].verdict
@@ -46,12 +45,10 @@ async def test_a_gather_of_two_quick_checks(client: AsyncLenz) -> None:
     a, b = await asyncio.gather(
         client.check(
             verifier="fact",
-            depth="quick",
             items=[{"statement": "Water boils at 100 degrees Celsius at sea level."}],
         ),
         client.check(
             verifier="fact",
-            depth="quick",
             items=[{"statement": "Mount Everest is the tallest mountain above sea level."}],
         ),
     )
@@ -61,7 +58,6 @@ async def test_a_gather_of_two_quick_checks(client: AsyncLenz) -> None:
 async def test_check_and_wait_at_deep_depth(client: AsyncLenz) -> None:
     res = await client.check_and_wait(
         verifier="fact",
-        depth="deep",
         items=[{"statement": "Sharks don't get cancer"}],
         timeout=180,
     )
@@ -73,7 +69,6 @@ async def test_a_check_can_be_cancelled(client: AsyncLenz) -> None:
     already ended), so either branch passes."""
     started = await client.check(
         verifier="fact",
-        depth="deep",
         items=[{"statement": "The Eiffel Tower is in Paris"}],
     )
     assert started.check_id
@@ -92,7 +87,6 @@ async def test_cancel_on_abort_stops_the_check(client: AsyncLenz) -> None:
         await asyncio.wait_for(
             client.check_and_wait(
                 verifier="fact",
-                depth="deep",
                 items=[{"statement": "The Colosseum is in Rome"}],
                 cancel_on_abort=True,
             ),
