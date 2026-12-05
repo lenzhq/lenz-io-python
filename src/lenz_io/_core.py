@@ -67,14 +67,17 @@ from .models import (
     Check,
     Citecheck,
     CitecheckStarted,
+    ClaimLocation,
     ExtractedClaims,
     ExtractedStatement,
     FailureBlock,
     ReviewFull,
     ReviewList,
+    ReviewMoreCitation,
     ReviewStarted,
     SuppliedSource,
     TaskStatus,
+    UncheckedItem,
     Verification,
     VerificationList,
     _Body,
@@ -1495,24 +1498,63 @@ def _citecheck_payload(
     return payload
 
 
-def _check_item_body(item: Any, index: int, param: str) -> dict[str, Any]:
+def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool = False) -> dict[str, Any]:
     if isinstance(item, str):
         if _blank(item):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return {"statement": item}
     if isinstance(item, ExtractedStatement):
         dumped: dict[str, Any] = {"statement": item.statement}
-        if item.positions is not None:
+        if item.positions is not None and not has_review_id:
             dumped["positions"] = [p.model_dump() for p in item.positions]
         if _blank(dumped["statement"]):
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, ClaimLocation):
+        dumped = {"statement": item.claim}
+        if item.index is not None and has_review_id:
+            dumped["review_index"] = item.index
+        if item.positions is not None and not has_review_id:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if _blank(dumped["statement"]) and dumped.get("review_index") is None:
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, ReviewMoreCitation):
+        return {"review_index": item.index}
+    if isinstance(item, UncheckedItem):
+        dumped = {"statement": item.statement}
+        if has_review_id:
+            dumped["review_index"] = item.index
+        elif item.positions:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if item.citation is not None:
+            dumped["citation"] = item.citation
+        if _blank(dumped["statement"]) and dumped.get("review_index") is None:
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return dumped
     if isinstance(item, Mapping):
         body = dict(item)
         if "statement" not in body and "claim" in body:
             body["statement"] = body.pop("claim")
+        has_review_index = False
+        if "review_index" in body and body["review_index"] is not None:
+            ridx = body["review_index"]
+            if isinstance(ridx, bool) or not isinstance(ridx, int) or ridx < 0:
+                raise LenzUsageError(
+                    f"{param}[{index}].review_index must be a non-negative integer (got {ridx!r}).",
+                    code="invalid_argument",
+                    param=f"{param}[{index}].review_index",
+                )
+            has_review_index = True
         stmt = body.get("statement")
-        if not isinstance(stmt, str) or _blank(stmt):
+        if has_review_id and has_review_index:
+            if stmt is not None and not isinstance(stmt, str):
+                raise LenzUsageError(
+                    f"{param}[{index}].statement must be a string (got {type(stmt).__name__}).",
+                    code="invalid_argument",
+                    param=f"{param}[{index}].statement",
+                )
+        elif not isinstance(stmt, str) or _blank(stmt):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return body
     raise LenzUsageError(
@@ -1532,11 +1574,22 @@ def _check_payload(
     context: str | None = None,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
     exclude_sources: Sequence[str] | None = None,
+    review_id: str | None = None,
     language: str = "",
     visibility: str = "",
     webhook_url: str | None = None,
     wait: bool | None = None,
 ) -> dict[str, Any]:
+    normalized_review_id: str | None = None
+    if review_id is not None:
+        if not isinstance(review_id, str) or not review_id.strip() or len(review_id.strip()) > 64:
+            raise LenzUsageError(
+                "review_id must be a non-empty string of at most 64 characters.",
+                code="invalid_argument",
+                param="review_id",
+            )
+        normalized_review_id = review_id.strip()
+
     given_forms = sum(x is not None for x in (statement, items, statements))
     if given_forms > 1:
         raise LenzUsageError(
@@ -1544,8 +1597,9 @@ def _check_payload(
             code="conflicting_input",
             param="items",
         )
-    raw_items: Sequence[Any]
+
     param_name = "items"
+    raw_items: Sequence[Any]
     if items is not None:
         if isinstance(items, (str, bytes)) or not isinstance(items, Sequence):
             raise LenzUsageError("items must be a list of statements or dicts.", code="invalid_argument", param="items")
@@ -1558,6 +1612,7 @@ def _check_payload(
             )
         raw_items = statements
     elif statement is not None:
+        param_name = "statement"
         if isinstance(statement, str):
             if _blank(statement):
                 raise LenzUsageError("statement is required.", code="blank_input", param="statement")
@@ -1576,11 +1631,58 @@ def _check_payload(
     if not raw_items:
         raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
 
-    normalized = [_check_item_body(item, idx, param_name) for idx, item in enumerate(raw_items)]
+    normalized_items = [
+        _check_item_body(item, idx, param_name, has_review_id=normalized_review_id is not None)
+        for idx, item in enumerate(raw_items)
+    ]
+
+    if normalized_review_id is None:
+        for idx, item_body in enumerate(normalized_items):
+            if item_body.get("review_index") is not None:
+                raise LenzUsageError(
+                    f"{param_name}[{idx}].review_index requires review_id.",
+                    code="invalid_argument",
+                    param=f"{param_name}[{idx}].review_index",
+                )
+    else:
+        if context is not None:
+            raise LenzUsageError(
+                "When review_id is set, context is inherited from the review.",
+                code="conflicting_input",
+                param="context",
+            )
+        if exclude_sources is not None:
+            raise LenzUsageError(
+                "When review_id is set, exclude_sources are inherited from the review.",
+                code="conflicting_input",
+                param="exclude_sources",
+            )
+        if supplied_sources is not None:
+            raise LenzUsageError(
+                "When review_id is set, supplied_sources are inherited from the review.",
+                code="conflicting_input",
+                param="supplied_sources",
+            )
+        for idx, item_body in enumerate(normalized_items):
+            if item_body.get("context") is not None:
+                raise LenzUsageError(
+                    "When review_id is set, item context is inherited from the review.",
+                    code="conflicting_input",
+                    param=f"{param_name}[{idx}].context",
+                )
+            if item_body.get("positions") is not None:
+                raise LenzUsageError(
+                    "When review_id is set, item positions are inherited from the review.",
+                    code="conflicting_input",
+                    param=f"{param_name}[{idx}].positions",
+                )
+
     payload: dict[str, Any] = {
         "verifier": verifier,
-        "items": normalized,
+        "items": normalized_items,
     }
+    if normalized_review_id is not None:
+        payload["review_id"] = normalized_review_id
     if suggest_rewrite:
         payload["suggest_rewrite"] = True
     if context is not None:

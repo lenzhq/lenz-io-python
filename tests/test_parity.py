@@ -320,7 +320,7 @@ NEW_EVENT_ATTRS = {"event_id", "failure", "reason", "claims"}
 #: Fields added since the frozen release to models nested inside an event
 #: (additive, defaulting empty): dropped wherever the frozen output has no such
 #: key, at any depth. ``test_review_rows_carry_searched_pages`` pins them.
-NEW_NESTED_FIELDS = {"searched_pages", "trace", "findings", "max_checks"}
+NEW_NESTED_FIELDS = {"searched_pages", "trace", "findings", "max_checks", "unchecked"}
 
 
 def _drop_new_nested(observed: Any, expected: Any) -> Any:
@@ -439,10 +439,21 @@ def test_model_schemas_match_the_previous_release() -> None:
     # (a response without them parses as before), so they are left out of the
     # comparison; ``test_snippet_language_on_sources`` and
     # ``test_assess_rows_carry_searched_pages`` pin them.
-    added_since_frozen = {"snippet_language", "searched_pages", "origin", "kept", "trace", "findings", "max_checks"}
+    added_since_frozen = {
+        "snippet_language",
+        "searched_pages",
+        "origin",
+        "kept",
+        "trace",
+        "findings",
+        "max_checks",
+        "unchecked",
+    }
     # ``language`` is a field of other models too, so it is dropped from
     # ``ExtractedClaims`` alone; ``test_extract_result_exposes_language`` pins it.
     added_to_models = {
+        "ClaimLocation": {"index"},
+        "ExtractedClaim": {"index"},
         "ExtractedClaims": {"language"},
         "Verification": {"url"},
         "VerificationListItem": {"url"},
@@ -466,6 +477,7 @@ def test_model_schemas_match_the_previous_release() -> None:
         "Finding",
         "ExtractedStatement",
         "Check",
+        "UncheckedItem",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}
     retired_from_models = {"EscalationPolicy": {"depth"}}
@@ -513,7 +525,7 @@ def test_model_schemas_match_the_previous_release() -> None:
     for key, schema in current.items():
         for gone in added_to_models.get(key.split(":")[0], ()):
             schema["properties"].pop(gone, None)
-        for model_name in ("Verification", "VerificationListItem"):
+        for model_name in ("ClaimLocation", "ExtractedClaim", "Verification", "VerificationListItem"):
             if "$defs" in schema and model_name in schema["$defs"]:
                 for gone in added_to_models[model_name]:
                     schema["$defs"][model_name].get("properties", {}).pop(gone, None)

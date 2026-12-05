@@ -678,6 +678,33 @@ Confidence = Literal["low", "medium", "high"]
 Depth = Literal["standard", "low"]
 
 
+class CheckItemInput(TypedDict, total=False):
+    """One statement item for ``check()`` / ``check_and_wait()``.
+
+    Pass ``statement`` (1 to 2,000 characters), optionally with ``review_index``
+    (0-based index in a parent review when ``review_id`` is set), ``context``,
+    ``positions``, or citation target fields (``url``, ``doi``, ``cite``,
+    ``quotes``, ``cited_title``, ``cited_authors``, ``cited_year``,
+    ``cited_journal``, ``source_text``, ``published_date``).
+    """
+
+    statement: str
+    claim: str
+    positions: list[dict[str, Any]]
+    context: str
+    review_index: int
+    url: str
+    doi: str
+    cite: str
+    quotes: list[str]
+    cited_title: str
+    cited_authors: list[str]
+    cited_year: str
+    cited_journal: str
+    source_text: str
+    published_date: str
+
+
 class SuppliedSource(TypedDict, total=False):
     """A caller-supplied source document.
 
@@ -1122,11 +1149,18 @@ class ClaimLocation(_Lax):
     ``claim`` is exactly as in the claim list it belongs to
     (``ExtractedClaims.claims``, or a review's ``more_claims``). ``positions`` lists every place the text makes it, in
     text order, at most 10. It is ``None`` only when that claim could not be
-    placed; on ``/extract`` every returned claim is placed.
+    placed; on ``/extract`` every returned claim is placed. On a review's
+    ``more_claim_locations``, ``index`` carries the 0-based statement index in
+    the parent review (usable as ``review_index`` in ``check(review_id=...)``).
     """
 
     claim: str = ""
     positions: list[Position] | None = None
+    index: int | None = None
+
+
+#: Alias for :class:`ClaimLocation` on a review's ``more_claim_locations``.
+MoreClaimLocation = ClaimLocation
 
 
 #: The ``ExtractedClaims.status`` values this release knows about:
@@ -2815,6 +2849,16 @@ class ReviewCitationFailure(_Lax):
     failure: FailureBlock | None = None
 
 
+class UncheckedItem(_Lax):
+    """An unchecked overflow statement or citation from ``review.unchecked``."""
+
+    verifier: str = "fact"
+    index: int = 0
+    statement: str = ""
+    citation: str | None = None
+    positions: list[Position] = Field(default_factory=list)
+
+
 # ── Unified findings & /check ───────────────────────────────────────────
 
 VerifierKind: TypeAlias = Literal["fact", "citation", "math", "visual", "logic"]
@@ -3092,6 +3136,9 @@ class ReviewEnvelope(_ReviewHeader):
     failures: list[ReviewFailure] = Field(default_factory=list)
     citation_issues: list[ReviewCitationIssue] = Field(default_factory=list)
     citation_failures: list[ReviewCitationFailure] = Field(default_factory=list)
+    #: Statements and citations found past the selected budget (``max_checks``),
+    #: in document order. ``None`` until the draft is read.
+    unchecked: list[UncheckedItem] | None = None
     #: Claims found past ``max_assessments``, in the draft's order: found but
     #: not checked. ``None`` until the draft is read, ``[]`` when there are none.
     more_claims: list[str] | None = None
@@ -3155,6 +3202,7 @@ __all__ = [
     "BatchItemResult",
     "CandidateClaim",
     "Check",
+    "CheckItemInput",
     "CheckResult",
     "CitationCited",
     "CitationFindingDetail",
@@ -3184,6 +3232,7 @@ __all__ = [
     "Finding",
     "FindingStatus",
     "FindingVerdict",
+    "MoreClaimLocation",
     "Position",
     "Result",
     "ReviewAssessment",
@@ -3227,6 +3276,7 @@ __all__ = [
     "TaskAcceptedResult",
     "TaskStatus",
     "TraceSource",
+    "UncheckedItem",
     "Usage",
     "UsageCapacity",
     "UsageCredits",
