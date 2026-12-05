@@ -584,7 +584,9 @@ def test_check_with_review_id_and_model_items(any_client) -> None:
             }
 
 
-def test_check_with_review_id_and_citation_indexes(any_client) -> None:
+def test_check_with_review_id_and_review_index_without_statement(any_client) -> None:
+    from lenz_io.models import ReviewMoreCitation
+
     completed_body = {
         "check_id": "chk_cit_1",
         "verifier": "citation",
@@ -598,27 +600,28 @@ def test_check_with_review_id_and_citation_indexes(any_client) -> None:
         "findings": [_sample_citation_finding_dict()],
         "failure": None,
     }
+    more_cit = ReviewMoreCitation(index=5, reference="Kucsko et al. (2015)", doi="10.1038/nature12373")
     with respx.mock(base_url="https://lenz.io/api/v1") as mock:
         post_route = mock.post("/check").respond(200, json=completed_body)
         with any_client.make(api_key="lenz_" + "a" * 32) as client:
             res_direct = client.check(
+                items=[{"review_index": 2}, more_cit],
                 verifier="citation",
                 review_id="rev_parent_1",
-                citation_indexes=[2, 5],
             )
             assert res_direct.check_id == "chk_cit_1"
 
             res = client.check_and_wait(
+                items=[{"review_index": 2}, more_cit],
                 verifier="citation",
                 review_id="rev_parent_1",
-                citation_indexes=[2, 5],
             )
             assert res.check_id == "chk_cit_1"
             sent = json.loads(post_route.calls.last.request.content)
             assert sent == {
                 "verifier": "citation",
                 "review_id": "rev_parent_1",
-                "citation_indexes": [2, 5],
+                "items": [{"review_index": 2}, {"review_index": 5}],
             }
 
 
@@ -629,43 +632,6 @@ def test_check_review_context_validation(any_client) -> None:
                 client.check("stmt", review_id=bad_rid)  # type: ignore[arg-type]
             assert exc.value.param == "review_id"
 
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", citation_indexes=[0])
-        assert exc.value.param == "citation_indexes"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="fact", review_id="rev_1", citation_indexes=[0])
-        assert exc.value.param == "citation_indexes"
-
-        for bad_cidx in (5, "12"):
-            with pytest.raises(LenzUsageError) as exc:
-                client.check(verifier="citation", review_id="rev_1", citation_indexes=bad_cidx)  # type: ignore[arg-type]
-            assert exc.value.param == "citation_indexes"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", review_id="rev_1", citation_indexes=[])
-        assert exc.value.code == "empty_list"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", review_id="rev_1", citation_indexes=list(range(21)))
-        assert exc.value.param == "citation_indexes"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", review_id="rev_1", citation_indexes=[-1])
-        assert exc.value.param == "citation_indexes[0]"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", review_id="rev_1", citation_indexes=[True])  # type: ignore[list-item]
-        assert exc.value.param == "citation_indexes[0]"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(verifier="citation", review_id="rev_1", citation_indexes=[2, 2])
-        assert exc.value.param == "citation_indexes[1]"
-
-        with pytest.raises(LenzUsageError) as exc:
-            client.check(items=["stmt"], verifier="citation", review_id="rev_1", citation_indexes=[0])
-        assert exc.value.code == "conflicting_input"
-
         for bad_ridx in (-1, True, "3", 1.0):
             with pytest.raises(LenzUsageError) as exc:
                 client.check(items=[{"statement": "stmt", "review_index": bad_ridx}], review_id="rev_1")
@@ -674,6 +640,14 @@ def test_check_review_context_validation(any_client) -> None:
         with pytest.raises(LenzUsageError) as exc:
             client.check(items=[{"statement": "stmt", "review_index": 2}])
         assert exc.value.param == "items[0].review_index"
+
+        with pytest.raises(LenzUsageError) as exc:
+            client.check(items=[{"statement": ""}], review_id="rev_1")
+        assert exc.value.code == "blank_item"
+
+        with pytest.raises(LenzUsageError) as exc:
+            client.check(items=[{"review_index": 2, "statement": 123}], review_id="rev_1")  # type: ignore[dict-item]
+        assert exc.value.param == "items[0].statement"
 
         with pytest.raises(LenzUsageError) as exc:
             client.check("stmt", review_id="rev_1", context="ctx")

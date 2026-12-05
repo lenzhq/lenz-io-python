@@ -169,6 +169,7 @@ from .models import (
     ReviewIssues,
     ReviewList,
     ReviewListItem,
+    ReviewMoreCitation,
     ReviewStarted,
     SuppliedSource,
     TaskAccepted,
@@ -2202,18 +2203,21 @@ class AsyncLenz:
     async def check(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation]
+        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
         | None = None,
         *,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | str] | None = None,
-        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        | None = None,
+        statements: Sequence[
+            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+        ]
+        | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
         review_id: str | None = None,
-        citation_indexes: Sequence[int] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2225,8 +2229,9 @@ class AsyncLenz:
         idempotency: bool = True,
     ) -> Check:
         """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
-        1 to 20 structured statements (or ``citation_indexes`` when ``review_id``
-        is set with ``verifier="citation"``) and return unified ``findings[]``.
+        1 to 20 structured items (passing ``review_id`` and optional per-item
+        ``review_index`` to inherit context from an existing review) and return
+        unified ``findings[]``.
         """
         options = _call_options(timeout, max_retries, extra_headers, "check()")
         payload = _check_payload(
@@ -2239,7 +2244,6 @@ class AsyncLenz:
             supplied_sources=supplied_sources,
             exclude_sources=exclude_sources,
             review_id=review_id,
-            citation_indexes=citation_indexes,
             language=language,
             visibility=visibility,
             webhook_url=webhook_url,
@@ -2297,20 +2301,23 @@ class AsyncLenz:
     async def check_and_wait(
         self,
         statement: str
-        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation]
+        | Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation]
         | None = None,
         *,
         timeout: float = 600.0,
         on_update: Callable[[Check], Awaitable[object] | None] | None = None,
-        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | str] | None = None,
-        statements: Sequence[str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation] | None = None,
+        items: Sequence[CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation | str]
+        | None = None,
+        statements: Sequence[
+            str | CheckItemInput | dict[str, Any] | ExtractedStatement | ClaimLocation | ReviewMoreCitation
+        ]
+        | None = None,
         verifier: VerifierKind | str = "fact",
         suggest_rewrite: bool = False,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
         review_id: str | None = None,
-        citation_indexes: Sequence[int] | None = None,
         language: str = "",
         visibility: str = "",
         webhook_url: str | None = None,
@@ -2351,8 +2358,6 @@ class AsyncLenz:
                 call_kw["exclude_sources"] = exclude_sources
             if review_id is not None:
                 call_kw["review_id"] = review_id
-            if citation_indexes is not None:
-                call_kw["citation_indexes"] = citation_indexes
             started = await self.check(
                 statement,
                 items=items,
