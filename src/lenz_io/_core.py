@@ -1404,7 +1404,6 @@ def _review_payload(
     confidence: list[str] | None,
     max_assessments: int | None,
     max_verifications: int | None,
-    depth: str | None,
     max_citations: int | None,
     suggest_edits: bool,
     language: str,
@@ -1435,7 +1434,6 @@ def _review_payload(
     for name, value in (
         ("max_assessments", max_assessments),
         ("max_verifications", max_verifications),
-        ("depth", depth),
     ):
         if value is not None:
             escalate[name] = value

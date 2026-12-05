@@ -48,7 +48,6 @@ from .context import CLIState
 from .errors import CLIError
 from .render import _VERDICT_COLOR, Output, _truncate
 
-DEPTH_CHOICES = ("standard", "low")
 _EXPORT_FORMATS = {".docx": "docx"}
 
 #: What to do when the page behind a link could not be read (`page_unreadable`).
@@ -90,9 +89,6 @@ def review(
     ),
     max_verifications: int = typer.Option(
         None, "--max-verifications", metavar="N", help="Deep-check at most N claims (default 5; 0 = quick checks only)."
-    ),
-    depth: str = typer.Option(
-        None, "--depth", metavar="standard|low", help="Depth of every deep check. 'low' costs half the credits."
     ),
     max_citations: int = typer.Option(
         None,
@@ -142,7 +138,7 @@ def review(
 ) -> None:
     """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else.
 
-    Costs 1 credit per claim checked, plus 10 per deep check (5 at --depth low), plus 1 per checked citation.
+    Costs 1 credit per claim checked, plus 10 per deep check, plus 1 per checked citation.
     """
     state: CLIState = ctx.obj
     out = state.output
@@ -184,7 +180,6 @@ def review(
                 raise CLIError(
                     "--start-page must be less than or equal to --end-page.", code="invalid_usage", exit_code=2
                 )
-            chosen_depth = _parse_depth(depth)
             text, file_path = _resolve_draft_input(draft)
             if (start_page is not None or end_page is not None) and (
                 file_path is None or file_path.suffix.lower() != ".pdf"
@@ -222,7 +217,6 @@ def review(
                     file_path,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
-                    depth=chosen_depth,
                     max_citations=citations,
                     suggest_edits=suggest_edits,
                     language=(language or "").strip().lower(),
@@ -236,7 +230,6 @@ def review(
                     text,
                     max_assessments=max_assessments,
                     max_verifications=max_verifications,
-                    depth=chosen_depth,
                     max_citations=citations,
                     suggest_edits=suggest_edits,
                     language=(language or "").strip().lower(),
@@ -312,17 +305,6 @@ def opening_line(max_assessments: int | None, max_citations: int) -> str:
 def exit_code_for_review(review: ReviewFull) -> int:
     """0 clean, 1 issues_found, 2 for every other outcome (or none)."""
     return _EXIT_BY_OUTCOME.get(review.outcome or "", EXIT_OTHER)
-
-
-def _parse_depth(raw: str | None) -> str | None:
-    if raw is None:
-        return None
-    cleaned = raw.strip().lower()
-    if cleaned not in DEPTH_CHOICES:
-        raise CLIError(
-            f"--depth expects one of {'|'.join(DEPTH_CHOICES)} (got {raw!r}).", code="invalid_depth", exit_code=2
-        )
-    return cleaned
 
 
 _BINARY_DOCUMENT_EXTENSIONS: tuple[str, ...] = (

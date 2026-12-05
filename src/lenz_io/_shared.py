@@ -26,7 +26,6 @@ def _serialize_escalate(
     verdicts: list[str] | None = None,
     confidence: list[str] | None = None,
     max_verifications: int | None = None,
-    depth: str | None = None,
     max_assessments: int | None = None,
     max_citations: int | None = None,
     suggest_edits: bool | None = None,
@@ -48,8 +47,6 @@ def _serialize_escalate(
         data["confidence"] = confidence
     if max_verifications is not None:
         data["max_verifications"] = max_verifications
-    if depth is not None:
-        data["depth"] = depth
     if max_assessments is not None:
         data["max_assessments"] = max_assessments
     if max_citations is not None:
@@ -263,7 +260,6 @@ def _prepare_review_file_multipart(
     verdicts: list[str] | None = None,
     confidence: list[str] | None = None,
     max_verifications: int | None = None,
-    depth: str | None = None,
     start_page: int | None = None,
     end_page: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
@@ -299,7 +295,6 @@ def _prepare_review_file_multipart(
         verdicts=verdicts,
         confidence=confidence,
         max_verifications=max_verifications,
-        depth=depth,
         max_assessments=max_assessments,
         max_citations=max_citations,
         suggest_edits=suggest_edits,

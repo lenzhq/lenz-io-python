@@ -148,7 +148,6 @@ def test_review_payload_serialization() -> None:
         confidence=None,
         max_assessments=None,
         max_verifications=None,
-        depth=None,
         max_citations=None,
         suggest_edits=False,
         language="",

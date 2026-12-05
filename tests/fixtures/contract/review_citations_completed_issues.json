@@ -17,7 +17,6 @@
     ],
     "max_assessments": 0,
     "max_verifications": 0,
-    "depth": "standard",
     "max_citations": 20
   },
   "summary": {
@@ -110,7 +109,7 @@
       },
       "finding": "contradicted",
       "source": "support",
-      "snippet": "Completed | 31 March 1889; 137 years ago [1] … it was constructed as the centrepiece of the 1889 World's Fair",
+      "snippet": "Completed | 31 March 1889; 137 years ago [1] \u2026 it was constructed as the centrepiece of the 1889 World's Fair",
       "rationale": "The statement claims the Eiffel Tower was completed in 1899, but the source states it was completed in 1889 for the 1889 World's Fair.",
       "metadata_differences": [],
       "missing_quote": null,

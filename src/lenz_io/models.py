@@ -2163,7 +2163,6 @@ class ReviewEscalateInput(TypedDict, total=False):
     verdicts: list[str]
     confidence: list[str]
     max_verifications: int
-    depth: str
     max_assessments: int
     max_citations: int
     suggest_edits: bool
@@ -2262,7 +2261,6 @@ class EscalationPolicy(_Lax):
     confidence: list[str] = Field(default_factory=list)
     max_assessments: int = 20
     max_verifications: int = 5
-    depth: str = "standard"
     #: How many of the draft's citations the review checks; ``0`` (or
     #: ``None`` from an older server) when it checks none.
     max_citations: int | None = None

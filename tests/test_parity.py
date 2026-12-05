@@ -145,12 +145,13 @@ def _ask_hint_render_gap(path: str, old: Any, new: Any) -> bool:
 
 
 def _usage_costs_render_gap(path: str, old: Any, new: Any) -> bool:
-    """Whether a usage `render` text differs only by the retired `Ask:` row."""
+    """Whether a usage `render` text differs only by the retired `Ask:` row or `depth "low"` note."""
     if path != "render" or not isinstance(old, str) or not isinstance(new, str):
         return False
     import re
 
     cleaned_old = re.sub(r"^\s*Ask:.*?\n", "", old, flags=re.MULTILINE)
+    cleaned_old = re.sub(r' · \d+ at depth "low"', "", cleaned_old)
     return cleaned_old == new
 
 
@@ -467,6 +468,7 @@ def test_model_schemas_match_the_previous_release() -> None:
         "Check",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}
+    retired_from_models = {"EscalationPolicy": {"depth"}}
     retired_models = {
         "RelatedVerifications",
         "SimilarVerification",
@@ -501,6 +503,13 @@ def test_model_schemas_match_the_previous_release() -> None:
     raw_frozen = json.loads((FIXTURES / "schemas.json").read_text())
     frozen = _shape({k: v for k, v in raw_frozen.items() if k.split(":")[0] not in retired_models})
     current = _shape(schemas())
+    for key, schema in frozen.items():
+        for gone in retired_from_models.get(key.split(":")[0], ()):
+            schema.get("properties", {}).pop(gone, None)
+        for model_name, fields in retired_from_models.items():
+            if "$defs" in schema and model_name in schema["$defs"]:
+                for gone in fields:
+                    schema["$defs"][model_name].get("properties", {}).pop(gone, None)
     for key, schema in current.items():
         for gone in added_to_models.get(key.split(":")[0], ()):
             schema["properties"].pop(gone, None)
@@ -526,7 +535,15 @@ def test_objects_pickled_by_the_previous_release_still_dump() -> None:
 
     def _drop_retired(val: Any) -> Any:
         if isinstance(val, dict):
-            return {k: _drop_retired(v) for k, v in val.items() if k not in retired}
+            out = {}
+            for k, v in val.items():
+                if k in retired:
+                    continue
+                if k == "policy" and isinstance(v, dict):
+                    out[k] = {pk: _drop_retired(pv) for pk, pv in v.items() if pk != "depth"}
+                else:
+                    out[k] = _drop_retired(v)
+            return out
         if isinstance(val, list):
             return [_drop_retired(v) for v in val]
         return val

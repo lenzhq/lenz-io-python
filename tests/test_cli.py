@@ -1094,7 +1094,8 @@ def test_usage_pretty_leads_with_the_credit_balance():
     assert "≈ 507 verifications · 5070 assessments" in text
     # Per-capability rows beneath, in order, with the extra-credit + price tails.
     assert "507 left" in text
-    assert '13 / 520 quota + 20 extra · 10 credits each · 5 at depth "low"' in text
+    assert "13 / 520 quota + 20 extra · 10 credits each" in text
+    assert '5 at depth "low"' not in text
     assert "5070 left" in text
     assert "1 credit each" in text  # assess is the unit — singular
     assert text.index("credits left") < text.index("Verify:")
@@ -1121,20 +1122,14 @@ def test_usage_pretty_singularizes_a_lone_verification():
     assert "≈ 1 verification · 10 assessments" in text
 
 
-def test_usage_pretty_notes_the_low_depth_price_on_the_verify_row():
-    """The low-depth price rides the Verify row's tail, not a row of its own.
-
-    The low-depth price is a PRICE, not a capability: it has no projection block on
-    the server, so rendering it as its own capacity row would invent a second
-    balance that does not exist."""
+def test_usage_pretty_does_not_print_low_depth_note():
+    """Verify row shows its credit price without the retired depth='low' note."""
     text = _render_usage_text(_pool_usage())
     verify_row = text.split("Verify:")[1].split("Assess:")[0]
-    assert '10 credits each · 5 at depth "low"' in verify_row
-    # Not a row, and not an extra headline equivalent.
+    assert "10 credits each" in verify_row
+    assert "depth" not in verify_row
     assert "Verify low" not in text
     assert "verify_low" not in text
-    # Exactly two capacity rows — Verify / Assess. A third would mean
-    # someone gave the price its own projection block.
     rows = [ln.strip().split(":")[0] for ln in text.splitlines() if " quota" in ln]
     assert rows == ["Verify", "Assess"]
 

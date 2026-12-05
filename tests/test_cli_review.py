@@ -160,10 +160,10 @@ def test_no_key_exits_two(draft, monkeypatch):
 def test_reads_the_file_and_sends_the_flags(draft):
     with respx.mock(base_url=BASE) as r:
         post, _ = _serve(r, "review_completed.json")
-        _invoke("review", draft, "--max-verifications", "2", "--depth", "low", "--json")
+        _invoke("review", draft, "--max-verifications", "2", "--json")
     body = json.loads(post.calls.last.request.content)
     assert body["text"] == "The EU AI Act entered into force on 1 August 2024.\n"
-    assert body["escalate"] == {"max_verifications": 2, "depth": "low", "max_citations": 20}
+    assert body["escalate"] == {"max_verifications": 2, "max_citations": 20}
 
 
 def test_default_submit_checks_20_citations_and_nothing_else(draft):
@@ -197,12 +197,6 @@ def test_a_missing_file_is_refused_not_sent():
     assert result.exit_code == 2
     assert not post.called
     assert json.loads(result.stdout)["error"]["code"] == "no_input"
-
-
-def test_bad_depth_is_refused():
-    result = _invoke("review", "x.md", "--depth", "deep", "--json")
-    assert result.exit_code == 2
-    assert json.loads(result.stdout)["error"]["code"] == "invalid_depth"
 
 
 # ── --issues, --detach, --resume ────────────────────────────────────────────

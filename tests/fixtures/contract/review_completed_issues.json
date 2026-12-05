@@ -16,8 +16,7 @@
       "low"
     ],
     "max_assessments": 20,
-    "max_verifications": 2,
-    "depth": "low"
+    "max_verifications": 2
   },
   "summary": {
     "claims_selected": 4,
@@ -82,7 +81,7 @@
         "disposition": "planned"
       },
       "key_finding": "EY reported 28% full compliance among surveyed organizations.",
-      "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany’s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below “about 40%,” and the evidence concerns German companies rather than all European companies, making the claim’s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
+      "rationale": "The closest contemporaneous evidence does not support the stated figure: Deloitte Legal Germany\u2019s 2024 survey of 500 company managers found that only 26.2% had begun seriously addressing AI Act implementation, while 48.6% had not seriously prepared. That is materially below \u201cabout 40%,\u201d and the evidence concerns German companies rather than all European companies, making the claim\u2019s broader geographic wording unsupported. Some surveys use different populations and looser measures of readiness, but they do not establish the claim as phrased by year-end 2024.",
       "suggested_rewrite": null,
       "failure": null
     }
