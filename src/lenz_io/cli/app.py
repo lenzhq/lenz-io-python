@@ -26,7 +26,7 @@ app = typer.Typer(
         "Start with:\n"
         "  lenz login\n"
         "  lenz review draft.md\n"
-        "  lenz extract draft.md\n"
+        "  lenz extract - < draft.md\n"
         '  lenz check "Einstein won the 1921 Nobel for relativity"\n\n'
         "Legacy commands: assess, verify, citecheck."
     ),

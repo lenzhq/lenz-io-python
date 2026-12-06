@@ -14,11 +14,12 @@ All notable changes to this SDK are documented here. Format follows
 - `ReviewFull.unchecked` (`list[UncheckedItem] | None`): extracted statements and citations past `max_checks`, ready to pass into `check` / `check_and_wait` with `review_id`.
 - Unified `Finding` model (`review.findings` and `check.findings`) with the 13-key universal spine (`index`, `verifier`, `status`, `is_issue`, `statement`, `positions`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`, `failure`), `FindingStatus = Literal["completed", "failed"]` (`Finding.status` defaults to `"completed"`), `Suggestion`, stage-agnostic `FactFindingDetail` (`sources`, `url`, `coverage`), `CitationFindingDetail`, `CitationCited`, `CitationSourcePage`, and `CitationRegistry`.
 - `ExtractedStatement` (`out.statements` on `extract` and `extract_file`), with `statement` and `positions`.
-- Top-level `max_checks` (0–100) on `review`, `review_and_wait`, `review_file`, `review_file_and_wait`, `EscalationPolicy`, and CLI `lenz review --max-checks`, plus `max_citations` and `suggest_edits` keyword arguments; raised `max_assessments` ceiling from 50 to 100 (including CLI `--max-assessments`).
+- Top-level `max_checks` (0–100) and `suggest_edits` keyword arguments on `review`, `review_and_wait`, `review_file`, and `review_file_and_wait` (plus `EscalationPolicy.max_checks` and CLI `lenz review --max-checks`); legacy `max_citations` and `max_assessments` (up to 100) remain accepted as deprecated compatibility parameters.
 
 ### Changed
 
 - Updated CLI output (`lenz usage`, `lenz review`, `lenz check`, `lenz verify`, `lenz citecheck`), fallback capacity cost defaults (`_BLOCK_COSTS` and CLI `_DEFAULT_COSTS` at `1` check per action), progress stage labels (four-stage `Framing → Research → Panel Review → Conclusion`), OpenAPI snapshot (`openapi.json`), `README.md`, `skills/lenz-api/SKILL.md`, `context7.json`, and `examples/core/` for the unified checks pricing model and 3-endpoint / 5-verifier surface.
+- `Usage.ask` is no longer synthesized from `Usage.credits` when omitted by the server, following the 4.0 removal of `/ask` (the field remains on `Usage` for schema compatibility and reads `0` unless explicitly sent).
 
 ### Removed
 

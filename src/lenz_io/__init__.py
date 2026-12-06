@@ -37,7 +37,7 @@ The same calls from asyncio, as coroutines:
         checked = await client.check_and_wait(verifier="fact", statement="...")
         print(checked.findings[0].verdict)
 
-See https://lenz.io/api/v1/docs/ for the full API reference.
+See https://lenz.io/developers for the developer documentation and API reference.
 """
 
 from typing import TYPE_CHECKING, Any

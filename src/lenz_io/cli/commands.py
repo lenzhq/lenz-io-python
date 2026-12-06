@@ -211,11 +211,17 @@ def check(
     def work(client: Lenz) -> None:
         v_norm = verifier.strip().lower()
         indices = list(review_index or [])
-        if indices and not review_id:
+        if review_id is not None and (not review_id.strip() or len(review_id.strip()) > 64):
+            raise CLIError(
+                "--review-id must be a non-empty string of at most 64 characters.",
+                code="invalid_usage",
+                exit_code=2,
+            )
+        if indices and review_id is None:
             raise CLIError("--review-index needs --review-id.", code="invalid_usage", exit_code=2)
         if exclude_source and v_norm != "fact":
             raise CLIError("--exclude-sources works with --verifier fact only.", code="invalid_usage", exit_code=2)
-        if review_id and (context is not None or exclude_source or source_file):
+        if review_id is not None and (context is not None or exclude_source or source_file):
             raise CLIError(
                 "--review-id reuses the review's context and sources; "
                 "drop --context, --exclude-sources and --source-file.",

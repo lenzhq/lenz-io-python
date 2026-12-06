@@ -2253,9 +2253,40 @@ class AsyncLenz:
         idempotency: bool = True,
     ) -> Check:
         """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
-        1 to 20 structured items (passing ``review_id`` and optional per-item
-        ``review_index`` to inherit context from an existing review) and return
-        unified ``findings[]``.
+        1 to 20 structured items and return unified ``findings[]``.
+
+        Pass items via one of ``items=[...]``, ``statements=[...]``, or
+        positional ``statement`` (strings, ``CheckItemInput`` dicts,
+        ``ExtractedStatement``, ``ClaimLocation``, ``ReviewMoreCitation``, or
+        ``UncheckedItem``). Fact checking is adaptive and takes no ``depth``
+        parameter: HTTP ``200`` when settled within the request window, or
+        ``202`` when an async investigation is queued or running (use
+        ``check_and_wait`` to poll ``GET /checks/{check_id}`` automatically, or
+        pass ``wait=False`` to return immediately).
+
+        Options:
+        - ``suggest_rewrite=True`` computes ``suggestion.rewrite`` on findings
+          where the evidence establishes a correction, at no extra check.
+        - ``context`` supplies up to 1,000 characters of entity/scope
+          disambiguation on ``verifier="fact"`` (not treated as evidence) or up
+          to 10,000 characters of surrounding text on ``math`` and ``logic``
+          (rejected on ``citation``).
+        - ``exclude_sources`` excludes up to 20 ``http(s)`` URLs, DOIs, or bare
+          domains (``"example.com"``) from ``fact`` retrieval (rejected on
+          non-``fact`` verifiers).
+        - ``supplied_sources`` passes up to 50 caller-supplied reference
+          documents (500,000 total characters).
+        - ``review_id`` (with optional per-item ``review_index`` or
+          ``UncheckedItem``s from ``review.unchecked``) runs the check in the
+          context of an existing review and records the findings back onto it;
+          ``context``, ``exclude_sources``, and ``supplied_sources`` are
+          rejected when ``review_id`` is set because the check inherits them
+          from the review.
+
+        Pricing: 1 check per ``fact`` statement or checked ``citation`` (full
+        four-stage investigations cost 0 extra checks; failed/unreadable rows
+        and account cache hits cost 0); ``math`` and ``logic`` cost 0 checks
+        when clean and 1 check when an issue is surfaced.
         """
         options = _call_options(timeout, max_retries, extra_headers, "check()")
         payload = _check_payload(
@@ -2376,6 +2407,14 @@ class AsyncLenz:
     ) -> Check:
         """Submit a check via ``check(...)`` and, if queued or running, poll
         ``GET /checks/{check_id}`` until it completes.
+
+        Accepts the same item and verifier options as :meth:`check`
+        (``verifier``, ``suggest_rewrite``, ``context``, ``exclude_sources``,
+        ``supplied_sources``, ``review_id``, ``language``, ``visibility``,
+        ``webhook_url``, ``wait``), plus ``timeout`` (seconds, default 600) and
+        ``on_update`` (called on each intermediate poll). Raises
+        :class:`CheckFailed` when the check fails or is cancelled, and
+        :class:`CheckTimeout` when ``timeout`` expires.
 
         ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
         the poll continues.

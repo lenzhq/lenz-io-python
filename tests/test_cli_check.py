@@ -116,6 +116,8 @@ def test_review_index_pairs_with_statements_in_order():
     "args",
     [
         ["A claim.", "--review-index", "1"],
+        ["A claim.", "--review-id", ""],
+        ["--review-id", "   ", "--review-index", "0"],
         ["One.", "Two.", "--review-id", "rev_abc", "--review-index", "1"],
         ["A claim.", "--review-id", "rev_abc", "--context", "x"],
         ["A claim.", "--review-id", "rev_abc", "--exclude-sources", "example.com"],
@@ -125,6 +127,16 @@ def test_conflicting_review_flags_are_refused_before_sending(args):
     with respx.mock(base_url=BASE, assert_all_called=False) as r:
         post = r.post("/check").respond(200, json=_COMPLETED)
         result = _invoke("--json", "check", *args)
+    assert result.exit_code == 2, result.output
+    assert not post.called
+
+
+def test_review_id_conflicts_with_source_file(tmp_path):
+    doc = tmp_path / "source.txt"
+    doc.write_text("Some text.", encoding="utf-8")
+    with respx.mock(base_url=BASE, assert_all_called=False) as r:
+        post = r.post("/check").respond(200, json=_COMPLETED)
+        result = _invoke("--json", "check", "A claim.", "--review-id", "rev_abc", "--source-file", str(doc))
     assert result.exit_code == 2, result.output
     assert not post.called
 

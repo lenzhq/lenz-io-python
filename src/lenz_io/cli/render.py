@@ -628,7 +628,7 @@ class _Projection(NamedTuple):
 
 
 #: The price each capability's row is projected at when the price list leaves it out.
-_DEFAULT_COSTS = {"verify": 1, "assess": 1, "extract": 1}
+_DEFAULT_COSTS = {"verify": 1, "assess": 1}
 
 
 def _projection(u: Usage, capability: str) -> _Projection:

@@ -570,7 +570,7 @@ Legacy single-capability claim endpoints share these top-level fields and keep t
 | `verdict` | `str` | `"True"` \| `"Mostly True"` \| `"Mixed"` \| `"Mostly False"` \| `"False"`; `"No Public Record"` when no public record settles the claim. (A failed `assess` row reads `"Error"` under `legacy_aliases=True`; read `status == "failed"` and `failure` instead.) |
 | `confidence` | `str` | Categorical: `"high"` \| `"medium"` \| `"low"`. |
 | `lenz_score` | `int \| None` | Integer 1–10 (`verify` and list endpoints; `assess` omits it); `None` on `"No Public Record"`. |
-| `url` | `str \| None` | Address of the full report page on lenz.io (`/workbench/<id>`), or `None` when unavailable. |
+| `url` | `str \| None` | Address of the full report page on lenz.io (`/workbench/<id>`, or `/c/<id>` on legacy payloads), or `None` when unavailable. |
 
 Exported `Literal` aliases cover both surfaces: `FindingVerdict`, `AccuracyVerdict`, `CitationVerdict`, `VerifierKind`, and `FindingStatus` for `findings[]`, plus `Verdict`, `VerificationVerdict`, `VerdictLabel`, `Confidence`, and `Depth` (`"standard"` or `"low"`) for legacy claim models. The model fields themselves stay `str` so forward additions read cleanly.
 
@@ -636,7 +636,7 @@ Move to the current names when convenient:
 | `Verification.completed_at` | `modified_at` |
 | `ReviewSummary.claim_limit_exceeded`, `citation_limit_exceeded` | `claim_limit_reached`, `citation_limit_reached` |
 | `FailureBlock.code`, `.detail` | `failure_reason` |
-| `Usage.credits` and `Usage.costs` | the `verify` / `ask` / `assess` blocks, `quota_resets_at` |
+| `Usage.credits` and `Usage.costs` | the `verify` / `assess` blocks, `quota_resets_at` (`ask` retired in 4.0) |
 
 "Nothing checkable" is `no_checkable_claim` in the current names; the 2.x
 fields keep their own spelling (`not_a_claim`, `no_claim`). The current names
@@ -947,8 +947,9 @@ print(u.costs["verify"], "check per verification")  # 1
 print(u.credits.extra, "non-expiring checks")  # signup grants + top-ups
 ```
 
-The `verify` / `ask` / `assess` blocks on `Usage` are deprecated (kept for 2.x
-callers) **projections** of that single balance, not separate allowances;
+The `verify` and `assess` blocks on `Usage` are deprecated (kept for 2.x
+callers; `Usage.ask` is no longer synthesized following the 4.0 removal of
+`/ask`) **projections** of that single balance, not separate allowances;
 `u.cost_options` is `{}` on API version `2026-10-11` (kept on the model only for
 `2026-05-13` compatibility). `credits.extra` holds non-expiring checks from
 grants and top-ups (`credits.bonus` and `capability.credits` are deprecated
@@ -1827,7 +1828,7 @@ With `legacy_aliases=False`:
 | `ReviewAssessment` | `identified_claims`, `error_code`, `hint` | from `more_claims`, `failure` | `[]`, `None`, `None` |
 | `ReviewSummary` | `claim_limit_reached`, `citation_limit_reached` | from the `*_exceeded` fields | `None` |
 | `CitecheckSummary` | `citation_limit_reached` | from `citation_limit_exceeded` | `None` |
-| `Usage` | `verify`, `ask`, `assess` | computed from `credits` and `costs` | `None` unless sent |
+| `Usage` | `verify`, `assess` | computed from `credits` and `costs` (`ask` reads `0` unless sent) | `None` unless sent |
 | `Usage` | `quota_resets_at` | from `credits.resets_at` | `None` |
 | `UsageCredits` | `bonus` | from `extra` | `None` unless sent |
 | `UsageCapacity` | `credits` | from `bonus` | `None` unless sent |
