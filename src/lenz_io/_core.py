@@ -103,7 +103,7 @@ _VERSION_HEADER = "X-Lenz-API-Version"
 
 DEFAULT_BASE_URL = "https://lenz.io/api/v1"
 DEFAULT_TIMEOUT = 30.0
-# ``assess`` runs framing and then a 3-model panel inside one synchronous
+# ``assess`` runs framing and then a multi-model panel inside one synchronous
 # request, and the server divides a single budget between them — so BOTH
 # forms get the same room, not just the list one. Typical calls answer in
 # ~15s, but a long text can take up to the server's 90s budget. The SDK
@@ -571,8 +571,8 @@ class VerifyBatchItem(TypedDict, total=False):
     # 'private' (default) or 'unlisted' (link-readable, never listed).
     # Per-item value overrides the batch-wide ``visibility`` default.
     visibility: str
-    # 'standard' (default, 10 credits) or 'low' (shallower check — fewer
-    # sources, faster, 5 credits). Per-item value overrides the batch-wide
+    # 'standard' (default) or 'low' (shallower check — fewer sources,
+    # faster; both cost 1 check). Per-item value overrides the batch-wide
     # ``depth`` default.
     depth: str
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]]

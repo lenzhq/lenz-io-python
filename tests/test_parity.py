@@ -144,15 +144,37 @@ def _ask_hint_render_gap(path: str, old: Any, new: Any) -> bool:
     return _empty_debate_render_gap(path, stripped_old, new)
 
 
+def _checks_unit_rename(text: str) -> str:
+    """Apply the user-facing ``credits`` -> ``checks`` (and four-stage step
+    label) rename to a rendered output frozen from the previous release."""
+    import re
+
+    text = re.sub(r"\b(\d+) credits\b", r"\1 checks", text)
+    text = re.sub(r"\b1 credit\b", "1 check", text)
+    text = text.replace("Credits reset ", "Checks reset ")
+    text = text.replace(
+        "(free — no credit charge)",
+        "(1 check when statements are found; 0 if empty or cached)",
+    )
+    text = text.replace(
+        "The sources were not checked: not enough credits.",
+        "The sources were not checked: not enough checks left.",
+    )
+    text = text.replace("Panel review across models", "Panel review")
+    text = text.replace("Weighing both sides", "Working")
+    return text
+
+
 def _usage_costs_render_gap(path: str, old: Any, new: Any) -> bool:
-    """Whether a usage `render` text differs only by the retired `Ask:` row or `depth "low"` note."""
-    if path != "render" or not isinstance(old, str) or not isinstance(new, str):
+    """Whether a `render` text differs only by the retired `Ask:` row, `depth "low"`
+    note, or the `credits` -> `checks` / four-stage pipeline copy rename."""
+    if path not in ("render", "render_issues") or not isinstance(old, str) or not isinstance(new, str):
         return False
     import re
 
     cleaned_old = re.sub(r"^\s*Ask:.*?\n", "", old, flags=re.MULTILINE)
     cleaned_old = re.sub(r' · \d+ at depth "low"', "", cleaned_old)
-    return cleaned_old == new
+    return _checks_unit_rename(cleaned_old) == new
 
 
 def _domain_entities_render_gap(path: str, old: Any, new: Any) -> bool:
@@ -202,7 +224,7 @@ def _failure_words_render_gap(path: str, old: Any, new: Any, cancelled: bool) ->
     review, by the cancelled lines the CLI words anew)."""
     if path not in ("render", "render_issues") or not isinstance(old, str) or not isinstance(new, str):
         return False
-    old, new = _in_plain_words(old), _in_plain_words(new)
+    old, new = _in_plain_words(_checks_unit_rename(old)), _in_plain_words(new)
     return old.splitlines() == new.splitlines() or (cancelled and _cancelled_render_gap(path, old, new))
 
 
@@ -248,6 +270,8 @@ def _allowed(name: str, path: str, legacy: dict[str, Any], canonical: dict[str, 
         return "`result` also carries the newer `completed_at` beside `modified_at`"
     if path == "dump.costs.ask" and "ask" in lb.get("costs", {}) and "ask" not in cb.get("costs", {}):
         return "`ask` is no longer in `costs` in the current shape"
+    if path.startswith("dump.ask.") and "ask" in lb and "ask" not in cb:
+        return "`ask` is retired and no longer synthesized when the server omits it"
     if path in ("event.result.domain", "event.result.entities") or (
         path.startswith("event.needs_input.claims[") and path.endswith("].domain")
     ):
@@ -529,6 +553,19 @@ def test_model_schemas_match_the_previous_release() -> None:
             if "$defs" in schema and model_name in schema["$defs"]:
                 for gone in added_to_models[model_name]:
                     schema["$defs"][model_name].get("properties", {}).pop(gone, None)
+    # Models the frozen release already had that a since-added model now
+    # references (``FactFindingDetail.coverage`` -> ``Coverage``): they enter a
+    # schema's ``$defs`` only through that added model, so a schema that did
+    # not carry them before is compared without them.
+    newly_reachable = {"Coverage"}
+    for key, schema in current.items():
+        frozen_defs = frozen.get(key, {}).get("$defs", {})
+        defs = schema.get("$defs")
+        if defs:
+            for name in newly_reachable - set(frozen_defs):
+                defs.pop(name, None)
+            if not defs:
+                schema.pop("$defs")
     assert {k: current.get(k) for k in frozen} == frozen
 
 

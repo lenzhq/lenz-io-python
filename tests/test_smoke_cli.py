@@ -11,9 +11,8 @@ suite; run on demand / in the release workflow:
     LENZ_E2E_KEY=lenz_... pytest -m smoke
 
 Skipped if no key is set. Exercises:
-  - ``check --depth deep`` on the quickstart statement
-  - ``check`` (default ``--verifier fact --depth quick``) on the same statement
-  - ``extract`` (free, returns ``statements[]``)
+  - ``check`` on the quickstart statement
+  - ``extract`` (returns ``statements[]``)
   - ``--version`` (needs no API call)
 """
 
@@ -64,29 +63,18 @@ def test_cli_version_runs_without_api():
 
 
 def test_cli_extract_real_contract():
-    """`extract` is free; assert the binary returns a parseable statements payload."""
+    """Assert `extract` returns a parseable statements payload."""
     proc = _run("extract", "Einstein won the 1921 Nobel Prize for his work on relativity", "--json", timeout=60)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data.get("statements"), f"extract returned no statements: {data}"
 
 
-def test_cli_check_quick_real_contract():
-    proc = _run("check", SMOKE_CLAIM, "--json", timeout=60)
+def test_cli_check_real_contract():
+    proc = _run("check", SMOKE_CLAIM, "--json", "--timeout", "180", timeout=200)
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data.get("findings"), "check returned zero findings"
     first = data["findings"][0]
     assert first["verdict"]
     assert first["confidence"] in ("high", "medium", "low")
-
-
-def test_cli_check_deep_real_contract():
-    """The quickstart claim at ``--depth deep`` returns a finding with ``fact.verification_id``."""
-    proc = _run("check", SMOKE_CLAIM, "--depth", "deep", "--json", "--timeout", "180", timeout=200)
-    assert proc.returncode == 0, proc.stderr
-    data = json.loads(proc.stdout)
-    assert data.get("findings"), "check --depth deep returned no findings"
-    first = data["findings"][0]
-    assert first["verdict"], "check --depth deep returned no verdict"
-    assert first.get("fact", {}).get("verification_id"), "check --depth deep returned no fact.verification_id"

@@ -23,6 +23,7 @@ from lenz_io import (
     CitationRegistry,
     CitationSourcePage,
     CitationVerdict,
+    Coverage,
     ExtractedClaims,
     ExtractedStatement,
     ExtractOut,
@@ -71,7 +72,7 @@ def _sample_fact_finding_dict() -> dict:
             ],
         },
         "fact": {
-            "url": "https://lenz.io/c/v_12345678",
+            "url": "https://lenz.io/workbench/v_12345678",
             "sources": [
                 {
                     "title": "Regulation (EU) 2024/1689",
@@ -186,8 +187,10 @@ def test_review_findings_models_parse_fact_and_citation_details() -> None:
     assert isinstance(f0.suggestion.edits[0], SuggestedEditItem)
     assert f0.suggestion.edits[0].replacement == "entered into force on 1 August 2024"
     assert isinstance(f0.fact, FactFindingDetail)
-    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url"}
-    assert f0.fact.url == "https://lenz.io/c/v_12345678"
+    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url", "coverage"}
+    # The sample payload carries no ``coverage`` key: absent parses as None.
+    assert f0.fact.coverage is None
+    assert f0.fact.url == "https://lenz.io/workbench/v_12345678"
     assert len(f0.fact.sources) == 1
     assert f0.fact.sources[0].source_name == "EUR-Lex"
     assert Finding().status == "completed"
@@ -211,6 +214,135 @@ def test_review_findings_models_parse_fact_and_citation_details() -> None:
     issues_view = ReviewIssues.model_validate(issues_payload_clean)
     assert len(issues_view.findings) == 2
     assert issues_view.findings[0].verdict == "Inaccurate"
+
+
+def test_fact_finding_coverage_present_null_and_absent() -> None:
+    """``fact.coverage`` is owner-only: a full block, ``null``, or no key at all."""
+    covered = _sample_fact_finding_dict()
+    covered["fact"] = {
+        **covered["fact"],
+        "coverage": {
+            "status": "covered",
+            "reasons": [],
+            "certificate_id": "cert_abc123",
+            "certificate_url": "https://lenz.io/certificates/cert_abc123",
+            "as_of": "2026-12-05T10:00:00Z",
+            "currency": "EUR",
+            "cap": 10000,
+            "aggregate": 500000,
+            "terms_version": "v5",
+        },
+    }
+    f = Finding.model_validate(covered)
+    assert f.fact is not None
+    assert isinstance(f.fact.coverage, Coverage)
+    assert f.fact.coverage.status == "covered"
+    assert f.fact.coverage.reasons == []
+    assert f.fact.coverage.certificate_id == "cert_abc123"
+    assert f.fact.coverage.cap == 10000
+    assert f.fact.coverage.currency == "EUR"
+
+    uncovered = _sample_fact_finding_dict()
+    uncovered["fact"] = {
+        **uncovered["fact"],
+        "coverage": {"status": "uncovered", "reasons": ["low_confidence"]},
+    }
+    fu = Finding.model_validate(uncovered)
+    assert fu.fact is not None and fu.fact.coverage is not None
+    assert fu.fact.coverage.status == "uncovered"
+    assert fu.fact.coverage.reasons == ["low_confidence"]
+    assert fu.fact.coverage.certificate_id is None
+
+    null_cov = _sample_fact_finding_dict()
+    null_cov["fact"] = {**null_cov["fact"], "coverage": None}
+    fn = Finding.model_validate(null_cov)
+    assert fn.fact is not None
+    assert fn.fact.coverage is None
+
+    absent = _sample_fact_finding_dict()
+    assert "coverage" not in absent["fact"]
+    fa = Finding.model_validate(absent)
+    assert fa.fact is not None
+    assert fa.fact.coverage is None
+
+
+def test_check_response_carries_fact_coverage(any_client) -> None:
+    """A completed ``POST /check`` fact finding surfaces ``fact.coverage`` typed."""
+    finding = _sample_fact_finding_dict()
+    finding["fact"] = {
+        **finding["fact"],
+        "coverage": {"status": "covered", "reasons": [], "certificate_id": "cert_1"},
+    }
+    body = {
+        "check_id": "chk_cov",
+        "verifier": "fact",
+        "status": "completed",
+        "created_at": "2026-12-05T10:00:00Z",
+        "completed_at": "2026-12-05T10:00:05Z",
+        "findings": [finding],
+        "credits": {"charged": 1},
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        mock.post("/check").respond(200, json=body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            result = client.check(items=["The EU AI Act took effect in March 2024."], verifier="fact")
+    assert result.findings[0].fact is not None
+    assert result.findings[0].fact.coverage is not None
+    assert result.findings[0].fact.coverage.certificate_id == "cert_1"
+
+
+def test_review_and_webhook_carry_fact_coverage(any_client) -> None:
+    """``GET /reviews/{id}`` and ``review.completed`` webhooks surface ``fact.coverage``."""
+    from lenz_io import ReviewEvent
+
+    finding = _sample_fact_finding_dict()
+    finding["fact"] = {
+        **finding["fact"],
+        "coverage": {
+            "status": "covered",
+            "reasons": [],
+            "certificate_id": "cert_rev_1",
+            "currency": "EUR",
+            "cap": 10000,
+        },
+    }
+    review_body = {
+        "review_id": "rev_cov",
+        "view": "full",
+        "status": "completed",
+        "outcome": "issues_found",
+        "created_at": "2026-12-05T10:00:00Z",
+        "completed_at": "2026-12-05T10:01:00Z",
+        "findings": [finding],
+        "credits": {"charged": 1},
+    }
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        mock.get("/reviews/rev_cov").respond(200, json=review_body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            rev = client.get_review("rev_cov")
+    assert rev.findings[0].fact is not None
+    assert rev.findings[0].fact.coverage is not None
+    assert rev.findings[0].fact.coverage.certificate_id == "cert_rev_1"
+
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    wh_payload = json.dumps(
+        {
+            "event": "review.completed",
+            "event_id": "evt_rev_cov",
+            "delivered_at": now_iso,
+            "review_id": "rev_cov",
+            "status": "completed",
+            "review": review_body,
+        }
+    ).encode("utf-8")
+    secret = "whsec_test_secret_1234567890"
+    webhooks = LenzWebhooks(secret=secret)
+    event = webhooks.parse(wh_payload, headers={SIGNATURE_HEADER: _sign(wh_payload, secret)})
+    assert isinstance(event, ReviewEvent)
+    assert event.review is not None
+    assert event.review.findings[0].fact is not None
+    assert event.review.findings[0].fact.coverage is not None
+    assert event.review.findings[0].fact.coverage.certificate_id == "cert_rev_1"
 
 
 def test_extract_statements_and_backwards_compatible_claims(any_client) -> None:

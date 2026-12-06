@@ -6,9 +6,9 @@ as coroutines::
     from lenz_io import AsyncLenz
 
     async with AsyncLenz() as client:  # reads LENZ_API_KEY
-        row = (await client.assess(claim="...")).claims[0]
-        v = await client.verify_and_wait(claim="...", depth="low")
-        async for item in client.verifications.iter():
+        review = await client.review_and_wait(text=draft)
+        checked = await client.check_and_wait(verifier="fact", statement="...")
+        async for item in client.iter_reviews():
             ...
 
 Both clients drive one shared core (``_core.py``, ``_polling.py``): every
@@ -597,9 +597,9 @@ class AsyncLenz:
         ``'unlisted'`` (readable by verification_id / at the /c/ URL, but
         never surfaced in the Library or search). Omit for private.
 
-        ``depth`` (optional): ``'standard'`` (default) or ``'low'``. ``'low'``
-        runs a shallower check — fewer sources, faster, same models — for half
-        the credits (5 instead of 10). The completed ``Verification.depth`` echoes the depth the
+        ``depth`` (optional): ``'standard'`` (default) or ``'low'`` (shallower
+        check — fewer sources, faster). Both cost 1 check (0 on a cache hit on
+        your account). The completed ``Verification.depth`` echoes the depth the
         verdict was actually produced with, which can be ``'standard'`` for a
         ``'low'`` request served from cache.
 
@@ -664,7 +664,7 @@ class AsyncLenz:
         to override the batch-wide value.
 
         ``depth`` (optional): batch-wide default, ``'standard'`` or ``'low'``
-        (shallower check — fewer sources, faster, 5 credits instead of 10).
+        (shallower check — fewer sources, faster; both cost 1 check per claim).
         Each item dict may set its own ``depth`` key to override the
         batch-wide value.
 
@@ -706,17 +706,19 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ExtractedClaims:
-        """Pull the verifiable claims out of any text. Sync, free, capped at
-        1000 calls/account/day (shared across your API keys).
+        """Pull the verifiable statements out of any text. Sync; 1 check per
+        call that returns at least one statement when not served from cache (0
+        when none are found or cached), and capped at 1000 calls/account/day
+        (shared across your API keys).
 
-        ``language`` (optional): return extracted claims in the target
-        language. Domain / status enums stay English. Leave it out for
-        English. ``"auto"`` writes the claims in the language of ``text``
+        ``language`` (optional): return extracted statements in the target
+        language. Status enums stay English. Leave it out for
+        English. ``"auto"`` writes the statements in the language of ``text``
         (for a ``text`` that is a single URL, of the fetched page); a short
         or undetectable text, or a detector failure, gives English. A
         concrete code always wins. The result's ``language`` says which one
-        the claims are written in: pass it on to ``assess`` or ``verify`` as
-        ``language`` to keep a chain in one language.
+        the statements are written in: pass it on to ``check``, ``assess`` or
+        ``verify`` as ``language`` to keep a chain in one language.
 
         ``focus`` (optional): narrow the result to the claims it describes,
         e.g. ``"market size, growth and competitors"``. At most 300
@@ -792,10 +794,12 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ExtractedClaims:
-        """Pull verifiable claims directly out of a Word (.docx), PDF (.pdf),
+        """Pull verifiable statements directly out of a Word (.docx), PDF (.pdf),
         image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm)
-        document or audio recording. Sync, free, capped at 1000
-        calls/account/day (shared across your API keys).
+        document or audio recording. Sync; 1 check per call that returns at
+        least one statement when not served from cache (0 when none are found
+        or cached), and capped at 1000 calls/account/day (shared across your
+        API keys).
 
         ``file``: a path (:class:`pathlib.Path` or ``str``), raw ``bytes``,
         or a binary file-like stream (such as an open file or :class:`io.BytesIO`).
@@ -870,7 +874,8 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> AssessResponse:
-        """Fast verdict via a 3-model frontier panel. Sync, typically ~15s.
+        """Fast verdict via a multi-model panel (legacy endpoint; prefer
+        :meth:`check` with ``verifier="fact"``). Sync, typically ~15s.
 
         Two input forms, one response shape:
 
@@ -879,11 +884,10 @@ class AsyncLenz:
           alias (``claim`` wins if both are given).
         * ``claims``: a list of up to 20 statements, assessed in one call
           (one parallel wave, ~15s). Exactly one ``AssessClaim`` comes
-          back per item, in the order sent. This is the step after
-          ``extract`` in the ladder::
+          back per item, in the order sent::
 
               out = await client.extract(text=llm_output)
-              claims = [c.claim for c in out.claims]
+              claims = [s.statement for s in out.statements]
               quick = [row for i in range(0, len(claims), 20)  # 20 a call
                        for row in (await client.assess(claims=claims[i : i + 20])).claims]
 
@@ -915,15 +919,15 @@ class AsyncLenz:
         A "No Public Record" row is a completed quick check: it has a
         ``confidence`` of ``"medium"`` or ``"low"`` (never ``"high"``), no
         score and no ``suggested_rewrite``. A quick check whose reviewers did
-        not reach an answer is a failed row instead: free,
+        not reach an answer is a failed row instead: not charged,
         ``upstream_unavailable`` and retryable.
 
         Use ``confidence`` to decide when to escalate: ``"low"`` rows are
         worth re-running through ``verify_batch_and_wait`` for the deep
         multi-model pipeline with citations.
 
-        ``language`` (optional, default ``""``): set to ``'es' / 'de' / 'fr' /
-        'it' / 'pt' / 'nl' / 'sv' / 'da' / 'no' / 'fi' / 'bg' / 'sr'`` to receive
+        ``language`` (optional, default ``""``): set to any of the 39 supported
+        codes (e.g. ``'es' / 'de' / 'fr' / 'it' / 'pt' / 'nl'``) to receive
         the claim text in that language, or to ``'auto'`` to answer in the
         language of the submitted text (with a ``claims`` list, one language is
         chosen for the whole request: the one most items are written in, else
@@ -936,7 +940,7 @@ class AsyncLenz:
         row: the claim with its wrong part corrected, for a claim the check
         found ``"False"`` or ``"Mostly False"`` with high confidence (``None``
         otherwise, or when there is no correction to write). Both forms, per
-        row, no extra credit. It is written from the quick check's reasoning
+        row, at no extra check. It is written from the quick check's reasoning
         and is not itself verified: review it, or run it through ``verify``,
         before using it. ``False`` sends nothing.
 
@@ -944,7 +948,7 @@ class AsyncLenz:
         ``httpx.Timeout``), overriding the client default for this one
         request, used as given, and so is a copy's (``with_options``, since
         3.2). Both forms otherwise use ``ASSESS_TIMEOUT`` (100s), or your
-        client timeout when you configured a longer one — the server runs framing and a 3-model panel inside one
+        client timeout when you configured a longer one — the server runs framing and a multi-model panel inside one
         request, and a long text can use the server's whole 90s budget.
         ``max_retries`` and ``extra_headers``: see :meth:`AsyncLenz.with_options`.
 
@@ -960,9 +964,9 @@ class AsyncLenz:
         replay the first answer for 24h — including for a claim whose verdict
         the server would otherwise refresh.
 
-        Paid — see ``await client.usage()``. 1 credit per claim assessed; a
-        single-string input read as N claims (up to 20) costs N; ``Error``
-        rows are free.
+        Paid — see ``await client.usage()``. 1 check per claim assessed (0 on a
+        cache hit on your account); a single-string input read as N claims
+        (up to 20) costs N; ``Error`` rows cost 0.
         """
         _call_options(timeout, max_retries, extra_headers, "assess()")
         _check_assess_forms(claim, text, claims)
@@ -1393,43 +1397,40 @@ class AsyncLenz:
         audio URL).
 
         ``max_checks`` (0-100, default 30) caps total checks across all
-        verifiers. Every claim in the draft gets checked (up to
-        ``max_assessments``, 0-100, default 30, most check-worthy first). The ones
-        whose quick verdict is in ``verdicts`` (default ``["False",
-        "Mostly False", "Mixed", "No Public Record"]``) OR whose confidence is in ``confidence``
-        (default ``["low"]``) get a deep check, up to ``max_verifications``
-        (default 5; ``0`` makes a quick-only review)
-        (``"standard"``, the default, or ``"low"``). When ``supplied_sources``
-        are provided, claims contradicted by a supplied source are also
-        deep-checked. ``None`` leaves a knob at
-        the server default; an empty list switches that rule off.
-        ``max_assessments=0`` checks no claim (with ``max_citations``:
-        a review of the draft's citations only).
+        verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
+        and ``visual`` on :meth:`review_file`), returning ``findings`` and
+        listing anything beyond the budget in ``unchecked`` (pass those items
+        with ``review_id`` to :meth:`check` to verify them later).
 
-        Only claims traced directly back to the draft are checked: a claim
+        The granular escalation and per-verifier knobs — ``escalate``,
+        ``verdicts``, ``confidence``, ``max_assessments``,
+        ``max_verifications``, and ``max_citations`` — are **deprecated** in
+        favour of ``max_checks``; they remain accepted for existing callers
+        (``None`` leaves a knob at the server default; ``max_assessments=0``
+        with ``max_citations`` runs a citation-only review). When
+        ``supplied_sources`` are provided, statements contradicted by a
+        supplied source are also escalated.
+
+        Only statements traced directly back to the draft are checked: one
         found nowhere in it, or found with a different figure, is left out.
-        Each claim row's ``positions`` says where the draft makes it (code
-        point offsets into ``text``; for a URL draft, ``None`` offsets and
-        the passage), and ``more_claim_locations`` does the same for
-        ``more_claims`` (one ``ClaimLocation`` per string).
+        Each finding's ``positions`` (and ``ReviewClaim.positions``) says
+        where the draft makes it (code point offsets into ``text``; for a URL
+        draft, ``None`` offsets and the passage), and ``unchecked`` (plus the
+        deprecated ``more_claim_locations``) carries positions for items past
+        the budget.
 
-        ``max_citations=N`` (1-20) also checks the draft's first N citations
-        (links and DOIs, read from ``text``; keep a link as a markdown link,
-        ``[words](https://...)``): does each source say what the draft says
-        it does? The findings are in ``citations`` and ``citation_issues``;
-        the ones found past N are listed in ``more_citations``. ``None`` or
-        ``0`` checks no citation and sends nothing.
-
-        ``suggest_edits=True`` also returns, for each claim with a suggested
-        rewrite (from its deep check, or from its quick check when the claim
-        stayed on the quick verdict), the smallest edits to the draft that
-        make it say what the rewrite says, in the draft's own language
-        (``ReviewClaim.suggested_edits``, copied on its issue). They cost no
-        extra credits, and the review completes once they are settled.
+        ``suggest_edits=True`` populates ``suggestion`` (``rewrite`` and
+        minimal ``edits`` in the draft's own language; also mirrored on the
+        deprecated ``ReviewClaim.suggested_edits``). Suggested edits cost no
+        extra checks, and the review completes once they are settled.
         ``False`` sends nothing.
 
-        Credits: 1 per claim assessed, plus 10 per
-        deep check. ``credits.charged`` on the review says what it cost.
+        Checks charged: 1 per statement checked by the fact verifier (fuller
+        investigation inside the review is included at 0 extra), 1 per checked
+        citation (unreadable or cached citations cost 0), and 1 for a math,
+        visual, or logic check only when it surfaces an issue (0 when clean);
+        cache hits on your account cost 0. ``credits.charged`` on the review
+        reports the total checks spent (wire key stays ``credits``).
 
         ``webhook_url``: ``None`` (default) sends ``review.completed`` /
         ``review.failed`` to your credential's default webhook URL, ``""``
@@ -2252,9 +2253,40 @@ class AsyncLenz:
         idempotency: bool = True,
     ) -> Check:
         """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
-        1 to 20 structured items (passing ``review_id`` and optional per-item
-        ``review_index`` to inherit context from an existing review) and return
-        unified ``findings[]``.
+        1 to 20 structured items and return unified ``findings[]``.
+
+        Pass items via one of ``items=[...]``, ``statements=[...]``, or
+        positional ``statement`` (strings, ``CheckItemInput`` dicts,
+        ``ExtractedStatement``, ``ClaimLocation``, ``ReviewMoreCitation``, or
+        ``UncheckedItem``). Fact checking is adaptive and takes no ``depth``
+        parameter: HTTP ``200`` when settled within the request window, or
+        ``202`` when an async investigation is queued or running (use
+        ``check_and_wait`` to poll ``GET /checks/{check_id}`` automatically, or
+        pass ``wait=False`` to return immediately).
+
+        Options:
+        - ``suggest_rewrite=True`` computes ``suggestion.rewrite`` on findings
+          where the evidence establishes a correction, at no extra check.
+        - ``context`` supplies up to 1,000 characters of entity/scope
+          disambiguation on ``verifier="fact"`` (not treated as evidence) or up
+          to 10,000 characters of surrounding text on ``math`` and ``logic``
+          (rejected on ``citation``).
+        - ``exclude_sources`` excludes up to 20 ``http(s)`` URLs, DOIs, or bare
+          domains (``"example.com"``) from ``fact`` retrieval (rejected on
+          non-``fact`` verifiers).
+        - ``supplied_sources`` passes up to 50 caller-supplied reference
+          documents (500,000 total characters).
+        - ``review_id`` (with optional per-item ``review_index`` or
+          ``UncheckedItem``s from ``review.unchecked``) runs the check in the
+          context of an existing review and records the findings back onto it;
+          ``context``, ``exclude_sources``, and ``supplied_sources`` are
+          rejected when ``review_id`` is set because the check inherits them
+          from the review.
+
+        Pricing: 1 check per ``fact`` statement or checked ``citation`` (full
+        four-stage investigations cost 0 extra checks; failed/unreadable rows
+        and account cache hits cost 0); ``math`` and ``logic`` cost 0 checks
+        when clean and 1 check when an issue is surfaced.
         """
         options = _call_options(timeout, max_retries, extra_headers, "check()")
         payload = _check_payload(
@@ -2375,6 +2407,14 @@ class AsyncLenz:
     ) -> Check:
         """Submit a check via ``check(...)`` and, if queued or running, poll
         ``GET /checks/{check_id}`` until it completes.
+
+        Accepts the same item and verifier options as :meth:`check`
+        (``verifier``, ``suggest_rewrite``, ``context``, ``exclude_sources``,
+        ``supplied_sources``, ``review_id``, ``language``, ``visibility``,
+        ``webhook_url``, ``wait``), plus ``timeout`` (seconds, default 600) and
+        ``on_update`` (called on each intermediate poll). Raises
+        :class:`CheckFailed` when the check fails or is cancelled, and
+        :class:`CheckTimeout` when ``timeout`` expires.
 
         ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
         the poll continues.
@@ -2771,7 +2811,8 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> Usage:
-        """The account's plan, credits and per-capability usage.
+        """The account's plan, check balance (``credits`` on the wire) and
+        per-capability usage.
 
         Request options (``timeout``, ``max_retries``, ``extra_headers``):
         see :meth:`AsyncLenz.with_options`.

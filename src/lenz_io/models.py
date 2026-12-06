@@ -673,8 +673,9 @@ VerificationVerdict = Literal["True", "Mostly True", "Mixed", "Mostly False", "F
 #: A confidence band, as read on a verification or an assess row.
 Confidence = Literal["low", "medium", "high"]
 
-#: A check's depth: ``"standard"`` (10 credits) or ``"low"`` (5 credits,
-#: fewer sources). The ``depth=`` arguments stay ``str``.
+#: A legacy ``/verify`` depth: ``"standard"`` or ``"low"`` (fewer sources).
+#: Both are priced the same, 1 check. ``/check`` takes no depth. The
+#: ``depth=`` arguments stay ``str``.
 Depth = Literal["standard", "low"]
 
 
@@ -750,7 +751,10 @@ Evidence = Source
 
 
 class DebateSide(_Lax):
-    """One side of the adversarial debate transcript."""
+    """One side of the legacy ``debate_pro`` / ``debate_con`` audit blocks.
+
+    The pipeline no longer runs that stage, so current verifications
+    may leave both ``None``."""
 
     role: str = ""
     argument: str = ""
@@ -865,8 +869,8 @@ class Coverage(_Lax):
 
     Present only when covered verification is enabled on the account's plan;
     ``None`` otherwise. It describes the pair (your account, this analysis),
-    not the analysis alone — two accounts can hold two certificates over one
-    cached verdict, so the block you see is never another customer's.
+    not the analysis alone — each certificate is issued strictly to your
+    account, so the block you see is never another customer's.
 
     ``reasons`` is empty exactly when ``status`` is not ``"uncovered"``.
 
@@ -932,12 +936,11 @@ class Verification(_Lax):
     fields on the API surface (``modified_at`` is the deprecated 2.x name of
     the second); a claim's ``published_at`` is not part of the API.
 
-    1.1.0: dropped ``url`` and ``visibility``. API claims are private by
-    default and referenced by ``verification_id`` only. Cache-hit on
-    another customer's claim is transparent — the customer always sees
-    their own ``verification_id``, never another customer's.
+    API claims are private by default and referenced by ``verification_id``
+    only; verdicts are cached strictly per account (24h default, 1h for
+    time-sensitive claims), never shared across customers.
 
-    Later: ``visibility`` returns — 'private' | 'unlisted' | 'public'. It
+    ``visibility`` is ``'private' | 'unlisted' | 'public'``. It
     echoes what you set on submit ('private'/'unlisted' are settable;
     'public' can only be read, for listed claims). ``url`` returns as the
     address of the verification's page on lenz.io (``None`` when there is no
@@ -1488,9 +1491,9 @@ class AssessResponse(Result):
     """Output of ``POST /assess``.
 
     Single form (``assess(claim=...)``): ``claims`` is one entry per claim
-    found in the input — up to 20, at 1 credit each. A text that makes more
+    found in the input — up to 20, at 1 check each. A text that makes more
     claims than one call checks gets its most check-worthy 20 checked and the
-    rest listed in ``more_claims``, unchecked and free: send them back with
+    rest listed in ``more_claims``, unchecked and not charged: send them back with
     ``assess(claims=...)``, 20 a call, to check them. ``error`` is set when
     the input holds no checkable claim.
 
@@ -1627,8 +1630,10 @@ class CancelResult(Result):
 class Progress(_Lax):
     """Where a running verification has got to. Advisory — never results.
 
-    ``step`` is one of ``starting`` / ``framing`` / ``research`` / ``debate``
-    / ``adjudication`` / ``conclusion``. ``index`` is the 1-based stage
+    ``step`` is a stage name such as ``starting`` / ``framing`` /
+    ``research`` / ``adjudication`` (the panel review) / ``conclusion``;
+    a server may also report the retired ``debate`` stage, so treat it as an
+    open string. ``index`` is the 1-based stage
     position (0 while ``starting``) out of ``total``; read ``total`` off the
     response rather than hard-coding it. ``poll_after_seconds`` is how long
     to wait before looking again — :meth:`Lenz.verify_and_wait` honours it
@@ -1886,10 +1891,12 @@ class BatchItemResult(_Lax):
 class UsageCredits(_Lax):
     """The account's credit balance — the one pool every capability spends.
 
-    Every billable call debits this pool at the weight in :attr:`Usage.costs`
-    (``/verify`` is 10 credits — 5 at ``depth="low"``, published as
-    ``cost_options["verify"]["depth"]["low"]`` — ``/assess`` is 1, ``/extract`` is
-    free). Two buckets: the monthly allowance for the current plan, which
+    Every billable call debits this pool at the weight in :attr:`Usage.costs`.
+    The unit is a check (the wire keeps the name ``credits``): one fact
+    check per statement, one per checked citation, a math, visual or logic
+    check only when it surfaces an issue, a standalone ``/extract`` that
+    returns statements, a legacy ``/verify`` or ``/assess`` call; cache hits
+    cost 0. Two buckets: the monthly allowance for the current plan, which
     resets at ``resets_at``, and non-expiring ``extra`` credits from grants and
     top-ups, spent only once the allowance is gone. ``remaining`` covers both
     and is what a call is checked against. ``bonus`` is the deprecated old
@@ -1956,17 +1963,15 @@ class UsageCapacity(_Lax):
     on the single balance in :attr:`Usage.credits`, at the weight in
     :attr:`Usage.costs`; this block answers "how many ``/verify`` calls could I
     still make if I spent everything on them". Spending on any capability moves
-    every block, and the division floors — a ``verify`` block (weight 10) ticks
-    once per 10 credits spent anywhere.
+    every block, and the division floors — a block with weight 2 would tick
+    once per 2 checks spent anywhere.
 
     - ``quota_*``  — the monthly allowance projected into this unit; resets
       every period (see :attr:`Usage.quota_resets_at`). ``quota_used`` is
       derived as ``quota_total - quota_remaining``, so ``quota_used +
       quota_remaining == quota_total`` always holds.
     - ``bonus``    — :attr:`UsageCredits.extra`, the non-expiring part of the
-      balance, in this unit. A user holding 5 extra credits sees
-      ``assess.bonus == 5`` and ``verify.bonus == 0``: 5 credits does not
-      buy a verification.
+      balance, in this unit (``extra // cost``).
 
     ``remaining`` is the usable capacity across both buckets.
     """
@@ -2010,7 +2015,9 @@ class UsageCapacity(_Lax):
 
 
 class UsageExtract(_Lax):
-    """Daily ``/extract`` usage — a per-day rate limit, not credit-based."""
+    """Daily ``/extract`` call counter — the 1,000-calls/day account cap
+    (standalone extractions returning ≥1 uncached statement also spend 1
+    check from :attr:`Usage.credits`)."""
 
     calls_today: int = 0
     daily_limit: int = 0
@@ -2018,28 +2025,28 @@ class UsageExtract(_Lax):
 
 
 #: The per-capability blocks the original /me/usage carried, with the price
-#: each was projected at when a response publishes none.
-_BLOCK_COSTS = (("verify", 10), ("ask", 1), ("assess", 1))
+#: each is projected at when a response publishes none (or prices it at 0):
+#: 1 check each. (``ask`` is retired; ``Usage.ask`` stays default-empty
+#: unless the server itself sent an ``ask`` block.)
+_BLOCK_COSTS = (("verify", 1), ("assess", 1))
 
 
 class Usage(Result):
     """Returned by ``GET /me/usage`` — the account's balance and what it buys.
 
-    ``credits`` is the balance and ``costs`` is the price list (credits per
-    call, keyed by capability). The ``verify`` / ``ask`` / ``assess`` blocks
-    are **projections** of that one pool into each capability's unit — read
-    whichever is convenient, they all describe the same money, and spending on
-    one moves all of them.
+    ``credits`` is the balance in checks and ``costs`` is the price list
+    (checks per call, keyed by capability); the wire keeps the ``credits``
+    name. The deprecated ``verify`` / ``ask`` / ``assess`` blocks are
+    **projections** of that one pool into each capability's unit — they all
+    describe the same balance, and spending on one moves all of them.
 
-    ``extract`` is free at the pool (``costs["extract"] == 0``) and is bounded
-    by a per-account daily fair-use cap instead; it rejects with 429, never
-    402.
+    A standalone ``extract`` costs 1 check when it returns at least one
+    statement and is not served from cache (0 otherwise), and is also
+    bounded by a per-account daily cap that rejects with 429.
 
     ``costs`` names capabilities, one entry each, at the default price.
-    Prices that depend on a request PARAMETER live in :attr:`cost_options`,
-    nested capability → parameter → value. Divide ``credits.remaining`` by one
-    of those yourself for the low-depth count — there is deliberately no
-    ``verify_low`` block beside ``verify``.
+    :attr:`cost_options` (parameter-dependent prices) is sent only on API
+    version ``2026-05-13``.
     """
 
     _null_ok = field_validator("verify", "ask", "assess", mode="wrap")(classmethod(_null_reads_unsent))
@@ -2057,8 +2064,8 @@ class Usage(Result):
     quota_resets_at: str | None = Field(default=None, json_schema_extra={"deprecated": True})
     #: The credit balance — the authoritative number. Empty on older servers.
     credits: UsageCredits = Field(default_factory=UsageCredits)
-    #: Credits per call, keyed by CAPABILITY, at its default price:
-    #: ``{"verify": 10, "assess": 1, "extract": 0}``. Empty on older
+    #: Checks per call, keyed by CAPABILITY, at its default price, for
+    #: example ``{"verify": 1, "assess": 1, "extract": 1}``. Empty on older
     #: servers. Read the weight from here rather than hard-coding it — new
     #: keys appear without an SDK release, and the SDK never rewrites the
     #: server's own key names.
@@ -2066,29 +2073,16 @@ class Usage(Result):
     #: Contains capability names and nothing else. Prices that depend on a
     #: request parameter are in :attr:`cost_options`.
     costs: dict[str, int] = Field(default_factory=dict)
-    #: Prices that depend on a request PARAMETER, nested capability →
-    #: parameter → value::
+    #: **Legacy**: sent only on API version ``2026-05-13``; empty on
+    #: ``2026-10-11`` and on servers predating the field. Prices that depend
+    #: on a request PARAMETER, nested capability → parameter → value, e.g.
+    #: ``{"verify": {"depth": {"standard": 1, "low": 1}}}``. Every
+    #: capability here also appears in :attr:`costs`, so reading only
+    #: ``costs`` is never wrong.
     #:
-    #:     {"verify": {"depth": {"standard": 10, "low": 5}}}
-    #:
-    #: Read as "on ``verify``, the ``depth`` parameter prices like this".
-    #: Empty on servers predating this field.
-    #:
-    #: Every capability here also appears in :attr:`costs` at its default
-    #: price, so reading only ``costs`` is imprecise, never wrong. A caller
-    #: wanting "how many low-depth verifications can I afford" divides
-    #: ``credits.remaining`` by ``cost_options["verify"]["depth"]["low"]``.
-    #:
-    #: Nested rather than flat so that a future request parameter adds a key
-    #: under its capability instead of a new top-level entry — ``costs`` stays
-    #: a list of capability names, safe to iterate.
-    #:
-    #: You are charged for the depth you **requested**, not the one served; a
-    #: verdict served from the last hour's cache is free (except a ``verify``
-    #: that issues a new warranty certificate). The ``depth`` echoed on a
-    #: completed verification is what the verdict was PRODUCED with, so it can
-    #: read ``standard`` on a ``low`` request — the echo describes the
-    #: evidence, the charge follows the request.
+    #: A verdict served from your account's own cache costs 0. The ``depth``
+    #: echoed on a completed verification is what the verdict was PRODUCED
+    #: with, so it can read ``standard`` on a ``low`` request.
     cost_options: dict[str, dict[str, dict[str, int]]] = Field(default_factory=dict)
     #: DEPRECATED, kept for existing code. Derive from :attr:`credits` and
     #: :attr:`costs` instead::
@@ -2284,8 +2278,9 @@ class EscalationPolicy(_Lax):
 
     A claim is deep-checked when its quick verdict is in ``verdicts`` (by
     default ``False``, ``Mostly False``, ``Mixed`` and ``No Public Record``) OR
-    its confidence band is in ``confidence``, up to ``max_verifications`` of them,
-    at ``depth``. When ``supplied_sources`` are provided, claims contradicted by
+    its confidence band is in ``confidence``, within the review's
+    ``max_checks`` budget (``max_verifications`` on legacy requests). When
+    ``supplied_sources`` are provided, claims contradicted by
     a supplied source are also escalated (``matched_rules`` includes ``"verdict"``).
     ``max_assessments`` is how many of the draft's claims, most check-worthy
     first, got a quick verdict.
@@ -2412,9 +2407,9 @@ class ReviewSummary(_Lax):
 
 
 class ReviewCredits(_Lax):
-    """``charged`` is the net credits the review cost the account, its
-    citation checks included. It is final once no deep check or citation
-    check is running: read it at ``completed``."""
+    """``charged`` is the net checks the review cost the account (wire key
+    stays ``credits``), its citation checks included. It is final once no
+    deep check or citation check is running: read it at ``completed``."""
 
     charged: int = 0
 
@@ -2909,10 +2904,19 @@ class Suggestion(_Lax):
 
 
 class FactFindingDetail(_Lax):
-    """Fact-verifier detail block on a ``Finding``."""
+    """Fact-verifier detail block on a ``Finding``.
+
+    ``sources`` lists the pages examined; ``url`` links the full report when
+    one was generated. ``coverage`` is the warranty block for a completed fact
+    finding, sent only to the account that owns the review or check (on
+    ``POST /check``, ``GET /checks/{id}``, ``GET /reviews/{id}`` and the
+    ``review.completed`` webhook). It is ``None`` for anyone else, for a failed
+    finding, and on servers that predate it. See :class:`Coverage`.
+    """
 
     sources: list[TraceSource] = Field(default_factory=list)
     url: str | None = None
+    coverage: Coverage | None = None
 
 
 class CitationCited(_Lax):

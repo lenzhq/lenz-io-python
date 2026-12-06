@@ -2,49 +2,42 @@
 
     pip install lenz-io
 
-Check the facts, figures, and citations in your work, in six calls: four form
-a research-depth ladder (find claims, judge them fast, prove them deep, follow
-up), ``review`` runs the ladder on a whole draft, and ``citecheck`` checks a
-draft's sources on its own:
+Three canonical calls check the statements, figures, logic, visuals, and
+citations in your work — ``review`` (a whole document), ``extract`` (pull
+verifiable statements out of text or a file), and ``check`` (run one verifier
+on 1-20 items):
 
     from lenz_io import Lenz
     client = Lenz()  # reads LENZ_API_KEY
 
-    row = client.assess(claim="The Great Wall of China is visible from space.").claims[0]
-    print(row.verdict, row.confidence)
-
-    # /review — every claim quick-checked, the doubtful ones deep-checked (2-4 min)
+    # 1. /review — whole document across fact, citation, math, visual, and logic verifiers
     review = client.review_and_wait(text=draft)
-    for issue in review.issues:
-        print(issue.verdict, issue.claim, issue.suggested_rewrite)
+    for finding in review.findings:
+        if finding.is_issue:
+            print(finding.verifier, finding.verdict, finding.statement)
 
-The primitives, call by call:
-
-    from lenz_io import Lenz
-    client = Lenz(api_key="lenz_...")
-
-    # 1. /extract — pull verifiable claims out of text (free, 1000/day)
+    # 2. /extract — pull verifiable statements out of text (1 check when ≥1 returned, 0 cached/empty)
     out = client.extract(text=llm_output)
-    claims = [c.claim for c in out.claims]
+    statements = [s.statement for s in out.statements]
 
-    # 2. /assess — 20 claims a call (extract finds up to 100), one row per claim, same order (paid)
-    quick = [row for i in range(0, len(claims), 20) for row in client.assess(claims=claims[i : i + 20]).claims]
-    # a row with status == "failed" got no verdict: see its failure.code and failure.hint;
-    # a compound item lists the claims it did not assess in more_claims
+    # 3. /check — run one verifier ('fact' | 'citation' | 'math' | 'logic') on up to 20 items
+    checked = client.check_and_wait(verifier="fact", items=statements[:20])
+    for finding in checked.findings:
+        print(finding.verdict, finding.statement)
 
-    # 3. /verify — escalate the low-confidence rows to the full pipeline (~90s, paid)
-    # verify_batch_and_wait takes up to 20 claims a call: the first 20 here
-    doubtful = [{"claim": c.claim} for c in quick if c.status == "completed" and c.confidence == "low"][:20]
-    results = client.verify_batch_and_wait(claims=doubtful) if doubtful else []
+The earlier single-purpose calls remain supported: ``assess``,
+``verify`` / ``verify_and_wait``, ``verify_batch`` / ``verify_batch_and_wait``,
+``verifications``, and ``citecheck`` / ``citecheck_and_wait``.
 
 The same calls from asyncio, as coroutines:
 
     from lenz_io import AsyncLenz
 
     async with AsyncLenz() as client:
-        row = (await client.assess(claim="...")).claims[0]
+        checked = await client.check_and_wait(verifier="fact", statement="...")
+        print(checked.findings[0].verdict)
 
-See https://lenz.io/api/v1/docs/ for the full API reference.
+See https://lenz.io/developers for the developer documentation and API reference.
 """
 
 from typing import TYPE_CHECKING, Any

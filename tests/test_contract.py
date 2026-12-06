@@ -742,7 +742,7 @@ def test_unified_fact_check_contract():
     from lenz_io.models import Check, EscalationPolicy, FactFindingDetail, Finding, FindingStatus
 
     assert typing.get_args(FindingStatus) == ("completed", "failed")
-    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url"}
+    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url", "coverage"}
     assert Finding().status == "completed"
     assert EscalationPolicy().max_checks is None
     assert EscalationPolicy.model_validate({"max_checks": 40}).max_checks == 40

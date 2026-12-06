@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlsplit, urlunsplit
 
 import typer
@@ -15,7 +15,7 @@ import typer
 from lenz_io import Lenz
 from lenz_io.errors import LenzError, LenzVerificationNotReadyError
 
-from ._run import execute, read_text_arg
+from ._run import execute, parse_source_file_args, read_text_arg
 from .config import ENV_API_KEY, clear_api_key, config_path, mask_key, save_api_key
 from .context import CLIState
 from .errors import CLIError
@@ -93,7 +93,8 @@ def extract(
         help="Last PDF page to extract claims from (1-indexed, inclusive; PDF files only).",
     ),
 ) -> None:
-    """Pull verifiable claims out of text or document files. No credit charge (1000/day) — but needs a key."""
+    """Pull verifiable claims out of text or document files. Needs a key; 1 check per call that returns
+    claims (0 when none are found or the result is cached), up to 1000 calls a day."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -166,39 +167,118 @@ def check(
         "--doi",
         help="Cited DOI when --verifier citation is used.",
     ),
+    context: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--context",
+        metavar="TEXT",
+        help="Surrounding text that helps read the statements (not checked itself).",
+    ),
+    exclude_source: Optional[list[str]] = typer.Option(  # noqa: B008, UP045
+        None,
+        "--exclude-sources",
+        metavar="URL|DOI|DOMAIN",
+        help="Leave this source out of the research (--verifier fact only). Repeatable.",
+    ),
+    source_file: Optional[list[str]] = typer.Option(  # noqa: B008, UP045
+        None,
+        "--source-file",
+        "--supplied-source",
+        metavar="[META:]PATH",
+        help="Supplied source document to check against. Repeatable.",
+    ),
+    review_id: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--review-id",
+        metavar="REVIEW_ID",
+        help="Check in the context of an earlier review (its context and sources are reused).",
+    ),
+    review_index: Optional[list[int]] = typer.Option(  # noqa: B008, UP045
+        None,
+        "--review-index",
+        metavar="N",
+        min=0,
+        help="With --review-id: the review's statement N (0-based). Repeatable; pairs with statements in order.",
+    ),
     timeout: float = typer.Option(180.0, "--timeout", help="Max seconds to wait."),
 ) -> None:
-    """Run a verifier (fact, citation, math, or logic) on 1-20 statements."""
+    """Run a verifier (fact, citation, math, or logic) on 1-20 statements. Needs a key.
+
+    fact and citation cost 1 check per statement; math and logic cost 1 check only when they surface an issue.
+    """
     state: CLIState = ctx.obj
     out = state.output
 
     def work(client: Lenz) -> None:
-        raw_items = list(statement or [])
-        if not raw_items:
+        v_norm = verifier.strip().lower()
+        indices = list(review_index or [])
+        if review_id is not None and (not review_id.strip() or len(review_id.strip()) > 64):
+            raise CLIError(
+                "--review-id must be a non-empty string of at most 64 characters.",
+                code="invalid_usage",
+                exit_code=2,
+            )
+        if indices and review_id is None:
+            raise CLIError("--review-index needs --review-id.", code="invalid_usage", exit_code=2)
+        if exclude_source and v_norm != "fact":
+            raise CLIError("--exclude-sources works with --verifier fact only.", code="invalid_usage", exit_code=2)
+        if review_id is not None and (context is not None or exclude_source or source_file):
+            raise CLIError(
+                "--review-id reuses the review's context and sources; "
+                "drop --context, --exclude-sources and --source-file.",
+                code="invalid_usage",
+                exit_code=2,
+            )
+        raw_items: list[str | None] = list(statement or [])
+        if not raw_items and indices:
+            # The review already holds the statement text.
+            raw_items = [None] * len(indices)
+        elif not raw_items:
             raw_items = [read_text_arg(None)]
         elif len(raw_items) == 1 and raw_items[0] == "-":
             raw_items = [read_text_arg("-")]
-        v_norm = verifier.strip().lower()
-        items_payload = []
-        for s in raw_items:
-            item_dict: dict[str, str] = {"statement": s}
+        if indices and len(indices) != len(raw_items):
+            raise CLIError(
+                f"Got {len(raw_items)} statements and {len(indices)} --review-index values; "
+                "pass one index per statement.",
+                code="invalid_usage",
+                exit_code=2,
+            )
+        items_payload: list[dict[str, Any]] = []
+        for pos, s in enumerate(raw_items):
+            item_dict: dict[str, Any] = {}
+            if s is not None:
+                item_dict["statement"] = s
+            if indices:
+                item_dict["review_index"] = indices[pos]
             if url:
                 item_dict["url"] = url
             if doi:
                 item_dict["doi"] = doi
             items_payload.append(item_dict)
+        options: dict[str, Any] = {}
+        if context is not None:
+            options["context"] = context
+        if exclude_source:
+            options["exclude_sources"] = list(exclude_source)
+        sources = parse_source_file_args(source_file)
+        if sources is not None:
+            options["supplied_sources"] = sources
+        if review_id:
+            options["review_id"] = review_id
         with out.working(f"Checking ({v_norm})…"):
             if v_norm in ("fact", "citation"):
                 result = client.check_and_wait(
                     verifier=v_norm,
                     items=items_payload,
                     timeout=timeout,
+                    **options,
                 )
             else:
                 result = client.check(
                     verifier=v_norm,
                     items=items_payload,
                     timeout=timeout,
+                    **options,
                 )
         render_check(out, result)
 
@@ -212,7 +292,7 @@ def assess(
         help="Claim to assess ('-' or pipe = stdin). Several claims = one call, one verdict per claim (up to 20).",
     ),
 ) -> None:
-    """Fast 3-model verdict (cheaper/quicker than `verify`). Needs a key."""
+    """Legacy: a fast verdict on 1-20 claims (prefer `lenz check`). Needs a key; 1 check per claim."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -264,7 +344,7 @@ def show(
     verification_id: str = typer.Argument(..., help="The 8-char verification_id (from verify/assess output)."),
     concise: bool = typer.Option(False, "--concise", "-c", help="Compact view (verdict + summary + sources only)."),
 ) -> None:
-    """Show the full report for a past verification — sources, warnings, and the panel/debate audit. Needs a key."""
+    """Show the full report for a past verification — sources, warnings, and the panel audit. Needs a key."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -298,7 +378,7 @@ def show(
 
 
 def usage(ctx: typer.Context) -> None:
-    """Show this key's account usage — plan, credit balance, and today's extract calls. Needs a key."""
+    """Show this key's account usage — plan, checks left, and today's extract calls. Needs a key."""
     state: CLIState = ctx.obj
     out = state.output
 

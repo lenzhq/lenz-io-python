@@ -163,7 +163,7 @@ def _render(body: dict) -> str:
 def test_the_render_of_a_recorded_check():
     text = _render(COMPLETED)
     lines = text.splitlines()
-    assert lines[0] == f"Citation check {CHECK_ID}: issues found — 3 credits charged"
+    assert lines[0] == f"Citation check {CHECK_ID}: issues found — 3 checks charged"
     i = lines.index("10 sources cited in your draft")
     assert lines[i + 1] == "3 checked, 2 with a problem. 1 could not be checked."
     assert lines[i + 2] == "6 more were not checked: one check covers 4."

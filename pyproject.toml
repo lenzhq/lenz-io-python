@@ -10,7 +10,7 @@ readme = "README.md"
 license = "MIT"
 authors = [{ name = "Lenz", email = "support@lenz.io" }]
 requires-python = ">=3.10"
-keywords = ["lenz", "fact-check", "llm", "hallucination", "verification", "api", "sdk", "ai"]
+keywords = ["lenz", "accuracy-verification", "citation-verification", "document-verification", "verification", "llm", "api", "sdk"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
@@ -69,7 +69,7 @@ lenz = "lenz_io.cli:main"
 
 [project.urls]
 Homepage = "https://lenz.io"
-Documentation = "https://lenz.io/api/v1/docs/"
+Documentation = "https://lenz.io/developers"
 Repository = "https://github.com/lenzhq/lenz-io-python"
 Issues = "https://github.com/lenzhq/lenz-io-python/issues"
 Changelog = "https://github.com/lenzhq/lenz-io-python/blob/main/CHANGELOG.md"

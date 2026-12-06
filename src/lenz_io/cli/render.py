@@ -350,7 +350,7 @@ def _render_audit(out: Output, a: Audit | None) -> None:
 
 def render_verification_full(out: Output, v: Verification | None, *, concise: bool = False) -> None:
     """Full dossier for `lenz show` — verdict, claim/meta, summary, warnings,
-    ALL sources, and the panel/debate audit. ``concise`` falls back to the
+    ALL sources, and the panel audit. ``concise`` falls back to the
     compact `verify`-style view. JSON output is always the complete object."""
     if v is None:
         _verification_missing(out)  # -> NoReturn
@@ -522,30 +522,24 @@ def _capacity_row(
     *,
     price_note: str = "",
 ) -> None:
-    """One capability's slice of the credit pool: usable total + breakdown.
+    """One capability's slice of the check pool: usable total + breakdown.
 
     ``remaining`` is how many of THESE calls the balance still buys (monthly
-    allowance + extra credits, in this capability's unit); the dim tail shows
+    allowance + extra checks, in this capability's unit); the dim tail shows
     the split — ``used / total quota``, ``+N extra`` when the account holds
-    non-expiring extra credits, and the per-call price when the server states one.
-
-    ``price_note`` appends a second price to that tail (today: the ``verify``
-    row's ``depth="low"`` half price). It rides on the existing row instead of
-    getting a row of its own because it is a PRICE, not a capability — there
-    is no separate low-depth allowance, and printing one would imply a second
-    balance."""
+    non-expiring extra checks, and the per-call price when the server states one."""
     detail = f"{cap.used} / {cap.total} quota"
     if cap.extra:
         detail += f" + {cap.extra} extra"
     if cost:
-        detail += f" · {_count(cost, 'credit')} each"
+        detail += f" · {_count(cost, 'check')} each"
         if price_note:
             detail += f" · {price_note}"
     out.console.print(f"  {label + ':':<9} {cap.remaining} left  [dim]({detail})[/dim]")
 
 
 def _count(n: int, unit: str) -> str:
-    """``1 credit`` / ``10 credits`` — singular when n == 1."""
+    """``1 check`` / ``3 checks`` — singular when n == 1."""
     return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
 
 
@@ -592,15 +586,16 @@ def render_usage(out: Output, u: Usage) -> None:
     # Falls back to the slug on older servers.
     _plan = u.plan_label or u.plan or "—"
     out.console.print(f"[bold]Lenz usage[/bold]  [dim]({_plan} plan)[/dim]")
-    # The balance leads: one pool funds everything, and the per-capability rows
-    # below are projections of it. Servers predating the pool send no `credits`
-    # block at all — then there is no balance to lead with, so skip the headline
-    # rather than print a confident "0 credits left".
+    # The balance leads: one pool of checks funds everything, and the
+    # per-capability rows below are projections of it (wire key stays
+    # `credits`). Servers predating the pool send no `credits` block at all —
+    # then there is no balance to lead with, so skip the headline rather than
+    # print a confident "0 checks left".
     if _has_credit_pool(u):
         verifications = _count(_equivalent(u, "verify"), "verification")
         assessments = _count(_equivalent(u, "assess"), "assessment")
         equivalents = f"≈ {verifications} · {assessments}"
-        out.console.print(f"  [bold]{u.credits.remaining} credits left[/bold]  [dim]({equivalents})[/dim]")
+        out.console.print(f"  [bold]{_count(u.credits.remaining, 'check')} left[/bold]  [dim]({equivalents})[/dim]")
         _capacity_row(out, "Verify", _projection(u, "verify"), u.costs.get("verify"))
         _capacity_row(out, "Assess", _projection(u, "assess"), u.costs.get("assess"))
     ex = u.extract
@@ -608,20 +603,23 @@ def render_usage(out: Output, u: Usage) -> None:
     if ex.unlimited:
         out.console.print(f"  {label} [dim]unlimited[/dim]")
     else:
-        out.console.print(f"  {label} {ex.calls_today} / {ex.daily_limit} today  [dim](free — no credit charge)[/dim]")
+        out.console.print(
+            f"  {label} {ex.calls_today} / {ex.daily_limit} today  "
+            "[dim](1 check when statements are found; 0 if empty or cached)[/dim]"
+        )
     resets_at = u.credits.resets_at
     if resets_at:
-        out.console.print(f"  [dim]Credits reset {_humanize_reset(resets_at)}[/dim]")
+        out.console.print(f"  [dim]Checks reset {_humanize_reset(resets_at)}[/dim]")
 
 
 def _has_credit_pool(u: Usage) -> bool:
-    """Did this server report a credit pool at all? (False pre-2026-08-29.)"""
+    """Did this server report a check pool (wire key ``credits``) at all? (False pre-2026-08-29.)"""
     c = u.credits
     return bool(c.total or c.remaining or c.used or c.extra or u.costs)
 
 
 class _Projection(NamedTuple):
-    """The credit pool in one capability's unit (calls it would buy)."""
+    """The check pool in one capability's unit (calls it would buy)."""
 
     used: int
     total: int
@@ -630,7 +628,7 @@ class _Projection(NamedTuple):
 
 
 #: The price each capability's row is projected at when the price list leaves it out.
-_DEFAULT_COSTS = {"verify": 10, "assess": 1}
+_DEFAULT_COSTS = {"verify": 1, "assess": 1}
 
 
 def _projection(u: Usage, capability: str) -> _Projection:
