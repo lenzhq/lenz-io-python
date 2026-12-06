@@ -954,3 +954,164 @@ def test_check_webhooks_parse_and_verify(event_name: str) -> None:
     parsed_direct = parse_webhook(payload)
     assert isinstance(parsed_direct, CheckWebhookPayload)
     assert parsed_direct.check_id == "chk_wh_1"
+
+
+def test_run_progress_stats_and_warnings_models_and_exports() -> None:
+    import lenz_io
+    from lenz_io import Progress, ReviewList, ReviewListItem, RunProgress, RunWarning, Stats, models
+
+    for name in ("RunProgress", "Stats", "RunWarning"):
+        assert name in lenz_io.__all__
+        assert name in models.__all__
+
+    # Existing TaskStatus Progress stays distinct and untouched.
+    assert Progress is not RunProgress
+    legacy_p = Progress(step="research", index=2, total=4)
+    assert legacy_p.step == "research"
+
+    # Full review with progress, stats (including sources + domains), and warnings.
+    full = ReviewFull.model_validate(
+        {
+            "review_id": "rev_psw_1",
+            "view": "full",
+            "status": "verifying",
+            "outcome": None,
+            "created_at": "2026-10-12T10:00:00Z",
+            "completed_at": None,
+            "language": "en",
+            "poll_after_seconds": 3,
+            "progress": {"message": "Checking 4 statements…", "completed": 2, "total": 4, "extra_future": True},
+            "stats": {
+                "checked": 2,
+                "issues": 1,
+                "failed": 0,
+                "unchecked": 5,
+                "sources": 14,
+                "domains": 6,
+            },
+            "warnings": [
+                {"code": "input_truncated", "verifier": None, "message": "Draft was truncated at 50,000 characters."},
+                {
+                    "code": "citations_skipped",
+                    "verifier": "citation",
+                    "message": "Citations on a linked URL are not checked.",
+                },
+            ],
+            "policy": {},
+            "summary": {"claims_selected": 4},
+            "credits": {"charged": 4},
+            "findings": [_sample_fact_finding_dict()],
+            "issues": [],
+            "failures": [],
+            "citation_issues": [],
+            "citation_failures": [],
+            "claims": [],
+            "citations": [],
+            "failure": None,
+        }
+    )
+    assert isinstance(full.progress, RunProgress)
+    assert full.progress.message == "Checking 4 statements…"
+    assert full.progress.completed == 2
+    assert full.progress.total == 4
+    assert isinstance(full.stats, Stats)
+    assert full.stats.checked == 2
+    assert full.stats.issues == 1
+    assert full.stats.failed == 0
+    assert full.stats.unchecked == 5
+    assert full.stats.sources == 14
+    assert full.stats.domains == 6
+    assert len(full.warnings) == 2
+    assert isinstance(full.warnings[0], RunWarning)
+    assert full.warnings[0].code == "input_truncated"
+    assert full.warnings[0].verifier is None
+    assert full.warnings[1].verifier == "citation"
+    assert full.warnings[1].message == "Citations on a linked URL are not checked."
+
+    # ReviewIssues with zero-retention stats (domains=None).
+    issues = ReviewIssues.model_validate(
+        {
+            "review_id": "rev_psw_2",
+            "view": "issues",
+            "status": "completed",
+            "outcome": "issues_found",
+            "progress": None,
+            "stats": {"checked": 4, "issues": 1, "failed": 0, "unchecked": 0, "sources": 9, "domains": None},
+            "warnings": [{"code": "truncated", "message": "Truncated."}],
+        }
+    )
+    assert issues.progress is None
+    assert issues.stats is not None
+    assert issues.stats.sources == 9
+    assert issues.stats.domains is None
+    assert len(issues.warnings) == 1
+    assert issues.warnings[0].verifier is None
+
+    # ReviewListItem / ReviewList with stats (present and omitted).
+    rev_list = ReviewList.model_validate(
+        {
+            "items": [
+                {
+                    "review_id": "rev_list_1",
+                    "status": "completed",
+                    "outcome": "clean",
+                    "stats": {"checked": 3, "issues": 0, "failed": 0, "unchecked": 0, "sources": 7, "domains": 4},
+                },
+                {
+                    "review_id": "rev_list_legacy",
+                    "status": "completed",
+                    "outcome": "clean",
+                },
+            ],
+            "total": 2,
+            "page": 1,
+            "page_size": 20,
+        }
+    )
+    assert isinstance(rev_list.items[0], ReviewListItem)
+    assert rev_list.items[0].stats is not None
+    assert rev_list.items[0].stats.sources == 7
+    assert rev_list.items[0].stats.domains == 4
+    assert rev_list.items[1].stats is None
+
+    # Check in-flight and settled (plus backward compatibility when fields are omitted).
+    chk_live = Check.model_validate(
+        {
+            "check_id": "chk_psw_1",
+            "verifier": "fact",
+            "status": "running",
+            "progress": {"message": "Researching statement…", "completed": 1, "total": 3},
+        }
+    )
+    assert isinstance(chk_live.progress, RunProgress)
+    assert chk_live.progress.message == "Researching statement…"
+    assert chk_live.progress.completed == 1
+    assert chk_live.progress.total == 3
+    assert chk_live.progress.raw == {"message": "Researching statement…", "completed": 1, "total": 3}
+    assert chk_live.stats is None
+    assert chk_live.warnings == []
+
+    chk_done = Check.model_validate(
+        {
+            "check_id": "chk_psw_2",
+            "verifier": "fact",
+            "status": "completed",
+            "outcome": "issues_found",
+            "stats": {"checked": 3, "issues": 1, "failed": 0, "unchecked": 0, "sources": 11, "domains": None},
+            "warnings": [{"code": "partial_sources", "verifier": "fact", "message": "One source timed out."}],
+            "findings": [_sample_fact_finding_dict()],
+        }
+    )
+    assert chk_done.progress is None
+    assert chk_done.stats is not None
+    assert chk_done.stats.sources == 11
+    assert chk_done.stats.domains is None
+    assert len(chk_done.warnings) == 1
+    assert chk_done.warnings[0].code == "partial_sources"
+
+    # Backward compatibility: legacy review payload without progress/stats/warnings.
+    legacy_full = ReviewFull.model_validate({"review_id": "rev_old", "status": "completed", "outcome": "clean"})
+    assert legacy_full.progress is None
+    assert legacy_full.stats is None
+    assert legacy_full.warnings == []
+    assert legacy_full.summary.claims_selected is None
