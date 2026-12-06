@@ -930,9 +930,10 @@ check):
 
 | Action | Checks |
 |---|---|
-| `fact` (`check` with `verifier="fact"`, `review` fact findings) | **1** per statement; deeper four-stage investigations inside `/review` and `/check` are prepaid (`0` extra checks); failed rows cost `0` |
-| `citation` (`check` with `verifier="citation"`, `review` citation findings, legacy `citecheck`) | **1** per checked citation; unreadable sources and cached judgments cost `0` |
-| `math`, `visual`, `logic` (internal verifiers in `review` and `check`) | **0** when clean (pass silently, no finding emitted); **1** when an issue (`is_issue=True`) is surfaced |
+| `fact` (`check` / `check_and_wait` with `verifier="fact"`, `review` fact findings) | **1** per statement, whether or not an issue is found; deeper four-stage investigations inside `/review` and `/check` are prepaid (`0` extra checks); cached answers and failed rows cost `0` |
+| `citation` (`check` / `check_and_wait` with `verifier="citation"`, `review` citation findings, legacy `citecheck`) | **1** per checked citation, whether or not an issue is found; unreadable or unchecked sources, cached judgments and failed rows cost `0` |
+| `math`, `logic` (standalone `check` / `check_and_wait`) | **1** per item, whether or not an issue is found; cached answers and failed rows cost `0` |
+| `math`, `visual`, `logic` (inside `review` / `review_file`) | **0** when clean (pass silently, no finding emitted); **1** per surfaced issue (`is_issue=True`). `visual` runs on figures in uploaded `.docx` / `.pdf` files; standalone `check` rejects it |
 | `extract` / `extract_file` (standalone) | **1** per uncached call returning at least one statement (`0` when `statements` is empty or cached; bounded by `1,000` calls/account/day; extraction inside `/review` has no separate extraction fee) |
 | `verify` / `assess` (legacy) | **1** per claim (`depth="standard"` and `depth="low"` both cost `1` check); failed rows cost `0` |
 
