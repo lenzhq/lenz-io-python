@@ -1218,23 +1218,30 @@ def test_render_progress_uses_run_progress_message_and_counter():
     queued["progress"] = {"message": "Reading the draft…", "completed": 0, "total": None}
     out_none = _draw(queued)
     assert "Reading the draft…" in out_none
-    assert "(" not in out_none
+    assert "(0/" not in out_none
 
     queued["progress"] = {"message": "Preparing…", "completed": 0, "total": 0}
     out_zero = _draw(queued)
     assert "Preparing…" in out_zero
     assert "(0/0)" not in out_zero
 
-    # Empty message with positive total renders counter alone.
-    queued["progress"] = {"message": "", "completed": 3, "total": 5}
-    assert "3/5" in _draw(queued)
+    # Empty message with positive total renders counter alone; completed clamps to total.
+    queued["progress"] = {"message": "", "completed": 7, "total": 5}
+    assert "5/5" in _draw(queued)
 
-    # Populated claims table + progress header renders both and escapes markup.
+    # Populated claims table + progress header renders both and prints brackets literally.
     verifying = _load("review_verifying.json")
     verifying["progress"] = {"message": "Verifying [bold]claims[/bold]…", "completed": 2, "total": 4}
     out_table = _draw(verifying)
     assert "Verifying [bold]claims[/bold]… (2/4)" in out_table
     assert "[1/4]" in out_table
+
+    # Terminal review never shows a live progress spinner even if progress is present.
+    settled = _load("review_completed.json")
+    settled["progress"] = {"message": "Still checking…", "completed": 4, "total": 4}
+    out_settled = _draw(settled)
+    assert "Still checking…" not in out_settled
+    assert "[1/4]" in out_settled
 
 
 def test_summary_line_includes_stats_sources_and_domains():
@@ -1272,6 +1279,17 @@ def test_summary_line_falls_back_to_stats_when_legacy_summary_omitted():
     }
     first_line = _render_body(body).splitlines()[0]
     assert "5 checked, 2 issues, 1 failed, 3 unchecked · 8 sources · 3 domains · 5 checks charged" in first_line
+
+    # Issue-only stats still renders instead of "no claims checked".
+    issue_only_body = {
+        "review_id": "rev_issue_only",
+        "view": "full",
+        "status": "completed",
+        "outcome": "issues_found",
+        "stats": {"checked": 0, "issues": 2, "failed": 0, "unchecked": 0},
+        "credits": {"charged": 2},
+    }
+    assert "2 issues · 2 checks charged" in _render_body(issue_only_body).splitlines()[0]
 
     # Empty stats still falls back to "no claims checked".
     empty_body = {

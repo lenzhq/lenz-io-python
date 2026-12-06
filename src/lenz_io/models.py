@@ -2349,7 +2349,8 @@ class ReviewSummary(_Lax):
     """Counts over the review. A count is ``None`` until what it counts is
     known (``claims_selected`` before the draft has been read).
 
-    **Deprecated** in favor of :attr:`_ReviewHeader.stats`,
+    **Deprecated** in favor of :attr:`ReviewFull.stats`,
+    :attr:`ReviewIssues.stats`, :attr:`ReviewListItem.stats`,
     :attr:`ReviewEnvelope.warnings`, and :attr:`ReviewEnvelope.unchecked`;
     retained for backward compatibility.
 
@@ -2989,6 +2990,18 @@ class Finding(_Lax):
 ReviewFinding = Finding
 
 
+def _none_to_str(value: Any) -> Any:
+    return "" if value is None else value
+
+
+def _none_to_int(value: Any) -> Any:
+    return 0 if value is None else value
+
+
+def _none_to_list(value: Any) -> Any:
+    return [] if value is None else value
+
+
 class RunProgress(_Lax):
     """Live progress snapshot on an in-flight ``Review`` or ``Check``.
 
@@ -2997,6 +3010,9 @@ class RunProgress(_Lax):
     when known (``None`` before planning finishes). ``None`` on settled runs
     and on responses from older servers.
     """
+
+    _null_str = field_validator("message", mode="before")(_none_to_str)
+    _null_int = field_validator("completed", mode="before")(_none_to_int)
 
     message: str = ""
     completed: int = 0
@@ -3011,6 +3027,8 @@ class Stats(_Lax):
     consulted across the run; either may be ``None`` when unavailable or
     omitted (for example under zero-retention policies).
     """
+
+    _null_int = field_validator("checked", "issues", "failed", "unchecked", mode="before")(_none_to_int)
 
     checked: int = 0
     issues: int = 0
@@ -3028,6 +3046,8 @@ class RunWarning(_Lax):
     run-wide warnings), and ``message`` is a human-readable explanation.
     """
 
+    _null_str = field_validator("code", "message", mode="before")(_none_to_str)
+
     code: str = ""
     verifier: str | None = None
     message: str = ""
@@ -3036,6 +3056,8 @@ class RunWarning(_Lax):
 class Check(Result):
     """Unified response for ``POST /check``, ``GET /checks/{check_id}``, and
     ``POST /checks/{check_id}/cancel``."""
+
+    _null_warnings = field_validator("warnings", mode="before")(_none_to_list)
 
     check_id: str = ""
     verifier: str = "fact"
@@ -3164,8 +3186,9 @@ class _ReviewHeader(_Lax):
     completed_at: str | None = None
     language: str = "en"
     policy: EscalationPolicy = Field(default_factory=EscalationPolicy)
-    #: **Deprecated** in favor of :attr:`stats`, :attr:`ReviewEnvelope.warnings`,
-    #: and :attr:`ReviewEnvelope.unchecked`. Retained for backward compatibility.
+    #: **Deprecated** in favor of :attr:`stats` (and on full/issues views,
+    #: :attr:`ReviewEnvelope.warnings` and :attr:`ReviewEnvelope.unchecked`).
+    #: Retained for backward compatibility.
     summary: ReviewSummary = Field(default_factory=ReviewSummary)
     stats: Stats | None = None
     credits: ReviewCredits = Field(default_factory=ReviewCredits)
@@ -3194,6 +3217,8 @@ class ReviewEnvelope(_ReviewHeader):
     while running; ``stats``, ``warnings``, and ``unchecked`` replace the
     deprecated ``summary`` block.
     """
+
+    _null_warnings = field_validator("warnings", mode="before")(_none_to_list)
 
     view: str = ""
     poll_after_seconds: int | None = None

@@ -46,7 +46,7 @@ from lenz_io.models import Citecheck, ReviewCitationIssue, ReviewClaim, ReviewFu
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
-from .render import _VERDICT_COLOR, Output, _truncate
+from .render import _VERDICT_COLOR, Output, _truncate, render_run_warnings
 
 _EXPORT_FORMATS = {".docx": "docx"}
 
@@ -476,10 +476,14 @@ def _progress_cell(c: ReviewClaim) -> Any:
     return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  deep", style="dim")
 
 
+_TERMINAL_REVIEW_STATUSES = frozenset({"completed", "failed", "cancelled"})
+
+
 def _format_run_progress(progress: RunProgress) -> str:
     msg = (progress.message or "").strip()
     if progress.total is not None and progress.total > 0:
-        counter = f"{progress.completed}/{progress.total}"
+        completed = max(0, min(progress.completed, progress.total))
+        counter = f"{completed}/{progress.total}"
         return f"{msg} ({counter})" if msg else counter
     return msg
 
@@ -491,7 +495,11 @@ def render_progress(review: ReviewFull | None) -> Any:
     from rich.table import Table
     from rich.text import Text
 
-    progress_label = _format_run_progress(review.progress) if review is not None and review.progress is not None else ""
+    progress_label = (
+        _format_run_progress(review.progress)
+        if review is not None and review.progress is not None and review.status not in _TERMINAL_REVIEW_STATUSES
+        else ""
+    )
     if review is None or (not review.claims and not review.summary.citations_selected):
         return Spinner("dots", text=Text(progress_label or "Reading the draft…", style="dim"))
     table = Table.grid(padding=(0, 2))
@@ -532,7 +540,7 @@ def _summary_line(review: ReviewFull) -> str:
     selected = s.claims_selected or 0
     if not selected:
         st = review.stats
-        if st is not None and (st.checked or st.failed or st.unchecked):
+        if st is not None and (st.checked or st.issues or st.failed or st.unchecked):
             stat_buckets = [
                 f"{st.checked} checked" if st.checked else "",
                 _count(st.issues, "issue") if st.issues else "",
@@ -683,15 +691,6 @@ def _render_issue(out: Output, i: Any, n: int) -> None:
         _print_link(out, i.url)
 
 
-def _render_warnings(out: Output, review: ReviewFull) -> None:
-    for w in review.warnings:
-        msg = (w.message or "").strip()
-        if not msg:
-            continue
-        label = f"{w.verifier}: " if w.verifier else ""
-        out.console.print(f"[yellow]Warning:[/yellow] {escape(label + msg)}")
-
-
 def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
     """The final result on stdout: a summary line, then one block per claim
     (or per issue with ``--issues``): claim, verdict, the key finding (deep)
@@ -706,7 +705,7 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
             out.console.print(f"  [dim]{_PASTE_THE_TEXT}[/dim]")
     elif review.status == "cancelled":
         out.console.print("[red]Cancelled.[/red]")
-    _render_warnings(out, review)
+    render_run_warnings(out, review.warnings)
     n = review.summary.claims_selected or len(review.claims)
     if issues_only:
         for i in review.issues:

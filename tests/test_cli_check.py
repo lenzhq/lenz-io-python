@@ -216,6 +216,19 @@ def test_render_check_displays_warnings_and_stats_footer():
     assert "1 source\n" in text_zr
     assert "domain" not in text_zr
 
+    # Empty findings still displays warnings and stats footer.
+    text_empty = _render(
+        dict(
+            _COMPLETED,
+            findings=[],
+            stats={"checked": 0, "issues": 0, "failed": 0, "unchecked": 1, "sources": 3, "domains": 2},
+            warnings=[{"code": "unchecked_item", "verifier": "fact", "message": "Item could not be checked."}],
+        )
+    )
+    assert "Warning: fact: Item could not be checked." in text_empty
+    assert "No findings returned." in text_empty
+    assert "3 sources · 2 domains" in text_empty
+
     # Legacy check without stats/warnings omits footer and warning lines.
     text_legacy = _render(dict(body, stats=None, warnings=[]))
     assert "Warning:" not in text_legacy

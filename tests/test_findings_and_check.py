@@ -1021,10 +1021,23 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
     assert full.stats.unchecked == 5
     assert full.stats.sources == 14
     assert full.stats.domains == 6
+    assert full.stats.raw == {
+        "checked": 2,
+        "issues": 1,
+        "failed": 0,
+        "unchecked": 5,
+        "sources": 14,
+        "domains": 6,
+    }
     assert len(full.warnings) == 2
     assert isinstance(full.warnings[0], RunWarning)
     assert full.warnings[0].code == "input_truncated"
     assert full.warnings[0].verifier is None
+    assert full.warnings[0].raw == {
+        "code": "input_truncated",
+        "verifier": None,
+        "message": "Draft was truncated at 50,000 characters.",
+    }
     assert full.warnings[1].verifier == "citation"
     assert full.warnings[1].message == "Citations on a linked URL are not checked."
 
@@ -1072,6 +1085,14 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
     assert rev_list.items[0].stats is not None
     assert rev_list.items[0].stats.sources == 7
     assert rev_list.items[0].stats.domains == 4
+    assert rev_list.items[0].stats.raw == {
+        "checked": 3,
+        "issues": 0,
+        "failed": 0,
+        "unchecked": 0,
+        "sources": 7,
+        "domains": 4,
+    }
     assert rev_list.items[1].stats is None
 
     # Check in-flight and settled (plus backward compatibility when fields are omitted).
@@ -1108,6 +1129,45 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
     assert chk_done.stats.domains is None
     assert len(chk_done.warnings) == 1
     assert chk_done.warnings[0].code == "partial_sources"
+
+    # Explicit nulls inside progress, stats, and warnings coerce to defaults without raising.
+    null_review = ReviewFull.model_validate(
+        {
+            "review_id": "rev_nulls",
+            "status": "verifying",
+            "progress": {"message": None, "completed": None, "total": None},
+            "stats": {"checked": None, "issues": None, "failed": None, "unchecked": None, "sources": None},
+            "warnings": None,
+        }
+    )
+    assert null_review.progress is not None
+    assert null_review.progress.message == ""
+    assert null_review.progress.completed == 0
+    assert null_review.stats is not None
+    assert (
+        null_review.stats.checked,
+        null_review.stats.issues,
+        null_review.stats.failed,
+        null_review.stats.unchecked,
+    ) == (
+        0,
+        0,
+        0,
+        0,
+    )
+    assert null_review.warnings == []
+
+    null_warning_check = Check.model_validate(
+        {
+            "check_id": "chk_nulls",
+            "status": "completed",
+            "warnings": [{"code": None, "verifier": None, "message": None}],
+        }
+    )
+    assert len(null_warning_check.warnings) == 1
+    assert null_warning_check.warnings[0].code == ""
+    assert null_warning_check.warnings[0].message == ""
+    assert Check.model_validate({"check_id": "chk_null_list", "status": "completed", "warnings": None}).warnings == []
 
     # Backward compatibility: legacy review payload without progress/stats/warnings.
     legacy_full = ReviewFull.model_validate({"review_id": "rev_old", "status": "completed", "outcome": "clean"})
