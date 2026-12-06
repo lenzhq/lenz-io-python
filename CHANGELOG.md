@@ -6,6 +6,8 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+## [4.3.0] - 2026-12-06
+
 ### Added
 
 - `check`, `check_and_wait`, `get_check`, and `cancel_check` (on `Lenz` and `AsyncLenz`): run a verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items (`POST /api/v1/check`, `GET /api/v1/checks/{check_id}`, `POST /api/v1/checks/{check_id}/cancel`) with optional `context`, `exclude_sources`, `supplied_sources`, and `review_id` + `items[].review_index`, returning unified `Finding` objects (`Check`, `CheckWebhookPayload`).
@@ -21,12 +23,9 @@ All notable changes to this SDK are documented here. Format follows
 - Updated CLI output (`lenz usage`, `lenz review`, `lenz check`, `lenz verify`, `lenz citecheck`), fallback capacity cost defaults (`_BLOCK_COSTS` and CLI `_DEFAULT_COSTS` at `1` check per action), progress stage labels (four-stage `Framing → Research → Panel Review → Conclusion`), OpenAPI snapshot (`openapi.json`), `README.md`, `skills/lenz-api/SKILL.md`, `context7.json`, and `examples/core/` for the unified checks pricing model and 3-endpoint / 5-verifier surface.
 - `Usage.ask` is no longer synthesized from `Usage.credits` when omitted by the server, following the 4.0 removal of `/ask` (the field remains on `Usage` for schema compatibility and reads `0` unless explicitly sent).
 
-### Removed
-
-- Retired `depth` parameter from `check()`, `check_and_wait()`, and CLI `lenz check` (`--depth`), retired `EscalationPolicy.depth`, and retired stage-specific fields from `FactFindingDetail` (`depth`, `lenz_score`, `previous_verdict`, `verification_id`, `searched_pages`, `sources_researched`, `evidence_count`; `_Lax` continues tolerating extra wire keys).
-
 ### Deprecated
 
+- `EscalationPolicy.depth`, the `depth` parameter on `review`, `review_and_wait`, `review_file`, `review_file_and_wait`, and `ReviewEscalateInput`, and the CLI `lenz review --depth` flag are deprecated and retained as silent no-ops for 4.x compatibility (`EscalationPolicy.depth` defaults to `"standard"`; `depth` is never sent on the wire).
 - `verify`, `verify_and_wait`, `verify_batch`, `verify_batch_and_wait`, `assess`, `citecheck`, and `citecheck_and_wait` are marked deprecated in favor of `check` and `check_and_wait` (kept functional for backward compatibility).
 
 ## [4.1.0] - 2026-11-30

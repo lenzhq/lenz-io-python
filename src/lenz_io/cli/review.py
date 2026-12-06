@@ -98,6 +98,13 @@ def review(
     max_verifications: int = typer.Option(
         None, "--max-verifications", metavar="N", help="Deep-check at most N claims (default 5; 0 = quick checks only)."
     ),
+    depth: str | None = typer.Option(
+        None,
+        "--depth",
+        metavar="LEVEL",
+        hidden=True,
+        help="Deprecated no-op retained for 4.x compatibility; has no effect.",
+    ),
     max_citations: int = typer.Option(
         None,
         "--max-citations",
@@ -149,6 +156,7 @@ def review(
     Costs 1 check per statement checked, plus 1 per checked citation; escalating a statement
     costs nothing extra.
     """
+    _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
     state: CLIState = ctx.obj
     out = state.output
 
