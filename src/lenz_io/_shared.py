@@ -26,11 +26,13 @@ def _serialize_escalate(
     verdicts: list[str] | None = None,
     confidence: list[str] | None = None,
     max_verifications: int | None = None,
+    depth: str | None = None,
     max_assessments: int | None = None,
     max_citations: int | None = None,
     suggest_edits: bool | None = None,
 ) -> str | None:
     """Build JSON string for escalate parameter in multipart review request."""
+    _ = depth  # Deprecated silent no-op retained for 4.x compatibility; never sent on the wire.
     data: dict[str, Any] = {}
     if escalate is not None:
         if not isinstance(escalate, dict):
@@ -40,6 +42,7 @@ def _serialize_escalate(
                 param="escalate",
             )
         data.update(escalate)
+        data.pop("depth", None)
 
     if verdicts is not None:
         data["verdicts"] = verdicts
@@ -261,6 +264,7 @@ def _prepare_review_file_multipart(
     verdicts: list[str] | None = None,
     confidence: list[str] | None = None,
     max_verifications: int | None = None,
+    depth: str | None = None,
     start_page: int | None = None,
     end_page: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, str]]:
@@ -299,6 +303,7 @@ def _prepare_review_file_multipart(
         verdicts=verdicts,
         confidence=confidence,
         max_verifications=max_verifications,
+        depth=depth,
         max_assessments=max_assessments,
         max_citations=max_citations,
         suggest_edits=suggest_edits,

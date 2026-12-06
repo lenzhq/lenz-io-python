@@ -24,6 +24,7 @@ from conftest import AnyClient, make_client
 
 from lenz_io import (
     ClaimLocation,
+    EscalationPolicy,
     Lenz,
     LenzError,
     LenzGoneError,
@@ -108,6 +109,48 @@ class TestSubmit:
         # Nothing of the policy leaks to the top level, where the server
         # rejects an unknown field with a 422 rather than ignoring it.
         assert "max_verifications" not in body
+
+    def test_deprecated_depth_is_silent_noop_on_review_and_models(self, client):
+        assert EscalationPolicy().depth == "standard"
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            client.review("draft", depth="low", max_verifications=2)
+        body = json.loads(route.calls.last.request.content)
+        assert "depth" not in body
+        assert body["escalate"] == {"max_verifications": 2}
+
+    def test_deprecated_depth_alone_omits_escalate_on_review(self, client):
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            client.review("draft", depth="low")
+        body = json.loads(route.calls.last.request.content)
+        assert body == {"text": "draft", "visibility": "private"}
+
+    def test_deprecated_depth_is_silent_noop_on_review_file(self, client):
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review/file").respond(202, json=_load("review_accepted.json"))
+            client.review_file(
+                b"PK\x03\x04fake-docx",
+                filename="draft.docx",
+                depth="low",
+                escalate={"depth": "low", "max_verifications": 2},
+            )
+        raw_body = route.calls.last.request.content.decode("utf-8", errors="replace")
+        assert '"depth"' not in raw_body
+        assert '"max_verifications": 2' in raw_body
+
+    def test_deprecated_depth_only_escalate_omits_escalate_field_on_review_file(self, client):
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review/file").respond(202, json=_load("review_accepted.json"))
+            client.review_file(
+                b"PK\x03\x04fake-docx",
+                filename="draft.docx",
+                depth="low",
+                escalate={"depth": "low"},
+            )
+        raw_body = route.calls.last.request.content.decode("utf-8", errors="replace")
+        assert 'name="escalate"' not in raw_body
+        assert '"depth"' not in raw_body
 
     def test_empty_selector_lists_are_sent_not_dropped(self, client):
         # `[]` means "no label rule", a legal policy; dropping it would bring

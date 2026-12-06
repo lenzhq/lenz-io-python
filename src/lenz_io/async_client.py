@@ -1374,6 +1374,7 @@ class AsyncLenz:
         max_checks: int | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
+        depth: str | None = None,
         max_citations: int | None = None,
         suggest_edits: bool = False,
         language: str = "",
@@ -1404,7 +1405,8 @@ class AsyncLenz:
 
         The granular escalation and per-verifier knobs — ``escalate``,
         ``verdicts``, ``confidence``, ``max_assessments``,
-        ``max_verifications``, and ``max_citations`` — are **deprecated** in
+        ``max_verifications``, ``depth`` (accepted as a silent no-op and not
+        sent on the wire), and ``max_citations`` — are **deprecated** in
         favour of ``max_checks``; they remain accepted for existing callers
         (``None`` leaves a knob at the server default; ``max_assessments=0``
         with ``max_citations`` runs a citation-only review). When
@@ -1451,6 +1453,7 @@ class AsyncLenz:
         Request options (``timeout``, ``max_retries``, ``extra_headers``):
         see :meth:`AsyncLenz.with_options`.
         """
+        _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
         options = _call_options(timeout, max_retries, extra_headers, "review()")
         payload = _review_payload(
             text=text,
@@ -1689,6 +1692,7 @@ class AsyncLenz:
         max_checks: int | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
+        depth: str | None = None,
         max_citations: int | None = None,
         suggest_edits: bool = False,
         language: str = "",
@@ -1739,6 +1743,7 @@ class AsyncLenz:
         charged as usual.
         """
         timeout = _wait_budget(timeout, 600.0, "review_and_wait()")
+        _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
         # Checked and snapshotted once: the submit and every poll use these.
         options = _call_options(None, max_retries, extra_headers, "review_and_wait()")
         # The key is minted here (as ``review`` would) so the wait's errors carry it too.
@@ -1816,6 +1821,7 @@ class AsyncLenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_verifications: int | None = None,
+        depth: str | None = None,
         start_page: int | None = None,
         end_page: int | None = None,
         idempotency_key: str | None = None,
@@ -1851,6 +1857,7 @@ class AsyncLenz:
             verdicts=verdicts,
             confidence=confidence,
             max_verifications=max_verifications,
+            depth=depth,
             start_page=start_page,
             end_page=end_page,
         )
@@ -1897,6 +1904,7 @@ class AsyncLenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_verifications: int | None = None,
+        depth: str | None = None,
         start_page: int | None = None,
         end_page: int | None = None,
         idempotency_key: str | None = None,
@@ -1911,6 +1919,7 @@ class AsyncLenz:
         Returns the completed ``ReviewFull``.
         """
         timeout = _wait_budget(timeout, 600.0, "review_file_and_wait()")
+        _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
         options = _call_options(None, max_retries, extra_headers, "review_file_and_wait()")
         key = _job_key(idempotency_key, idempotency)
         with _carrying_key(key):

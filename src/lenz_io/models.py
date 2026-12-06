@@ -2192,6 +2192,8 @@ class ReviewEscalateInput(TypedDict, total=False):
     verdicts: list[str]
     confidence: list[str]
     max_verifications: int
+    #: Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
+    depth: str
     max_assessments: int
     max_citations: int
     suggest_edits: bool
@@ -2291,6 +2293,9 @@ class EscalationPolicy(_Lax):
     confidence: list[str] = Field(default_factory=list)
     max_assessments: int = 20
     max_verifications: int = 5
+    #: **Deprecated** no-op retained for 4.x compatibility; the server always
+    #: runs standard depth.
+    depth: str = "standard"
     max_checks: int | None = None
     #: How many of the draft's citations the review checks; ``0`` (or
     #: ``None`` from an older server) when it checks none.

@@ -107,6 +107,20 @@ def test_clean_review_exits_zero(draft):
     assert result.exit_code == 0, result.output
 
 
+def test_deprecated_depth_flag_is_silent_noop(draft):
+    clean = _load("review_completed.json")
+    clean["outcome"] = "clean"
+    clean["issues"] = []
+    with respx.mock(base_url=BASE) as r:
+        route_post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+        r.get("/reviews/442b6aa9").respond(200, json=clean)
+        result = _invoke("review", draft, "--depth", "low", "--json")
+    assert result.exit_code == 0, result.output
+    body = json.loads(route_post.calls.last.request.content)
+    assert "depth" not in body
+    assert "depth" not in body.get("escalate", {})
+
+
 @pytest.mark.parametrize(
     ("outcome", "code"), [("clean", 0), ("issues_found", 1), ("incomplete", 2), ("unchecked", 2), (None, 2), ("new", 2)]
 )

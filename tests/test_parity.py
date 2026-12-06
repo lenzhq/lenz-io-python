@@ -504,7 +504,7 @@ def test_model_schemas_match_the_previous_release() -> None:
         "UncheckedItem",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}
-    retired_from_models = {"EscalationPolicy": {"depth"}}
+    retired_from_models: dict[str, set[str]] = {}
     retired_models = {
         "RelatedVerifications",
         "SimilarVerification",
@@ -584,15 +584,7 @@ def test_objects_pickled_by_the_previous_release_still_dump() -> None:
 
     def _drop_retired(val: Any) -> Any:
         if isinstance(val, dict):
-            out = {}
-            for k, v in val.items():
-                if k in retired:
-                    continue
-                if k == "policy" and isinstance(v, dict):
-                    out[k] = {pk: _drop_retired(pv) for pk, pv in v.items() if pk != "depth"}
-                else:
-                    out[k] = _drop_retired(v)
-            return out
+            return {k: _drop_retired(v) for k, v in val.items() if k not in retired}
         if isinstance(val, list):
             return [_drop_retired(v) for v in val]
         return val
