@@ -76,32 +76,107 @@ jobs:
           import json, os, pathlib, re, subprocess, sys, time, urllib.request
 
           version, short_sha, url = sys.argv[1], sys.argv[2], sys.argv[3]
+
+          PRE_ORDER = {"dev": 0, "a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3}
+
+          def parse_ver(raw):
+              m = re.match(
+                  r"^v?(\d+)\.(\d+)\.(\d+)(?:[-.]?(dev|alpha|a|beta|b|rc)\.?(\d+))?$",
+                  raw.strip(),
+                  re.I,
+              )
+              if not m:
+                  return None
+              major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3))
+              pre_tag = (m.group(4) or "").lower()
+              pre_num = int(m.group(5)) if m.group(5) is not None else 0
+              if not pre_tag:
+                  return ((major, minor, patch), 1, 0, 0)
+              return ((major, minor, patch), 0, PRE_ORDER.get(pre_tag, 0), pre_num)
+
+          def is_ancestor_tag(tag):
+              res = subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", f"refs/tags/{tag}", "HEAD"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+              )
+              return res.returncode == 0
+
+          cur_ver = parse_ver(version)
+          cur_is_pre = bool(cur_ver and cur_ver[1] == 0)
+
+          prev_tag = ""
+          if cur_ver is not None:
+              try:
+                  req = urllib.request.Request(
+                      "https://pypi.org/pypi/lenz-io/json",
+                      headers={"User-Agent": "lenz-io-release-notify"},
+                  )
+                  with urllib.request.urlopen(req, timeout=10) as resp:
+                      pypi_data = json.loads(resp.read().decode("utf-8"))
+                  candidates = []
+                  for rel_ver, files in (pypi_data.get("releases") or {}).items():
+                      if not files or all(f.get("yanked") for f in files):
+                          continue
+                      pv = parse_ver(rel_ver)
+                      if pv is None or pv >= cur_ver:
+                          continue
+                      if not cur_is_pre and pv[1] == 0:
+                          continue
+                      candidates.append((pv, rel_ver))
+                  candidates.sort(reverse=True)
+                  for _, rel_ver in candidates:
+                      tag = f"v{rel_ver}"
+                      if is_ancestor_tag(tag):
+                          prev_tag = tag
+                          break
+              except Exception:
+                  prev_tag = ""
+
+          if not prev_tag:
+              try:
+                  prev_tag = subprocess.check_output(
+                      ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD^"],
+                      text=True,
+                      stderr=subprocess.DEVNULL,
+                  ).strip()
+              except Exception:
+                  prev_tag = ""
+
+          prev_ver = parse_ver(prev_tag) if prev_tag else None
+
           raw_notes = ""
           changelog = pathlib.Path("CHANGELOG.md")
           if changelog.is_file():
               lines = changelog.read_text(encoding="utf-8").splitlines()
-              pat = re.compile(rf"^##+\s+\[?v?{re.escape(version)}\]?(?:\s|-|$)")
+              hdr_pat = re.compile(r"^##+\s+\[?v?([0-9]+\.[0-9]+\.[0-9]+(?:[-.]?(?:dev|alpha|a|beta|b|rc)\.?\d+)?)\]?(?:\s|-|$)", re.I)
+              sections = []
               collecting = False
               buf = []
               for line in lines:
-                  if not collecting:
-                      if pat.match(line):
-                          collecting = True
-                  else:
-                      if re.match(r"^##\s+\[?", line):
-                          break
+                  m = hdr_pat.match(line)
+                  if m:
+                      if collecting and buf:
+                          sections.append("\n".join(buf).strip())
+                      sec_ver = parse_ver(m.group(1))
+                      if sec_ver is not None and cur_ver is not None:
+                          if prev_ver is not None:
+                              collecting = prev_ver < sec_ver <= cur_ver
+                          else:
+                              collecting = sec_ver == cur_ver
+                      else:
+                          collecting = m.group(1).lower() == version.lower()
+                      buf = []
+                  elif re.match(r"^##\s+\[?", line):
+                      if collecting and buf:
+                          sections.append("\n".join(buf).strip())
+                      collecting = False
+                      buf = []
+                  elif collecting:
                       buf.append(line)
-              raw_notes = "\n".join(buf).strip()
-
-          prev_tag = ""
-          try:
-              prev_tag = subprocess.check_output(
-                  ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*", "HEAD^"],
-                  text=True,
-                  stderr=subprocess.DEVNULL,
-              ).strip()
-          except Exception:
-              prev_tag = ""
+              if collecting and buf:
+                  sections.append("\n".join(buf).strip())
+              raw_notes = "\n\n".join(s for s in sections if s).strip()
 
           if not raw_notes and prev_tag and changelog.is_file():
               try:
@@ -123,7 +198,7 @@ jobs:
           commits_out = ""
           try:
               commits_out = subprocess.check_output(
-                  ["git", "log", "--no-merges", "--max-count=25", "--pretty=- %s", rev_range],
+                  ["git", "log", "--no-merges", "--max-count=50", "--pretty=- %s", rev_range],
                   text=True,
                   stderr=subprocess.DEVNULL,
               ).strip()
