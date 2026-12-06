@@ -23,9 +23,12 @@ app = typer.Typer(
     name="lenz",
     help=(
         "Lenz — check facts and citations from your terminal.\n\n"
-        "Quick start:\n"
+        "Start with:\n"
         "  lenz login\n"
-        '  lenz assess "Einstein won the 1921 Nobel for relativity"'
+        "  lenz review draft.md\n"
+        "  lenz extract draft.md\n"
+        '  lenz check "Einstein won the 1921 Nobel for relativity"\n\n'
+        "Legacy commands: assess, verify, citecheck."
     ),
     no_args_is_help=True,
     add_completion=True,
@@ -65,11 +68,11 @@ def _main(
     ctx.obj = CLIState(output=output, api_key=key, key_source=source, base_url=base)
 
 
+app.command("review")(review_mod.review)
 app.command("extract")(commands.extract)
 app.command("check")(commands.check)
 app.command("assess")(commands.assess)
 app.command("verify")(verify_mod.verify)
-app.command("review")(review_mod.review)
 app.command("citecheck")(citecheck_mod.citecheck)
 app.command("status")(commands.status)
 app.command("show")(commands.show)

@@ -263,7 +263,7 @@ def test_full_render_lists_every_claim_with_its_final_verdict():
     text = _render("review_completed.json")
     assert text.startswith(
         "Review 442b6aa9: issues found — 4 claims: 2 issues, 2 true or mostly true"
-        " · 2 of 2 deep-checked · 14 credits charged\n"
+        " · 2 of 2 deep-checked · 14 checks charged\n"
     )
     assert "[1/4] The EU AI Act entered into force in March 2024." in text
     assert "False (high) · deep check" in text
@@ -682,7 +682,7 @@ def test_skipped_for_credits_says_so():
     body = _load("review_citations_constructed.json")
     body["summary"].update(citations_skipped="insufficient_credits", citations_found=None)
     assert citation_count_lines(ReviewFull.model_validate(body)) == [
-        "The sources were not checked: not enough credits."
+        "The sources were not checked: not enough checks left."
     ]
 
 
@@ -797,7 +797,7 @@ def test_json_mode_prints_no_opening_line(draft):
 
 def test_help_states_the_citation_default_and_its_cost():
     result = runner.invoke(app, ["review", "--help"], env={"COLUMNS": "200"})
-    assert "default 20" in result.stdout and "1 credit per checked citation" in result.stdout
+    assert "default 20" in result.stdout and "1 check per checked citation" in result.stdout
 
 
 # ── "No Public Record" and the collapsed failure codes ──────────────────────
@@ -857,7 +857,7 @@ def test_a_review_of_an_unreadable_link_exits_two(draft):
 
 DISPOSITION_WORDS = {
     "cap": "Not deep-checked: the review's limit on deep checks was reached.",
-    "credits": "Not deep-checked: there were not enough credits.",
+    "credits": "Not deep-checked: there were not enough checks left.",
     "account_cap": "Not deep-checked: the account's limit on running deep checks was reached.",
     "not_selected": "Not deep-checked.",
 }

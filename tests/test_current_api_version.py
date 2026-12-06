@@ -188,13 +188,15 @@ def test_a_failed_deep_check_in_a_review_says_not_a_claim() -> None:
     assert row.failure.code == "no_checkable_claim"
 
 
-def test_usage_blocks_without_published_prices_use_the_original_ones() -> None:
+def test_usage_blocks_without_published_prices_use_the_fallback_ones() -> None:
     usage = Usage.model_validate({"plan": "free", "credits": {"total": 100, "used": 0, "remaining": 100, "extra": 5}})
-    assert usage.verify.quota_total == 10
-    assert usage.ask.quota_total == 100
+    assert usage.verify.quota_total == 100
+    assert usage.assess.quota_total == 100
+    assert usage.ask.quota_total == 0
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         assert usage.assess.credits == 5
+        assert usage.verify.credits == 5
 
 
 def test_usage_quota_used_never_goes_below_zero() -> None:

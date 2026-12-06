@@ -1030,16 +1030,14 @@ def _usage(**kw):
 
 
 def _pool_usage(**overrides):
-    """The live Pro-plan shape: 5,070 credits = 507 verifies or 5,070 assesses."""
+    """The live Pro-plan shape: 5,070 checks left; every action costs 1 check."""
     payload = {
         "plan": "pro",
         "quota_resets_at": "2026-09-01",
         "credits": {"total": 5200, "used": 130, "remaining": 5070, "extra": 200, "resets_at": "2026-09-01"},
-        "costs": {"verify": 10, "assess": 1, "ask": 1, "extract": 0},
-        "cost_options": {"verify": {"depth": {"standard": 10, "low": 5}}},
-        "verify": {"quota_used": 13, "quota_total": 520, "quota_remaining": 507, "bonus": 20, "remaining": 507},
-        "ask": {"quota_used": 130, "quota_total": 5200, "quota_remaining": 5070, "remaining": 5070},
-        "assess": {"quota_used": 130, "quota_total": 5200, "quota_remaining": 5070, "remaining": 5070},
+        "costs": {"verify": 1, "assess": 1, "extract": 1},
+        "verify": {"quota_used": 130, "quota_total": 5200, "quota_remaining": 5070, "bonus": 200, "remaining": 5070},
+        "assess": {"quota_used": 130, "quota_total": 5200, "quota_remaining": 5070, "bonus": 200, "remaining": 5070},
         "extract": {"calls_today": 4, "daily_limit": 1000},
     }
     payload.update(overrides)
@@ -1073,16 +1071,15 @@ def test_usage_json_success(monkeypatch):
     # The balance and the price list — the authoritative pair.
     assert payload["credits"]["remaining"] == 5070
     assert payload["credits"]["bonus"] == 200
-    assert payload["costs"] == {"verify": 10, "assess": 1, "ask": 1, "extract": 0}
-    assert payload["cost_options"] == {"verify": {"depth": {"standard": 10, "low": 5}}}
+    assert payload["costs"] == {"verify": 1, "assess": 1, "extract": 1}
     # Projections of that one pool, in each capability's unit.
-    assert payload["verify"]["remaining"] == 507
-    assert payload["verify"]["bonus"] == 20
+    assert payload["verify"]["remaining"] == 5070
+    assert payload["verify"]["bonus"] == 200
     assert payload["assess"]["remaining"] == 5070
     assert payload["extract"]["calls_today"] == 4
     # The deprecated alias is still emitted (the server keeps sending it to existing callers)
     # and dumping it must not warn — see tests/test_usage_models.py.
-    assert payload["verify"]["credits"] == 20
+    assert payload["verify"]["credits"] == 200
 
 
 def test_usage_pretty_leads_with_the_credit_balance():
@@ -1090,43 +1087,49 @@ def test_usage_pretty_leads_with_the_credit_balance():
     per-capability rows below it are projections, each with its price."""
     text = _render_usage_text(_pool_usage())
     assert "pro plan" in text
-    assert "5070 credits left" in text
-    assert "≈ 507 verifications · 5070 assessments" in text
-    # Per-capability rows beneath, in order, with the extra-credit + price tails.
-    assert "507 left" in text
-    assert "13 / 520 quota + 20 extra · 10 credits each" in text
-    assert '5 at depth "low"' not in text
+    assert "5070 checks left" in text
+    assert "≈ 5070 verifications · 5070 assessments" in text
+    # Per-capability rows beneath, in order, with the extra-check + price tails.
     assert "5070 left" in text
-    assert "1 credit each" in text  # assess is the unit — singular
-    assert text.index("credits left") < text.index("Verify:")
+    assert "130 / 5200 quota + 200 extra · 1 check each" in text
+    assert '5 at depth "low"' not in text
+    assert text.index("checks left") < text.index("Verify:")
     assert text.index("Verify:") < text.index("Assess:") < text.index("Extract:")
     assert "Ask:" not in text
-    # The extra credits show on every row, in that capability's unit.
     assert "+ 200 extra" in text.split("Assess:")[1].split("Extract:")[0]
     assert "4 / 1000 today" in text
+    assert "1 check when statements are found; 0 if empty or cached" in text
+    assert "free" not in text
+    assert "credit" not in text.lower()
     # Humanized: absolute date always present; the relative prefix ("in N days")
     # is wall-clock-dependent so isn't asserted here (see _humanize_reset unit test).
-    assert "Credits reset" in text
+    assert "Checks reset" in text
     assert "Sep 1, 2026" in text
 
 
 def test_usage_pretty_singularizes_a_lone_verification():
     text = _render_usage_text(
         _pool_usage(
-            credits={"total": 100, "used": 90, "remaining": 10, "bonus": 0, "resets_at": "2026-09-01"},
-            verify={"quota_used": 9, "quota_total": 10, "quota_remaining": 1, "remaining": 1},
-            assess={"quota_used": 90, "quota_total": 100, "quota_remaining": 10, "remaining": 10},
+            credits={"total": 100, "used": 99, "remaining": 1, "bonus": 0, "resets_at": "2026-09-01"},
+            verify={"quota_used": 99, "quota_total": 100, "quota_remaining": 1, "remaining": 1},
+            assess={"quota_used": 99, "quota_total": 100, "quota_remaining": 1, "remaining": 1},
         )
     )
-    assert "10 credits left" in text
-    assert "≈ 1 verification · 10 assessments" in text
+    assert "1 check left" in text
+    assert "≈ 1 verification · 1 assessment" in text
+
+
+def test_usage_pretty_falls_back_to_one_check_when_costs_are_omitted():
+    text = _render_usage_text(_pool_usage(costs={}))
+    assert "≈ 5070 verifications · 5070 assessments" in text
+    assert "5070 left" in text
 
 
 def test_usage_pretty_does_not_print_low_depth_note():
-    """Verify row shows its credit price without the retired depth='low' note."""
+    """Verify row shows its check price without the retired depth='low' note."""
     text = _render_usage_text(_pool_usage())
     verify_row = text.split("Verify:")[1].split("Assess:")[0]
-    assert "10 credits each" in verify_row
+    assert "1 check each" in verify_row
     assert "depth" not in verify_row
     assert "Verify low" not in text
     assert "verify_low" not in text
@@ -1141,14 +1144,14 @@ def test_usage_pretty_omits_the_low_depth_note_on_a_server_without_it():
     # map now, so trimming the flat one would leave the note rendering and
     # the test asserting nothing.
     text = _render_usage_text(_pool_usage(cost_options={}))
-    assert "10 credits each" in text
+    assert "1 check each" in text
     assert "depth" not in text
 
 
 def test_usage_pretty_omits_a_low_depth_note_that_equals_the_standard_price():
     """`5 at depth "low"` beside `5 credits each` is noise, not information."""
-    text = _render_usage_text(_pool_usage(cost_options={"verify": {"depth": {"standard": 10, "low": 10}}}))
-    assert "10 credits each" in text
+    text = _render_usage_text(_pool_usage(cost_options={"verify": {"depth": {"standard": 1, "low": 1}}}))
+    assert "1 check each" in text
     assert "depth" not in text
 
 
@@ -1161,12 +1164,13 @@ def test_usage_pretty_never_reads_the_deprecated_alias():
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         text = _render_usage_text(_pool_usage())
-    assert "20 extra" in text
+    assert "200 extra" in text
 
 
 def test_usage_pretty_without_a_pool_prints_no_balance_or_rows():
-    """A body with no `credits` block: print the plan, not a confident '0 credits left'."""
+    """A body with no `credits` block: print the plan, not a confident '0 checks left'."""
     text = _render_usage_text(_usage(plan="plus", extract={"calls_today": 0, "daily_limit": 1000}))
+    assert "checks left" not in text
     assert "credits left" not in text
     assert "Verify:" not in text
     assert "plus plan" in text and "0 / 1000 today" in text

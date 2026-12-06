@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Lenz Python SDK (lenz-io)",
-  "description": "Official Python SDK and CLI for the Lenz Accuracy Verification API (/extract, /assess, /verify, /citecheck, /review) — check the facts, figures, and citations in your work against primary and authoritative sources.",
+  "description": "Official Python SDK and CLI for the Lenz Accuracy Verification API (/review, /extract, /check) — check the facts, figures, and citations in your work against primary and authoritative sources.",
   "excludeFolders": [
     "tests",
     ".github",
@@ -11,10 +11,10 @@
   "rules": [
     "Install with `pip install lenz-io` (or `pipx install \"lenz-io[cli]\"` for the CLI) and import `from lenz_io import Lenz, AsyncLenz`.",
     "The client reads `LENZ_API_KEY` (`lenz_...`) from the environment by default (`Lenz()`).",
-    "Use `client.assess(claim=...)` or `client.assess(claims=[...])` for fast (~15s) multi-model triage returning `claims` with `verdict`, `confidence`, `rationale`, `searched_pages`, and `suggested_rewrite`.",
-    "Use `client.verify_and_wait(claim=...)` for deep sourced verification (takes about a minute or two, returning `verdict`, `lenz_score` 1-10 or `None` on 'No Public Record', `confidence`, `key_finding`, `executive_summary`, and `sources`).",
-    "Use `client.review_and_wait(text=..., max_citations=20)` or `client.review_file_and_wait(file)` (.docx, .pdf, image, audio) to verify claims and citations across a document or recording (`review.outcome`, `review.issues`, `review.citation_issues`).",
-    "Use `client.citecheck_and_wait(draft, max_citations=10)` or `client.citecheck_and_wait(pairs=[{\"statement\": ..., \"url\": ...}])` to verify URLs, DOIs, and legal citations (`cite`) against their sources.",
-    "When `verdict == \"No Public Record\"`, `lenz_score` is `None` — no public record in the evidence settles the claim, which does not make it false."
+    "Use `client.review_and_wait(text=..., max_checks=30, suggest_edits=True)` or `client.review_file_and_wait(file)` (.docx, .pdf, image, audio) to review a whole document across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), returning `review.outcome`, `review.findings`, and `review.unchecked`.",
+    "Use `client.extract(text=...)` or `client.extract_file(file)` to enumerate checkable statements in text, URLs, or files as `extracted.statements` (`{statement, positions}`, up to 100, most check-worthy first; 1 check per uncached call returning >=1 statement, 0 when none are found or cached, 1,000 calls/day cap).",
+    "Use `client.check_and_wait(items=[...], verifier=\"fact\")` (or `verifier` in `\"citation\" | \"math\" | \"logic\"`) to run a single verifier on 1 to 20 items (`context`, `exclude_sources`, `supplied_sources`, or `review_id` + `items[].review_index` for `review.unchecked` follow-ups) and read `checked.findings` (`is_issue`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`). Do not pass a `depth` parameter to `check`.",
+    "Canonical `Finding.verdict` values are `Accurate`, `Mostly accurate`, `Mixed`, `Mostly inaccurate`, `Inaccurate`, `No Public Record` on accuracy verifiers (`fact`, `math`, `visual`, `logic`) and `Supported`, `Partly supported`, `Contradicted`, `Unsupported`, `Not checked` on `citation`. `No Public Record` means no public record in the evidence settles the statement, which does not make it inaccurate.",
+    "Pricing uses checks (1 surfaced `fact` or checked `citation` finding = 1 check; `math`, `visual`, and `logic` cost 0 checks when clean and 1 check when an issue is surfaced; deeper fact checks inside `/review` and `/check` cost 0 extra checks; wire JSON retains `credits` keys for compatibility)."
   ]
 }

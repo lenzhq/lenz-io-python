@@ -4,21 +4,19 @@ Official Python SDK for the [Lenz Accuracy Verification API](https://lenz.io/dev
 
 **Unified verification across documents and structured statements:**
 
-- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements, run verifiers (`fact`, `citation`, `math`, `visual`, `logic`), escalate doubtful factual statements to a deep check, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`. Async, 2-4 min.
-- `extract` — pull checkable statements out of any text, URL, or file (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. Free, 1000 calls/account/day (shared across your API keys).
+- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements and citations, run all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`) up to `max_checks`, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`, plus `unchecked[]` for anything past the budget.
+- `extract` — pull checkable statements out of any text, URL, or file (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. 1 check per uncached call returning at least one statement (0 when none are found or cached; 1,000 calls/account/day cap).
 - `check` — run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 structured statements and get back `findings[]`.
-- `assess` — fast 3-model panel verdict in ~15s. Sync, paid.
-- `verify` — full multi-model pipeline with citations in ~90s. Async, paid.
-- `citecheck` — the citation check on its own: does each source a draft cites say what the draft says? Async.
 
-Built for teams whose AI output is async or document-shaped: legal-memo
-generators, deep-research products, due-diligence platforms, vertical
-agents producing structured deliverables. `/check` is fast
-enough to gate synchronous workflows too.
+Legacy single-capability endpoints (`assess`, `verify`, `verify_batch`, `citecheck`) remain supported for existing integrations.
+
+Built for teams shipping AI-generated content, client deliverables, or research
+reports where accuracy and sourcing are on the line — from document pipelines
+and due-diligence workflows to synchronous checks via `/check`.
 
 ## First call
 
-Get a free API key, with free credits to start, at
+Get a free API key, with free checks to start, at
 [lenz.io/api-credentials](https://lenz.io/api-credentials), then:
 
 ```bash
@@ -31,17 +29,17 @@ from lenz_io import Lenz
 
 client = Lenz()  # reads LENZ_API_KEY
 
-# 1. /review — review a draft and read unified findings
+# 1. /review — review a draft across all verifiers and read unified findings
 review = client.review_and_wait(
     "The EU AI Act entered into force on 1 August 2024.",
-    max_citations=10,
+    max_checks=30,
     suggest_edits=True,
 )
 for f in review.findings:
     if f.is_issue:
         print(f.verifier, f.verdict, f.statement, f.suggestion.rewrite if f.suggestion else None)
 
-# 2. /extract — enumerate checkable statements in text (free)
+# 2. /extract — enumerate checkable statements in text
 extracted = client.extract(text="The Great Wall of China is visible from space.")
 statements = [s.statement for s in extracted.statements]
 
@@ -60,11 +58,11 @@ LLM answer, or [the command-line tool](#command-line-tool).
 
 ## Review a draft
 
-One call runs the whole workflow on a draft: it pulls out the statements, runs
-the verifiers (`fact`, `citation`, `math`, `visual`, `logic`), and sends the
-factual statements that look wrong or uncertain through the deep check, up to
-five by default. It takes two to four minutes and hands back `review.findings`,
-with suggested rewrites and character-offset edits.
+One call runs the full workflow on a draft: it extracts factual statements and
+citations, runs all five verifiers (`fact`, `citation`, `math`, `visual`,
+`logic`) up to `max_checks` (default `30`), and returns unified
+`review.findings` with suggested rewrites and character-offset edits, plus
+`review.unchecked` for any extracted statements or citations past the budget.
 
 ```python
 from lenz_io import Lenz
@@ -74,113 +72,91 @@ client = Lenz(api_key="lenz_...")
 draft = """
 The EU AI Act entered into force on 1 August 2024, and its obligations for
 general-purpose models applied from 2 August 2025. Fines for prohibited
-practices reach 7% of global annual turnover. About 40% of European
-companies had started compliance work by the end of 2024.
+practices reach 7% of global annual turnover, according to
+[the regulation](https://eur-lex.europa.eu/eli/reg/2024/1689/oj).
 """
 
-# One call: extract, check, and verify the doubtful statements (async, 2-4 min)
-review = client.review_and_wait(text=draft, max_citations=10, suggest_edits=True)
+review = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)
 print(review.outcome)  # clean | issues_found | incomplete | unchecked
 for f in review.findings:
     if f.is_issue:
         print(f.verifier, f.verdict, f.confidence, f.statement)
+        if f.rationale:
+            print(" ", f.rationale)
         if f.suggestion and f.suggestion.rewrite:
             print("  Suggested rewrite:", f.suggestion.rewrite)
 
-# Past the cap: send the remaining claims to /check in one batch
-if review.more_claims:
-    more = client.check_and_wait(items=review.more_claims[:20], verifier="fact")
+# Past max_checks: follow up on remaining fact items in the review's context
+fact_overflow = [u for u in (review.unchecked or []) if u.verifier == "fact"]
+if fact_overflow:
+    more = client.check_and_wait(
+        items=fact_overflow[:20],
+        verifier="fact",
+        review_id=review.review_id,
+    )
 ```
 
-**Controlling check volume.** Set `max_checks` (0-100, default 30) to cap total
-checks across all verifiers, or adjust legacy escalation rules with flat keyword arguments:
+**Controlling check volume.** Set `max_checks` (`0–100`, default `30`) to cap
+total checks across all verifiers, and `suggest_edits=True` to compute
+`suggestion.rewrite` and `suggestion.edits`:
 
 ```python
 client.review_and_wait(
     text=draft,
-    max_checks=30,  # total checks across all verifiers (0-100, default 30)
-    verdicts=["False", "Mostly False"],  # quick verdicts that get a deep check ([] = none)
-    confidence=["low", "medium"],  # confidence bands that get one ([] = none)
-    max_verifications=10,  # the deep-check cap (0 = quick checks only)
-    max_assessments=30,  # how many of the draft's claims get checked (0-100)
-    max_citations=10,  # check up to 10 cited sources (0-20)
+    max_checks=50,  # total checks across all verifiers (0-100, default 30)
     suggest_edits=True,  # compute suggestion.rewrite and suggestion.edits
+    supplied_sources=[{"title": "Internal brief", "text": "..."}],  # optional reference docs
 )
 ```
 
-**Reading the result.** `outcome` is the one field to branch on. Each entry in
-`issues` is a claim whose final verdict is `False`, `Mostly False` or `Mixed`,
-or `No Public Record`, from the deep check or from a final quick check (an issue
-with no score and no suggested rewrite; the review reads `issues_found`, not
-`incomplete`):
-`source` says whether that verdict comes from a deep check (`verification`,
-with `key_finding`, `url` and `verification_id`) or from the quick check alone
-(`assessment`, with the reviewers' `rationale`; `escalation.disposition` says
-why it was not deep-checked). `suggested_rewrite` comes from the deep check;
-an issue that stayed on the quick verdict has one only when the review asked
-for suggested edits (`suggest_edits=True`). It is not verified itself:
-review it, or run it through `verify`, before you use it. `claims` lists every
-claim with both checks; `failures` lists the ones whose work failed. The
-top-level types are importable from `lenz_io`; the nested ones (`ReviewAssessment`,
-`ReviewVerification`, `ReviewSummary`, …) from `lenz_io.models`.
+(Legacy fine-grained parameters — `max_assessments`, `max_verifications`,
+`max_citations`, `verdicts`, and `confidence` — remain accepted for older
+callers; prefer `max_checks`.)
 
-**Checking the draft's sources.** `max_citations=N` (1-20) also checks the
-draft's first N citations, its links and DOIs: does each source say what the
-draft says it does? Links are read from `text`, so keep a link as a markdown
-link (`[words](https://...)`); a Word or Google document pasted as plain text
-loses them. With `max_assessments=0` the review checks the sources and no
-claim.
+**Reading the result.** `outcome` (`clean` | `issues_found` | `incomplete` |
+`unchecked`) is the top-level summary field, and `review.findings` holds every
+finding across all five verifiers (`Finding`, exported from `lenz_io`):
 
-```python
-review = client.review_and_wait(text=draft, max_citations=20, max_assessments=0)
-s = review.summary
-print(f"{s.citations_found} found, {s.citations_selected} checked")
-for c in review.citation_issues:  # most serious first
-    print(c.finding, c.cited_url or c.doi, c.statement)
-    if c.snippet:
-        print("  The source says:", c.snippet)
-```
+- **External verifiers (`fact`, `citation`)** emit a `Finding` for every checked
+  statement or citation (`is_issue=True` when it needs attention before
+  publishing, `False` when it checks out).
+  - `verifier == "fact"` populates `finding.fact` (`FactFindingDetail`:
+    `sources` examined, `url` to `/workbench/<id>` when a full report was
+    generated, and owner-only `coverage`).
+  - `verifier == "citation"` populates `finding.citation`
+    (`CitationFindingDetail`: `cited`, `source`, `reason`, `snippet`,
+    `missing_quote`, `registry`, `hint`). Links and DOIs are read from `text`,
+    so keep links as markdown (`[words](https://...)`); pasting rich text as
+    plain text drops the URLs.
+- **Internal verifiers (`math`, `visual`, `logic`)** check quantitative
+  calculations, figures/charts/tables in `.pdf` and `.docx` uploads, and
+  closed-book logical consistency across the document. Clean internal checks
+  pass silently and cost `0` checks; only surfaced issues (`is_issue=True`)
+  appear in `findings[]`.
+- **Overflow (`review.unchecked`)** lists extracted statements and citations
+  past `max_checks` (`UncheckedItem`: `verifier`, `index`, `statement`,
+  `citation`, `positions`) at `0` cost. Pass them directly to
+  `client.check_and_wait(items=..., verifier=..., review_id=review.review_id)`
+  to check the rest on the same review.
+- Each located `Finding` and `UncheckedItem` carries `positions` (`Position`:
+  `start` and `end` are Unicode code-point offsets into `text`, so
+  `text[start:end]` is the exact span; for URL inputs `start` and `end` are
+  `None` and `text` holds the passage).
+- Legacy split lists (`issues`, `failures`, `claims`, `citations`,
+  `citation_issues`, `citation_failures`, `more_claims`, `more_claim_locations`,
+  `more_citations`) remain populated as deprecated compatibility fields.
 
-`finding` is one of `doi_not_found`, `page_not_found`, `contradicted`,
-`quote_not_in_source`, `not_in_source` or `metadata_mismatch`, most serious
-first. `partly_supported` (the source backs part of the statement) is reported
-in `citations` with its snippet, but it is not an issue: `is_issue` is false
-and it is not in `citation_issues`. `citations` lists every checked
-citation with its `check`; a row that could not be checked says why in
-`check.unchecked_reason` and what to do in `check.hint`, and
-`citation_failures` lists the ones that failed on our side. A citation issue
-makes `outcome` `issues_found` even when `issues` is empty. `rationale` is a
-reviewer's note, not a checked source; `snippet` is the passage from the page.
-`more_claims` and `more_citations` list what the draft holds past
-`max_assessments` and `max_citations`: found, not checked, to send in a later
-request. Leave `max_citations` out (or `0`) and no citation is checked.
-Only claims traced directly back to the draft are checked. Each claim row's
-`positions` says where the draft makes it (a `Position`: `start`/`end` are
-code-point offsets into `text`, so `text[start:end]` is the passage, and
-`text` is the passage itself). For a URL draft `start` and `end` are `None`
-and `text` still carries the passage. `more_claim_locations` does the same for
-`more_claims`: one `ClaimLocation` (`claim`, `positions`) per string, same
-order, `None` until the draft is read. A citation's `position` is the same
-`Position`, with `text` `None` (the row carries the `statement`).
-
-**Suggested edits.** `suggest_edits=True` also returns, for each claim with a
-suggested rewrite (from its deep check, or from its quick check when it stayed
-on the quick verdict), the smallest edits to the draft that make it say what
-the rewrite says, in the draft's own language. They cost no extra credits, and
-the review completes once they are settled. Each
-claim row (and its issue) carries `suggested_edits`: `status` `"pending"` or
-`"completed"`, and `edits`, each a span of the `text` you sent (`start`/`end`
-in code points, `text` the exact slice) and its `replacement`. `edits == []`
-means no edit could be made safely, or it could not be computed. They are not
-themselves verified. Two claims that share a passage can return overlapping
-edits: apply one of them.
-
-Offsets all index the text you sent, so apply every claim's edits together,
+**Suggested edits.** `suggest_edits=True` populates `finding.suggestion`
+(`Suggestion`: `rewrite` for the standalone corrected statement, and `edits` for
+the minimal span replacements `{start, end, text, replacement}` in the draft's
+own language) at `0` extra checks. Suggested edits are not re-verified
+themselves; review them or run them through `check` before publishing. Two
+findings that share a passage can propose overlapping spans — apply one of them,
 from the end of the text back:
 
 ```python
 review = client.review_and_wait(text=draft, suggest_edits=True)
-edits = [e for c in review.claims if c.suggested_edits for e in c.suggested_edits.edits or []]
+edits = [e for f in review.findings if f.suggestion for e in f.suggestion.edits]
 chars = list(draft)  # code points
 taken_from = len(chars)
 for e in sorted(edits, key=lambda e: e.start, reverse=True):
@@ -221,10 +197,10 @@ started = client.review_file("report.pdf")
 review = client.wait_for_review(started.review_id)
 ```
 
-**Exporting annotated documents (.docx).** For reviews completed from a Word document (or text reviews where Word output is generated), export the annotated `.docx` with Word comments and track changes for every flagged issue:
+**Exporting annotated documents (.docx, .pdf).** Export an annotated `.docx` (with Word comments and tracked changes for every flagged issue) or a printable sign-off `.pdf` report:
 
 ```python
-export = client.export_review(review.review_id, format="docx")
+export = client.export_review(review.review_id, format="docx")  # or format="pdf"
 with open(export.filename or "annotated.docx", "wb") as f:
     f.write(export.data)
 ```
@@ -232,42 +208,46 @@ with open(export.filename or "annotated.docx", "wb") as f:
 A runnable version, with the errors handled:
 [`examples/core/review_draft.py`](examples/core/review_draft.py).
 
-**Credits.** 1 per claim assessed, plus 10 per deep
-check, plus 1 per checked citation; `review.credits.charged` says what the
-review cost. A resend with the
-same `Idempotency-Key` within 24 hours returns the same review; a new key is a
-new review.
+**Checks.** 1 check per surfaced `fact` or checked `citation` finding, and 1
+check per surfaced `math`, `visual`, or `logic` issue (clean internal checks
+cost 0 checks, and deeper four-stage fact investigations inside a review cost 0
+extra checks); `review.credits.charged` reports the checks charged. A resend
+with the same `Idempotency-Key` within 24 hours returns the same review; a new
+key is a new review.
 
-**From the terminal.** `lenz review draft.md` prints the quick verdicts as
-they arrive and rewrites each row as its deep check lands. The exit code is the
-outcome, for CI: `0` clean, `1` issues found, `2` anything else (incomplete,
-unchecked, failed, timed out, or an error). `--issues` prints only the issues,
-`--json` the review body, `--max-assessments N` and `--max-verifications N`
-set the policy, and `--detach` prints the `review_id` for `lenz review --resume <id>`
-(and exits `0`: it submitted, it did not review). The draft's first 20 sources
-are checked too (1 credit per checked citation), and their count and their
-issues print after the claims; a source issue exits `1` like a claim one.
-`--max-citations N` checks the first N and `--max-citations 0` none, and
-`lenz review draft.md --max-assessments 0` checks the sources and no claim.
-This default is the CLI's: `client.review()` checks no citation unless you
-pass `max_citations`.
+**From the terminal.** `lenz review draft.md` streams progress as findings
+settle. The exit code is the outcome, for CI: `0` clean, `1` issues found, `2`
+anything else (incomplete, unchecked, failed, timed out, or an error).
+`--issues` prints only the issues, `--json` the review body, `--max-checks N`
+caps total checks across verifiers (legacy `--max-assessments N`,
+`--max-verifications N`, and `--max-citations N` still work), and `--detach`
+prints the `review_id` for `lenz review --resume <id>` (and exits `0`: it
+submitted, it did not review). By default the CLI checks up to 20 cited sources
+as well (1 check per checked citation); a source issue exits `1` like any other
+issue.
 
-## Check a draft's citations
+## Check statements and citations directly
 
-`citecheck` runs the citation check on its own, without the rest of a review:
-does each cited source say what the draft says it does? Send a draft (its
-links are read from the text, as for `review`) or the statement-source pairs
-yourself.
+`client.check` and `client.check_and_wait` run one verifier (`fact`, `citation`,
+`math`, or `logic`; `visual` runs inside `review_file`) on 1 to 20 structured
+items and return unified `findings[]` (`Check`). Fact checking is adaptive and
+takes no `depth` parameter: HTTP `200` when the check settles immediately, or
+`202` when a full four-stage investigation runs (`check_and_wait` handles both
+transparently at `1` check per statement).
 
 ```python
-check = client.citecheck_and_wait(draft, max_citations=10)
-print(check.outcome)  # clean | issues_found | incomplete | unchecked
-for c in check.citation_issues:  # most serious first
-    print(c.finding, c.cited_url or c.doi, c.statement)
+# Fact verifier with disambiguation context and excluded self-domain:
+fact = client.check_and_wait(
+    items=["The Act's prohibited-practice rules applied from 2 February 2025."],
+    verifier="fact",
+    context="Regulation (EU) 2024/1689 (EU AI Act)",  # <= 1,000 chars on fact (scope, not evidence)
+    exclude_sources=["ourblog.example.com"],  # <= 20 URLs, DOIs, or bare domains
+    suggest_rewrite=True,
+)
 
-# Pairs: each checked as it is (max_citations does not apply)
-check = client.citecheck_and_wait(
-    pairs=[
+# Citation verifier on structured statement + URL / DOI / legal cite items:
+citations = client.check_and_wait(
+    items=[
         {
             "statement": "Water boils at 100 degrees Celsius at sea level.",
             "url": "https://en.wikipedia.org/wiki/Boiling_point",
@@ -277,34 +257,46 @@ check = client.citecheck_and_wait(
             "doi": "10.1038/nature12373",
             "cited_year": "2013",
         },
-    ]
+        {
+            "statement": "Section 1983 provides a civil remedy for deprivation of federal rights.",
+            "cite": "42 U.S.C. § 1983",
+        },
+    ],
+    verifier="citation",
 )
 ```
 
-A pair's source can also be named by its citation:
-`{"statement": "...", "cite": "42 U.S.C. § 1983"}` (a US case, a statute, a
-regulation, an EU act or a DOI; one citation per pair, exactly one of `url`,
-`doi` and `cite`).
+Key options on `check` and `check_and_wait`:
 
-The body carries the same rows as a review's: `citations`, `citation_issues`,
-`citation_failures`, `summary` and `more_citations` (the draft's citations past
-`max_citations`, found but not checked). `client.citecheck(...)` returns a
-`citecheck_id` at once; read it with `client.get_citecheck(citecheck_id)`.
-`citecheck_and_wait` raises `CitecheckFailed` when the check fails (or is
-cancelled elsewhere: `failure_class` `cancelled`) and `CitecheckTimeout` after
-`timeout` seconds. The `citecheck.completed`, `citecheck.failed` and
-`citecheck.cancelled` webhooks parse into a `CitecheckEvent`. A runnable version:
+- `context`: up to `1,000` characters of entity or scope disambiguation on
+  `verifier="fact"` (not treated as evidence), or up to `10,000` characters of
+  surrounding text on `math` and `logic` (rejected on `citation`; may also be
+  set per item via `items[].context`).
+- `exclude_sources`: up to `20` `http(s)` URLs, DOIs, or bare domains
+  (`"example.com"`) excluded from `fact` retrieval.
+- `supplied_sources`: up to `50` caller-supplied reference documents (`500,000`
+  total characters), or per-item `source_text` on `citation`.
+- `review_id` (plus per-item `review_index`, or `UncheckedItem`s from
+  `review.unchecked`): inherits the parent review's language, context,
+  `supplied_sources`, and excluded domain, and records the findings back onto
+  that review.
+
+`check_and_wait` raises `CheckFailed` when the check fails and `CheckTimeout`
+after `timeout` seconds (`600` by default; poll later with `get_check(check_id)`
+or stop with `cancel_check(check_id)`). Runnable walkthrough:
+[`examples/core/check_statements.py`](examples/core/check_statements.py).
+
+For whole-draft standalone citation sweeps (where markdown links and DOIs are
+extracted from raw text without running the other verifiers), legacy
+`citecheck` / `citecheck_and_wait` remains supported — see
 [`examples/core/citecheck_draft.py`](examples/core/citecheck_draft.py).
-
-From the terminal: `lenz citecheck draft.md` (or `--pairs pairs.json`, a JSON
-list of pairs) prints the count, the key numbers and each source issue, and
-exits `0` clean, `1` issues found, `2` anything else.
 
 ## Command-line tool
 
-The same primitives from your terminal — submit, poll, and read full reports.
-Ships inside this package behind the `cli` extra (quotes matter — bare brackets
-are a glob in zsh):
+The same workflow from your terminal — review files and drafts, extract
+statements, run individual verifiers, and inspect full reports. Ships inside
+this package behind the `cli` extra (quotes matter — bare brackets are a glob in
+zsh):
 
 ```bash
 pipx install "lenz-io[cli]"      # isolated CLI install (recommended)
@@ -312,44 +304,42 @@ pip install "lenz-io[cli]"       # or into your current environment
 ```
 
 ```bash
-lenz login                       # paste an API key (free — get one at lenz.io/api-credentials)
-lenz extract "Einstein won the 1921 Nobel for relativity"   # free, 1000/day
-lenz extract "$(cat deck.txt)" --focus "market size"        # only the claims you want
-lenz extract "$(cat draft.txt)" --locate                    # where the text makes each claim
-lenz extract "Die Erde ist flach." --language auto           # claims in the text's own language
-lenz extract report.pdf                                        # extract from docx, pdf, or image
-lenz assess  "The Great Wall is visible from space"          # fast verdict
-lenz assess  "<claim 1>" "<claim 2>" "<claim 3>"              # one call, one verdict per claim (up to 20)
-lenz verify  "Water boils at 90C at sea level"               # full pipeline (~90s)
-lenz verify  "<claim>" --depth low                          # shallower, faster, half the credits
-lenz verify  "<claim>" --json | jq .verdict                 # machine-readable
-lenz status  <task_id>           # non-blocking: poll a verify task's progress
-lenz show    <verification_id>   # full report — sources, warnings, panel + debate (-c for concise)
-lenz review draft.md             # the whole draft: quick verdicts, deep checks, and up to 20 of its sources
-lenz review report.docx          # review Word document, PDF, or image (.png, .jpg, .webp) directly
+lenz login                       # paste an API key (get one at lenz.io/api-credentials)
+lenz review draft.md             # review a draft across facts, citations, math, and logic
+lenz review draft.md --max-checks 50 --issues   # cap total checks and print only issues
+lenz review report.docx          # review Word document, PDF, image, or audio file directly
 lenz review report.docx --export annotated.docx  # save annotated Word document with comments
-lenz review draft.md --issues    # only the issues
-lenz review draft.md --max-citations 0    # claims only, no source checked
-lenz review draft.md --max-assessments 0  # only the sources, no claim
-lenz citecheck draft.md          # the citation check on its own
-lenz citecheck --pairs pairs.json   # statement-source pairs, each checked as it is
-lenz usage                       # credits left, what they buy, and when they reset
+lenz extract "Einstein won the 1921 Nobel for relativity"   # 1 check when statements are found
+lenz extract "$(cat deck.txt)" --focus "market size"        # only the statements you want
+lenz extract "$(cat draft.txt)" --locate                    # character offsets for each statement
+lenz extract "Die Erde ist flach." --language auto           # statements in the text's own language
+lenz extract report.pdf                                        # extract from docx, pdf, image, or audio
+lenz check "The EU AI Act took effect in March 2024."          # adaptive fact check (1 check)
+lenz check "The Act took effect in March 2024." --context "EU AI Act" --exclude-sources example.com
+lenz check --review-id <review_id> --review-index 0            # check an unchecked item from a review
+lenz usage                       # checks left, projections, and when they reset
 lenz config                      # show which key/base URL is in use
+# Legacy single-capability commands (still supported):
+lenz assess  "<claim 1>" "<claim 2>"                           # up to 20 claims
+lenz verify  "Water boils at 90C at sea level"                 # standalone verification report
+lenz status  <task_id>           # non-blocking: poll a verify task's progress
+lenz show    <verification_id>   # full report — sources, warnings, and panel review (-c for concise)
+lenz citecheck draft.md          # standalone citation sweep on a draft
 ```
 
 Every command takes `--json` for a clean machine-readable object (also emitted
 automatically when stdout is not a TTY, so pipes Just Work). Errors in `--json`
 mode are `{"error": {"code", "message", "status"}}` on stdout with a nonzero
-exit (an out-of-credits run reports `"code": "no_credits"` and adds
+exit (an out-of-checks run keeps wire `"code": "no_credits"` and adds
 `upgrade_url`). `lenz usage` leads with the balance:
 
 ```text
 Lenz usage  (Pro plan)
-  5070 credits left  (≈ 507 verifications · 5070 assessments)
-  Verify:   507 left  (13 / 520 quota + 20 extra · 10 credits each · 5 at depth "low")
-  Assess:   5070 left  (130 / 5200 quota + 200 extra · 1 credit each)
-  Extract:  4 / 1000 today  (free — no credit charge)
-  Credits reset in 3 days (Sep 1, 2026)
+  1180 checks left  (≈ 1180 verifications · 1180 assessments)
+  Verify:   1180 left  (140 / 1320 quota + 120 extra · 1 check each)
+  Assess:   1180 left  (140 / 1320 quota + 120 extra · 1 check each)
+  Extract:  4 / 1000 today  (1 check when statements are found; 0 if empty or cached)
+  Checks reset in 3 days (Jan 1, 2027)
 ```
 
 `verify` blocks with a progress spinner; Ctrl-C prints a
@@ -375,12 +365,15 @@ lenz verify --resume "$tid" --claim 1,3 --detach --json   # → spawned task_ids
 
 ## Quickstart — the canonical integration
 
+When a custom pipeline wants per-statement control instead of a single
+`review_and_wait` call, compose `extract` and `check_and_wait`:
+
 ```python
 from lenz_io import Lenz
 
 client = Lenz(api_key="lenz_...")
 
-# 1. extract — pull checkable statements out of any text (free)
+# 1. extract — pull checkable statements out of any text
 #    add focus="..." to narrow it to the statements you care about
 extracted = client.extract(text=llm_output)
 statements = [s.statement for s in extracted.statements]
@@ -398,57 +391,46 @@ for f in checked.findings:
     print(f.verdict, f.confidence, f.statement)
     if f.rationale:
         print("  ", f.rationale)
+    if f.suggestion and f.suggestion.rewrite:
+        print("  rewrite:", f.suggestion.rewrite)
     if f.fact and f.fact.url:
-        print("  ", f.fact.url)
+        print("  report:", f.fact.url)
 ```
 
-`assess(claims=[...])` takes up to 20 claims per call and always answers
-with exactly one row per claim, in the order sent. A row that could not be
-given a verdict comes back in position with `status == "failed"` and a
-`failure` block: `failure.code` (see [One failure vocabulary](#one-failure-vocabulary):
-`no_checkable_claim` / `upstream_unavailable` / `internal`, an open set),
-`failure.retryable` (resend the row when it is true, whatever the code) and
-`failure.hint`, one sentence on what to send next; it is not charged. A compound item is assessed on its main claim and lists the
-other claims it found in `more_claims` — send those as their own items to
-check the rest. `assess(claim="...")` takes one text and answers
-with a row per claim found in it, up to 20, at 1 credit each; a text that
-makes more claims gets its 20 most check-worthy checked and the rest in
-`more_claims`, unchecked and free — send them back as `claims`, 20 a call.
+`check_and_wait` takes 1 to 20 items per call and returns one `Finding` per
+statement on `fact` and `citation` (on `math` and `logic`, clean items pass
+silently and only surfaced issues emit a finding). An item that could not be
+evaluated comes back with `status == "failed"`, `failure.code` (see
+[One failure vocabulary](#one-failure-vocabulary)), `failure.retryable`, and
+`failure.hint`, and is not charged.
 
-Each verdict row also carries an optional note. `rationale` is the
-reasoning of a reviewer who agrees with the panel's verdict. It is a
-reviewer's note, not a checked source; for sourced evidence, call `verify`.
-Read it as optional: it can be `None`. (`dissent` is deprecated: it is always
-`None` and is kept only so code that reads it keeps working.)
+When `suggest_rewrite=True`, findings where the evidence establishes a
+correction carry `suggestion.rewrite` at no extra check. Suggested rewrites are
+not re-verified themselves — review them or run them through `check` before
+publishing.
 
-`searched_pages` lists the pages the reviewers looked at, each with a `title`
-and a `url`. What they say has not been checked: for sourced evidence, call
-`verify`. It is `[]` when there is nothing to show, including on a failed row.
-
-**Suggested rewrite.** `suggest_rewrite=True` also writes, on each row the
-check found `False` or `Mostly False` with high confidence, the claim with its
-wrong part corrected (`suggested_rewrite`, else `None`), at no extra credit.
-It is not itself verified: review it, or run it through `verify`, before
-using it.
-
-```python
-row = client.assess(claim="Venus is the closest planet to the Sun.", suggest_rewrite=True).claims[0]
-if row.suggested_rewrite:
-    print(row.suggested_rewrite)  # e.g. "Mercury is the closest planet to the Sun."
-```
-
-`assess` and `verify` share a result cache server-side: if a claim
-already has a deep verification, `assess` returns it via
-`verification_url` and you can skip the escalation. An answer served from
-that cache (a claim checked in the last hour) is free, so a tool that
-resends the same request is not charged twice.
+Fact checks are cached per account for **24 hours** by default (**1 hour** for
+time-sensitive statements). Cache hits within your own account return
+near-instantly and cost `0` checks (unless a new warranty certificate is minted
+on a qualifying business plan).
 
 ## How verification works
 
-Framing → Research → Debate (2 models, 2 rounds) → Panel Review
-(3 reviewers running the same checks, 2 more when they disagree) → Conclusion. ~90 seconds wall-clock
-per claim. `assess` runs a leaner 3-model panel against the same
-framing for the ~15s pass.
+When a factual statement runs through the full pipeline, Lenz runs multiple
+models across four stages:
+
+Framing → Research → Panel Review → Conclusion.
+
+- **Framing** rewrites the statement as a precise, falsifiable claim so the
+  system evaluates what is actually being asserted.
+- **Research** runs multiple queries and selects external sources for
+  authority, recency, and relevance.
+- **Panel Review** has three independent reviewers, on models from different
+  vendors, evaluate the verified evidence for source quality, evidence fit, and
+  claim precision.
+- **Conclusion** synthesizes the trace into a verdict, confidence band,
+  rationale, and source list (with a 1–10 score on full verification reports at
+  `/workbench/<id>`).
 
 ## Quickstart demo
 
@@ -457,32 +439,29 @@ from lenz_io import Lenz
 
 client = Lenz(api_key="lenz_...")
 
-v = client.verify_and_wait(claim="Sharks don't get cancer")
-print(v.verdict, v.lenz_score)
-# False 2
+checked = client.check_and_wait(items=["Sharks don't get cancer."], verifier="fact")
+f = checked.findings[0]
+print(f.verdict, f.confidence)
+# Inaccurate high
 
-for source in v.sources[:3]:
+for source in (f.fact.sources if f.fact else [])[:3]:
     print(" -", source.title, source.url)
 ```
 
-The demo claim is cached for an hour after anyone verifies it, so it can
-come back in seconds; otherwise it runs the full pipeline (~90s) like
-your own claims. Use webhooks for production async flows.
+Repeat calls on your own account hit your per-account verdict cache (24 hours
+by default, 1 hour for time-sensitive statements) at `0` checks. Use webhooks
+for production async flows.
 
 > **Get your webhook secret here →** [lenz.io/api-credentials](https://lenz.io/api-credentials)
 
 ## What you get on the client
 
-- **`client.extract(text=...)`** → `ExtractedClaims`. Free, capped at 1000/account/day. Add `focus=` to narrow the list — see [Steering extract](#steering-extract) — and `locate=True` to keep only the claims traced back to your text, with their positions (each `out.claims[i].positions`). Each attempt waits up to 150s by default (a timeout is retried like any transport error, and the call's idempotency key makes the retry replay the first answer); `timeout=` overrides it for that call.
-- **`client.extract_file(file=...)`** → `ExtractedClaims`. Free, capped at 1000/account/day. Extract claims directly from Word documents (`.docx`), PDFs (`.pdf`), standalone images (`.png`, `.jpg`, `.jpeg`, `.webp`), or audio recordings (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) from a file path, `pathlib.Path`, open binary reader, or raw `bytes`. Accepts the same `language=`, `focus=`, and `locate=` options as `extract`.
-- **`client.assess(claim=...)`** / **`client.assess(claims=[...])`** → `AssessResponse`. Sync. One statement (~15s; `text=` is accepted as an alias: a document is `text`, a claim is `claim`) or a list of up to 20 claims in one call (~15s) — exactly one row per claim, in order; rows that got no verdict have `status == "failed"` and a `failure` block (`failure.code`, `failure.hint`), in position and free. A single text past 20 claims lists the rest in `more_claims` (`[]` otherwise). The two forms are mutually exclusive. `timeout=` overrides the client timeout for that call (both forms default to 100s: a long text can take up to 90s).
-- **`client.verify(...)`** → `TaskAccepted`. Async submit; returns a `task_id`. Get the result by polling (`client.wait(...)` / `client.get_status(...)`) or via a webhook.
-- **`client.verify_and_wait(...)`** → `Verification`. Submit + poll until the pipeline lands (sync ergonomic). Equivalent to `wait(verify(...))`.
-- **`client.wait(task)`** → `Verification`. Block on a `task_id` (or a `TaskAccepted`) until it terminates. The polling counterpart to a webhook.
-- **`client.verify_batch(claims=[...])`** → `BatchAccepted`. Fan-out for multi-claim LLM outputs.
-- **`client.verify_batch_and_wait(claims=[...])`** → `list[BatchItemResult]`. Fan out a batch and poll every item to completion; one result per claim, in input order, never raises on a per-item failure.
-- **`client.verifications.{list,iter,get,delete}(...)`** → manage past verifications. `iter()` walks every page lazily (`for item in client.verifications.iter(): ...`). Both take `page_size=` (1-100, default 20 on the server; anything else raises `ValueError` before the request): `client.verifications.iter(page_size=100)` reads 100 a page. All API claims are private; reference them by `verification_id`. Cache-hit on another customer's claim is transparent — you always see your own `verification_id`, never another customer's.
-- **`client.usage()`** → the account's credit balance (`usage.credits`), the price list (`usage.costs` — `verify` 10, `assess` 1, `extract` 0 — plus `usage.cost_options` for parameter-dependent prices such as `depth`), and per-capability projections of that one pool (`usage.verify.remaining` is how many verifications the balance still buys), plus the daily `extract` rate limit. Also reports `has_webhook_secret` — whether this key can receive signed webhook callbacks (`verify` with a `webhook_url` needs one); the secret value itself is never exposed.
+- **`client.review(text=..., max_checks=30, suggest_edits=False, ...)`** / **`client.review_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Review a draft or public URL across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), returning `findings[]` and `unchecked[]`. Manage reviews with **`get_review`**, **`wait_for_review`**, **`list_reviews`**, **`iter_reviews`**, **`export_review(review_id, format="docx" | "pdf")`**, **`cancel_review`**, and **`delete_review`**.
+- **`client.review_file(file=..., ...)`** / **`client.review_file_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Upload `.docx`, `.pdf` (optional 1-indexed `start_page` / `end_page`), images (`.png`, `.jpg`, `.jpeg`, `.webp`), or audio recordings (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) from a path, `pathlib.Path`, binary reader, or `bytes`.
+- **`client.extract(text=...)`** / **`client.extract_file(file=...)`** → `ExtractedClaims` (`out.statements`). 1 check per uncached call returning at least one statement (`0` when empty or cached; capped at 1,000 calls/account/day). Add `focus=` to narrow the list — see [Steering extract](#steering-extract) — and `locate=True` to keep only statements traced back to your text with `positions`. `extract_file` accepts the same document, image, and audio formats (plus PDF `start_page` / `end_page`). Each attempt waits up to 150s by default.
+- **`client.check(items=[...], verifier="fact", ...)`** / **`client.check_and_wait(...)`** → `Check`. Run `fact`, `citation`, `math`, or `logic` on 1 to 20 items (`context=`, `exclude_sources=`, `supplied_sources=`, `suggest_rewrite=`, `review_id=` + `items[].review_index`), returning unified `findings[]`. Poll or stop async checks with **`get_check(check_id)`** and **`cancel_check(check_id)`**.
+- **`client.usage()`** → `Usage`: the account's check balance (`usage.credits.remaining`, wire key `credits`), the per-capability price list (`usage.costs` — `1` check per action), per-capability projections, the daily `extract` counter, and `has_webhook_secret`.
+- **Legacy single-capability methods (deprecated, still supported):** **`client.assess(...)`** → `AssessResponse` (1 to 20 claims, sync); **`client.verify(...)`** / **`client.verify_and_wait(...)`** / **`client.wait(...)`** → `TaskAccepted` / `Verification`; **`client.verify_batch(...)`** / **`client.verify_batch_and_wait(...)`** → `BatchAccepted` / `list[BatchItemResult]`; **`client.verifications.{list,iter,get,delete,get_certificate}(...)`** (all API records are private to your account or team); **`client.citecheck(...)`** / **`client.citecheck_and_wait(...)`** / **`get_citecheck`** / **`cancel_citecheck`**.
 
 ## Polling without webhooks
 
@@ -531,12 +510,12 @@ client.verify_and_wait(
     claim="Sharks don't get cancer",
     on_progress=lambda task_id, p: print(f"{p.step} — step {p.index} of {p.total}"),
 )
-# framing — step 1 of 5
-# research — step 2 of 5
+# framing — step 1 of 4
+# research — step 2 of 4
 # ...
 ```
 
-`p.step` is one of `starting` / `framing` / `research` / `debate` /
+`p.step` is one of `starting` / `framing` / `research` /
 `adjudication` / `conclusion`. `p.index` is stage **position**, not elapsed
 work — the stages are uneven, so a bar driven by it sits on `research` for
 roughly half the run. An exception raised inside your callback never breaks
@@ -549,29 +528,51 @@ yourself — it's a single non-blocking poll.
 
 ## Response shape — the unified vocabulary
 
-Every claim-shaped response shares these fields at top level:
+### `findings[]` on `/review` and `/check`
+
+`review.findings` and `checked.findings` share the 13-field `Finding` (`ReviewFinding`) spine across all five verifiers (`VerifierKind = "fact" | "citation" | "math" | "visual" | "logic"`):
+
+| Field | Type | Notes |
+|---|---|---|
+| `index` | `int` | 0-based index of this finding across the review or check. |
+| `verifier` | `str` | `"fact"` \| `"citation"` \| `"math"` \| `"visual"` \| `"logic"`. |
+| `status` | `str` | `"completed"` \| `"failed"` (`FindingStatus`). |
+| `is_issue` | `bool` | `True` when the finding needs attention before publishing. |
+| `statement` | `str` | The statement evaluated by the verifier. |
+| `positions` | `list[Position] \| None` | Character-offset spans in the submitted document, when located. |
+| `verdict` | `str \| None` | **Accuracy verifiers (`fact`, `math`, `visual`, `logic`, `AccuracyVerdict`):** `"Accurate"` \| `"Mostly accurate"` \| `"Mixed"` \| `"Mostly inaccurate"` \| `"Inaccurate"` \| `"No Public Record"`.<br>**Citation verifier (`citation`, `CitationVerdict`):** `"Supported"` \| `"Partly supported"` \| `"Contradicted"` \| `"Unsupported"` \| `"Not checked"`. |
+| `confidence` | `str \| None` | `"high"` \| `"medium"` \| `"low"` (`None` on `citation` or failed rows). |
+| `rationale` | `str \| None` | 1–2 sentence explanation leading with the specific fact, figure, date, or entity. |
+| `suggestion` | `Suggestion \| None` | `rewrite` (`str \| None`) and `edits` (`list[SuggestedEditItem]`). |
+| `fact` | `FactFindingDetail \| None` | Populated on `verifier == "fact"`: `sources` (`list[TraceSource]`), `url` (`str \| None`), and owner-only `coverage` (`Coverage \| None`). |
+| `citation` | `CitationFindingDetail \| None` | Populated on `verifier == "citation"`: `cited`, `source`, `reason`, `snippet`, `missing_quote`, `registry`, `hint`. |
+| `failure` | `FailureBlock \| None` | Populated when `status == "failed"`. |
+
+```python
+from lenz_io import AccuracyVerdict
+
+NEEDS_ATTENTION: set[AccuracyVerdict] = {
+    "Inaccurate",
+    "Mostly inaccurate",
+    "Mixed",
+    "No Public Record",
+}
+flagged = [f for f in checked.findings if f.is_issue]
+```
+
+### Legacy claim-shaped responses (`/verify`, `/assess`, `/verifications`)
+
+Legacy single-capability claim endpoints share these top-level fields and keep the `'True'` .. `'False'` wire enum:
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `claim` | `str` | The framed claim text. |
-| `verdict` | `str` | `"True"` \| `"Mostly True"` \| `"Mixed"` \| `"Mostly False"` \| `"False"`; `"No Public Record"` on a check that found no public record that would show the claim (`verify`, or a quick check: `assess`, a review's quick check). (A failed `assess` row reads `"Error"` in the legacy shape; that value is deprecated, read `status == "failed"` and `failure` instead. See below.) |
+| `verdict` | `str` | `"True"` \| `"Mostly True"` \| `"Mixed"` \| `"Mostly False"` \| `"False"`; `"No Public Record"` when no public record settles the claim. (A failed `assess` row reads `"Error"` under `legacy_aliases=True`; read `status == "failed"` and `failure` instead.) |
 | `confidence` | `str` | Categorical: `"high"` \| `"medium"` \| `"low"`. |
-| `lenz_score` | `int \| None` | Integer 1–10 (deep verdicts and list endpoints; `assess` omits it); `None` on `"No Public Record"`. |
-| `url` | `str \| None` | The address of the verification's page on lenz.io (deep verdicts and list endpoints; `assess` omits it), or `None` when there is no page. |
+| `lenz_score` | `int \| None` | Integer 1–10 (`verify` and list endpoints; `assess` omits it); `None` on `"No Public Record"`. |
+| `url` | `str \| None` | Address of the full report page on lenz.io (`/workbench/<id>`), or `None` when unavailable. |
 
-The accepted values are exported as `Literal` aliases for comparisons and
-exhaustive matching: `Verdict` (the five labels, `"No Public Record"` and the deprecated
-`"Error"`, what `assess` rows and a review's quick checks read), `VerificationVerdict` (the five labels and `"No Public Record"`,
-what a `verify` verification reads), `VerdictLabel` (the five labels),
-`Confidence` and `Depth` (`"standard"` or `"low"`). The fields themselves stay
-`str`, so a value a later API adds still reads.
-
-```python
-from lenz_io import Verdict
-
-NEEDS_A_LOOK: set[Verdict] = {"False", "Mostly False", "Mixed"}
-flagged = [row for row in quick if row.verdict in NEEDS_A_LOOK]
-```
+Exported `Literal` aliases cover both surfaces: `FindingVerdict`, `AccuracyVerdict`, `CitationVerdict`, `VerifierKind`, and `FindingStatus` for `findings[]`, plus `Verdict`, `VerificationVerdict`, `VerdictLabel`, `Confidence`, and `Depth` (`"standard"` or `"low"`) for legacy claim models. The model fields themselves stay `str` so forward additions read cleanly.
 
 ### "No Public Record"
 
@@ -625,7 +626,8 @@ Move to the current names when convenient:
 
 | Read this | Instead of (deprecated, still works) |
 |---|---|
-| `ExtractedClaims.claims` (each `.claim`, `.positions`) | `claim`, `identified_claims`, `locations` |
+| `ExtractedClaims.statements` (each `.statement`, `.positions`) | `claims`, `claim`, `identified_claims`, `locations` |
+| `ReviewFull.findings` and `ReviewFull.unchecked` | `issues`, `claims`, `citations`, `citation_issues`, `more_claims`, `more_citations` |
 | `AssessClaim.status` (`"completed"` / `"failed"`) and `.failure` | `verdict == "Error"`, `error_code`, `hint` |
 | `AssessClaim.more_claims`, `ReviewAssessment.more_claims` | `identified_claims` |
 | `AssessResponse.status` and `.failure` | `error`, `error_code` |
@@ -714,10 +716,10 @@ log_answer(client.assess("Water boils at 100 C at sea level."))
 log_answer(client.verify("The Eiffel Tower is in Paris."))
 ```
 
-The calls are annotated with these subclasses: `AssessResponse`,
-`ExtractedClaims`, `TaskStatus`, `BatchAccepted`, `CancelResult`,
-`ReviewStarted`, `ReviewFull`, `ReviewIssues`, `CitecheckStarted`,
-`Citecheck`, `Usage`, `VerificationList`, and `Certificate`. Two
+The calls are annotated with these subclasses: `Check`, `ReviewStarted`,
+`ReviewFull`, `ReviewIssues`, `ReviewList`, `ReviewExport`, `ExtractedClaims`,
+`AssessResponse`, `TaskStatus`, `BatchAccepted`, `CancelResult`,
+`CitecheckStarted`, `Citecheck`, `Usage`, `VerificationList`, and `Certificate`. Two
 models are also nested in other results, so the calls returning them at the
 top level return a subclass of their own: `verify` returns a
 `TaskAcceptedResult` (a `TaskAccepted`) and `verifications.get` a
@@ -760,36 +762,53 @@ if v.suggested_rewrite is not None:
 
 ### The warranty (`coverage`)
 
-Qualifying verdicts on paid Pro and Scale plans carry a contractual
-warranty from Lenz. Every verification tells you where it stands:
+Qualifying fact verdicts on paid Pro and Scale plans carry a contractual
+warranty from Lenz (full eligibility and conditions at
+[lenz.io/warranty](https://lenz.io/warranty)). Both adaptive Stage-1 fact checks
+and full four-stage investigations can issue certificates (`depth` is no longer
+an exclusion; kept in `CoverageReason` for historical records only).
+
+On `/check` and `/review`, owner-only warranty status is attached to each
+completed `fact` finding at `finding.fact.coverage` (`POST /check`,
+`GET /checks/{id}`, `GET /reviews/{id}`, and the `review.completed` webhook;
+`None` for non-owners, failed findings, and `citation` / `math` / `visual` /
+`logic` findings). Legacy `Verification` objects carry the same block on
+`v.coverage`:
 
 ```python
-v = client.verifications.get("a1b2c3d4")
+checked = client.check_and_wait(items=["Voyager 1 launched in 1977."], verifier="fact")
+cov = checked.findings[0].fact.coverage if checked.findings[0].fact else None
 
-if v.coverage is None:
-    ...  # Lenz is not operating the warranty, or you called without a key
-elif v.coverage.status == "covered":
-    cert = client.verifications.get_certificate(v.verification_id)
-    # cert.leaf / cert.signature / cert.anchors — verifiable WITHOUT Lenz,
-    # with the script at cert.verifier_url and the keys at cert.keys_url.
+if cov is None:
+    ...  # non-owner read, failed finding, or warranty not active
+elif cov.status == "covered" and cov.certificate_id:
+    print(cov.certificate_url)  # signed certificate + qualified timestamp
+    # cert.leaf / cert.signature / cert.anchors let you check the record
+    # offline without Lenz, using cert.verifier_url and cert.keys_url.
 else:
-    print(v.coverage.reasons)  # e.g. ["plan"] or ["verdict"]
+    print(cov.reasons)  # e.g. ["plan"] or ["verdict"]
 ```
 
-Three things worth getting right:
+On a standalone `Verification`, fetch the signed certificate JSON via
+`client.verifications.get_certificate(v.verification_id)` (or
+`client.get_certificate(v.verification_id)`).
+
+Four things worth getting right:
 
 - **`coverage is None` and `status == "uncovered"` are different facts.** The
-  first means Lenz is not operating the warranty, or the call was
-  unauthenticated; the second means it IS, and this verdict did not qualify.
+  first means the call is not an owner read of a completed fact check (or Lenz
+  is not operating the warranty); the second means it is, and this verdict did
+  not qualify (`reasons` explains why).
 - **The money fields are three, not two.** `currency` is ISO 4217, and `cap` /
   `aggregate` are integers in **major units** — `cap=10000` means ten
-  thousand, not a hundred. Read `currency`; do not assume EUR.
+  thousand, not a hundred (see [lenz.io/warranty](https://lenz.io/warranty) for
+  when cover applies and what is excluded). Read `currency`; do not assume EUR.
 - **A 404 from `get_certificate()` does not mean "not covered"** — check
   `coverage.status` for that.
 - **`reasons == ["account"]` means the account turned certificates off.** An
   account on Pro or Scale can switch them off on the
   [API credentials page](https://lenz.io/api-credentials); checks submitted
-  from then on carry no certificate. A verification that already carries a
+  from then on carry no certificate. A check that already carries a
   certificate keeps it.
 
 ### Retention
@@ -863,26 +882,33 @@ if isinstance(event, CertificateTimestamped):
 It carries `coverage` instead of `result` — it reports a timestamp landing,
 not a verdict being produced.
 
-A task cancelled elsewhere (the website's Stop button, another process) sends
-`verification.cancelled`, parsed as `VerificationCancelled`
-(`event.verification.status` is `"cancelled"`), `review.cancelled` and
+A task cancelled elsewhere (the Workbench Stop button, another process) sends
+`review.cancelled`, `check.cancelled`, `verification.cancelled` (parsed as
+`VerificationCancelled`, where `event.verification.status` is `"cancelled"`), or
 `citecheck.cancelled`. These are sent for work submitted with the API version
 this SDK uses; a cancellation of work submitted by an older client keeps
 arriving as the `*.failed` event with `failure_class` `cancelled`.
 
-A review sends `review.completed` or `review.failed`, parsed as `ReviewEvent`
-with the final review on `event.review`. Deduplicate on `event.event_id`: it is
-the same on every retry of one delivery. The deep checks a review runs send no
-`verification.*` events of their own, and events this SDK version does not know
-parse as a plain `WebhookEvent`: ignore them. `event.review` is `None` if the
-body could not be read (`event.raw` keeps it).
+A review sends `review.completed`, `review.failed`, or `review.cancelled`,
+parsed as `ReviewEvent` with the final review on `event.review`. An async
+`/check` call sends `check.completed`, `check.failed`, or `check.cancelled`,
+parsed as `CheckEvent` (`CheckWebhookPayload`) with the final `Check` on
+`event.check` (and `event.findings`). Deduplicate on `event.event_id`: it is the
+same on every retry of one delivery. Fact checks escalated inside a review send
+no separate `verification.*` or `check.*` events of their own, and events this
+SDK version does not recognize parse as a plain `WebhookEvent`: ignore them.
 
 ```python
-from lenz_io import ReviewEvent
+from lenz_io import CheckEvent, ReviewEvent
 
 if isinstance(event, ReviewEvent) and event.review and not already_seen(event.event_id):
-    for issue in event.review.issues:
-        flag(issue.claim, issue.verdict, issue.suggested_rewrite)
+    for f in event.review.findings:
+        if f.is_issue:
+            flag(f.statement, f.verdict, f.suggestion.rewrite if f.suggestion else None)
+elif isinstance(event, CheckEvent) and event.check and not already_seen(event.event_id):
+    for f in event.check.findings:
+        if f.is_issue:
+            flag(f.statement, f.verdict, f.suggestion.rewrite if f.suggestion else None)
 ```
 
 `parse_webhook(body)` parses a body whose signature you have already checked
@@ -892,74 +918,47 @@ Signature verification is HMAC-SHA256 over the raw body; the SDK does it for
 you and rejects tampered or replayed payloads.
 
 See [`examples/core/fastapi_webhook.py`](examples/core/fastapi_webhook.py)
-for a runnable FastAPI receiver, and [`examples/core/verify_llm_output.py`](examples/core/verify_llm_output.py)
-for the headline extract → assess → escalate pattern.
+for a runnable FastAPI receiver, and [`examples/core/check_statements.py`](examples/core/check_statements.py)
+or [`examples/core/verify_llm_output.py`](examples/core/verify_llm_output.py)
+for statement extraction and checking.
 
-## Credits
+<a id="credits"></a>
+## Checks
 
-One pool per account funds every billable call, at a fixed weight:
+One pool of checks per account funds every billable action (`1` action = `1`
+check):
 
-| Call | Credits |
+| Action | Checks |
 |---|---|
-| `check` (`verifier="fact"`) | adaptive per statement; failed rows are free |
-| `assess` (deprecated) | 1 per statement; failed rows are free |
-| `verify` (deprecated) | **10** per statement |
-| `check` (`verifier="citation"`) / `citecheck` | 1 per checked citation |
-| `extract` | 0 — free at the pool, bounded by the daily fair-use cap instead |
+| `fact` (`check` with `verifier="fact"`, `review` fact findings) | **1** per statement; deeper four-stage investigations inside `/review` and `/check` are prepaid (`0` extra checks); failed rows cost `0` |
+| `citation` (`check` with `verifier="citation"`, `review` citation findings, legacy `citecheck`) | **1** per checked citation; unreadable sources and cached judgments cost `0` |
+| `math`, `visual`, `logic` (internal verifiers in `review` and `check`) | **0** when clean (pass silently, no finding emitted); **1** when an issue (`is_issue=True`) is surfaced |
+| `extract` / `extract_file` (standalone) | **1** per uncached call returning at least one statement (`0` when `statements` is empty or cached; bounded by `1,000` calls/account/day; extraction inside `/review` has no separate extraction fee) |
+| `verify` / `assess` (legacy) | **1** per claim (`depth="standard"` and `depth="low"` both cost `1` check); failed rows cost `0` |
+
+For backwards compatibility, JSON wire fields retain their `credits` key names
+(`credits.charged`, `usage.credits.remaining`, `usage.credits.extra`,
+`usage.costs`):
 
 ```python
 u = client.usage()
-print(u.credits.remaining, "credits")  # the balance — the authoritative number
-print(u.costs["verify"], "credits per verification")  # the price list
-print(u.credits.remaining // u.costs["verify"], "verifications left")  # that balance in verifications
-print(u.credits.extra, "of them non-expiring")  # grants + top-ups
+print(u.credits.remaining, "checks")  # the balance — the authoritative number (wire key `credits`)
+print(u.costs["verify"], "check per verification")  # 1
+print(u.credits.extra, "non-expiring checks")  # signup grants + top-ups
 ```
 
-The `verify` / `ask` / `assess` blocks on `Usage` are deprecated (kept, with
-their 2.x values) **projections** of the one balance into each capability's
-unit — how many of those calls the remaining credits would buy — not separate
-allowances. Spending on any one of them moves all of them. Derive the same
-number from `credits` and `costs`, as above.
+The `verify` / `ask` / `assess` blocks on `Usage` are deprecated (kept for 2.x
+callers) **projections** of that single balance, not separate allowances;
+`u.cost_options` is `{}` on API version `2026-10-11` (kept on the model only for
+`2026-05-13` compatibility). `credits.extra` holds non-expiring checks from
+grants and top-ups (`credits.bonus` and `capability.credits` are deprecated
+aliases that emit a `DeprecationWarning` on read).
 
-`credits.extra` is the non-expiring part of the balance. Its old name,
-`credits.bonus`, is deprecated: the same number, it emits a
-`DeprecationWarning` when read and is kept for existing code.
-
-Per-capability `bonus` is that capability's share of `credits.extra`, so 200
-extra credits read as `assess.bonus == 200` and `verify.bonus == 20`. The old
-`capability.credits` field is a deprecated alias of `bonus` (it never meant
-the pool); reading it emits a `DeprecationWarning` and it is kept for
-existing code.
-
-### Depth pricing
-
-`cost_options["verify"]["depth"]["low"]` is the price of a `depth="low"`
-verification — half a standard one. `low` caps research breadth (fewer
-discovery queries, a hard extraction ceiling, no recovery fetch tiers) while
-every reasoning step runs the same models; it is not a model downgrade.
-
-It is a **price, not a capability**, which is why it is nested under
-`cost_options` rather than sitting in `costs` beside the four capability
-names. There is deliberately no `usage.verify_low` block beside
-`usage.verify` — it would report the same balance in a second unit. Divide
-the balance yourself when you want the count:
-
-```python
-# Every level is optional: a server predating this field sends `{}`, and
-# the capability's default price in `costs` is the right fallback.
-low = u.cost_options.get("verify", {}).get("depth", {}).get("low") or u.costs["verify"]
-low_depth_left = u.credits.remaining // low  # 1014
-```
-
-**You are charged for the depth you requested, not the one you were served.**
-The `depth` echoed on the completed verification is what the verdict was
-*produced* with, so it can read `standard` on a `low` request — the echo
-describes the evidence behind the answer, the charge follows the request. A
-batch may mix depths and is billed per item.
-
-**A verdict served from the last hour's cache is free**, on `verify`,
-`assess` and `review` alike. The one exception is a `verify` that issues your
-business plan a new warranty certificate, charged at the depth you requested.
+**Per-account verdict cache.** Fact verdicts are cached strictly per account for
+**24 hours** by default (**1 hour** for time-sensitive statements). Cache hits
+within your own account cost `0` checks across `/check`, `/review`, `/verify`,
+and `/assess` — except when a cached verdict issues a new warranty certificate
+on a qualifying business plan (`1` check).
 
 ## Errors
 
@@ -978,16 +977,13 @@ from lenz_io import (
 )
 
 try:
-    client.verify_and_wait(claim="...")
+    client.check_and_wait(items=["..."], verifier="fact")
 except LenzQuotaExceededError as exc:
-    # HTTP 402. Out of credits — retrying will not clear it.
-    print(exc.remaining)  # 0 verifications, or None if the server didn't say
-    print(exc.credit_balance)  # 4 — credits left in the pool, or None
-    print(exc.cost)  # 10 — credits this call would have taken, or None
-    # `cost` is depth-aware: a rejected depth="low" verify reports 5, and a
-    # rejected batch mixing depths reports its real summed total. Read it
-    # rather than multiplying `requested` by a price you assumed.
-    print(exc.resets_at)  # "2026-09-01T00:00:00+00:00", or None
+    # HTTP 402. Out of checks — retrying will not clear it.
+    print(exc.remaining)  # 0 checks left for this capability, or None
+    print(exc.credit_balance)  # 0 — checks left in the pool (wire key `credits_remaining`), or None
+    print(exc.cost)  # 1 — checks this call would have taken, or None
+    print(exc.resets_at)  # "2027-01-01T00:00:00+00:00", or None
     print(exc.upgrade_url)  # https://lenz.io/plans
 except LenzAuthError as exc:
     print(exc)
@@ -1119,7 +1115,7 @@ string:
 | `empty_list` | an empty list (`assess(claims=[])`), or a `select` list that is empty or all blank | `"claims"`, `"texts"` |
 | `invalid_page_size` | `page_size` outside 1 to 100 | `"page_size"` |
 | `invalid_page` | an iterator's `page` below 1 | `"page"` |
-| `invalid_id` | an id that cannot name anything: empty, `.`, `..`, a lone surrogate | `"task_id"`, `"verification_id"`, `"review_id"`, `"citecheck_id"` |
+| `invalid_id` | an id that cannot name anything: empty, `.`, `..`, a lone surrogate | `"check_id"`, `"review_id"`, `"task_id"`, `"verification_id"`, `"citecheck_id"` |
 | `invalid_header` | `extra_headers` (a reserved or malformed header) or `user_agent` | `"extra_headers"`, `"user_agent"` |
 | `invalid_option` | a client or `with_options` option, or a call's `timeout` / `max_retries` | `"timeout"`, `"max_retries"`, `"api_key"`, `"legacy_aliases"` |
 | `conflicting_input` | two arguments that exclude each other | `"claims"`, `"text"`, `"max_citations"` |
@@ -1218,7 +1214,7 @@ each for what is known:
 Rate limit exceeded
   Cause:  Rate limit exceeded
   Fix:    Wait Retry-After seconds and retry.
-  Docs:   https://lenz.io/docs/rate-limits
+  Docs:   https://lenz.io/docs/errors
   Request ID: req_abc123
 ```
 
@@ -1228,7 +1224,7 @@ message and cause are the server's `detail`, which for a 422 can quote what
 you sent.
 
 A `*_and_wait` helper that reaches its own `timeout` raises `LenzTimeoutError`
-(`ReviewTimeout`, `CitecheckTimeout`): the job keeps running server-side, so
+(`CheckTimeout`, `ReviewTimeout`, `CitecheckTimeout`): the job keeps running server-side, so
 read it later by its id rather than resubmitting. A poll answered 401, 403,
 404 or 410 (or in another API version) ends the wait at once with that error;
 in `verify_batch_and_wait` a 404, a 410 or a version error fails that item only (the
@@ -1236,8 +1232,8 @@ others keep going), while a 401 / 403 raises. A 5xx, a 429 or a network
 failure is polled again (a poll whose answer is JSON but not an object, too).
 Each poll is bounded by what is left of the
 `timeout` (each phase at most the client's own), and no poll starts once it
-is spent; `timeout=0` reads each status once, as in 2.x. `ReviewFailed`, `ReviewTimeout`, `CitecheckFailed` and
-`CitecheckTimeout` are also importable as `ReviewFailedError`,
+is spent; `timeout=0` reads each status once, as in 2.x. `CheckFailed`, `CheckTimeout`, `ReviewFailed`, `ReviewTimeout`, `CitecheckFailed` and
+`CitecheckTimeout` are also importable as `CheckFailedError`, `CheckTimeoutError`, `ReviewFailedError`,
 `ReviewTimeoutError`, `CitecheckFailedError` and `CitecheckTimeoutError` (the
 same classes).
 
@@ -1369,81 +1365,76 @@ if status.status == "completed":
 
 ## Stopping a run
 
-A verification, a review or a citation check that is still running can be
-stopped. Each has its own method, and each answers 200 whatever the state of
-the run, so losing a race is not an error:
+A review, a check, a verification, or a citation check that is still running
+can be stopped. Each has its own method, and each answers 200 whatever the
+state of the run, so losing a race is not an error:
 
 ```python
-result = client.cancel("tsk_abc123")  # a verification -> CancelResult
+review = client.cancel_review("d6b2bd72")  # the full view, like get_review
+print(review.status, review.credits.charged)  # "cancelled", checks charged so far
+
+checked = client.cancel_check("chk_8f1a2c")  # like get_check
+print(checked.status, checked.credits.charged if checked.credits else None)
+
+result = client.cancel("tsk_abc123")  # legacy verification -> CancelResult
 if result.cancelled:
     print("stopped:", result.status)  # "cancelled"
 else:
     print("already ended:", result.status)  # "completed" or "failed"
 
-review = client.cancel_review("d6b2bd72")  # the full view, like get_review
-print(review.status, review.credits.charged)  # "cancelled", what it cost
-
-check = client.cancel_citecheck("12bbbf65")  # like get_citecheck
-print(check.status, check.credits.charged)
+cite = client.cancel_citecheck("12bbbf65")  # like get_citecheck
+print(cite.status, cite.credits.charged)
 ```
 
-- `cancel(task_id)` returns a `CancelResult`. `cancelled=True` with
-  `status == "cancelled"` means the run is cancelled, by this call or an
-  earlier one, so a repeated or retried cancel answers `True` too.
-  `cancelled=False` means it is not cancelled, and `status` is the run's
-  status, normally `"completed"` (the verification exists and was charged as
-  usual) or `"failed"`. A run waiting on `select` is cancelled too. A task that
-  `select` already resolved answers `cancelled=False` with `needs_input`: cancel
-  the task ids `select` returned.
-- `cancel_review(review_id)` stops the review and everything in it: its quick
-  checks, its deep checks and its citation checks. It returns the review as it
-  stands, `status == "cancelled"`; a review that had already ended is returned
-  unchanged (`completed` or `failed`).
-- `cancel_citecheck(citecheck_id)` returns the check the same way.
-- A review's deep checks are cancelled **through the review**. Calling
-  `cancel(task_id)` with the `task_id` of one raises a `LenzError` with
-  `code == "use_review_cancel"` (HTTP 409); call `cancel_review` instead. The
-  SDK sends that request once and does not wait or resend.
-- An unknown id, another account's, or (for `cancel`) a task started on the
-  website raises `LenzNotFoundError`.
-- A cancelled verification is not charged and saves nothing. A cancelled
-  review or citation check is charged only for what it delivered before the
-  cancel (quick checks served, deep checks that finished, citations checked);
-  the rest is refunded or never charged. `credits.charged` on the result is
-  what the review or check cost.
+- `cancel_review(review_id)` stops the review and every check running inside it.
+  It returns the review as it stands (`status == "cancelled"`); a review that
+  had already ended is returned unchanged (`completed` or `failed`).
+- `cancel_check(check_id)` stops an async `/check` run the same way and returns
+  the `Check`.
+- `cancel(task_id)` stops a legacy `verify` task and returns a `CancelResult`
+  (`cancelled=True` with `status == "cancelled"`, or `cancelled=False` when it
+  had already ended). Fact checks running inside a review are cancelled
+  **through the review** (`cancel_review`; calling `cancel(task_id)` on one
+  raises `LenzError` with `code == "use_review_cancel"`, HTTP 409).
+- `cancel_citecheck(citecheck_id)` stops a standalone `citecheck` run the same
+  way.
+- An unknown id, another account's, or (for `cancel`) a task started in the
+  Workbench raises `LenzNotFoundError`.
+- A cancelled verification is not charged and saves nothing. A cancelled review,
+  check, or citation check is charged only for what it delivered before the
+  cancel; the rest is refunded or never charged (`credits.charged` on the result
+  reports the checks charged).
 - Cancelling twice is safe, so the calls send no `Idempotency-Key`. They are
   retried on a 5xx, a 429 or a dropped connection, like any call that is safe
   to repeat.
-- Afterwards `get_status`, `get_review` and `get_citecheck` return the
-  `cancelled` status, and `wait`, `review_and_wait` and `citecheck_and_wait`
-  raise the failed error with `failure_class == "cancelled"`. A `webhook_url`
-  receives `verification.cancelled`, `review.cancelled` or `citecheck.cancelled`.
+- Afterwards `get_review`, `get_check`, `get_status`, and `get_citecheck` return
+  the `cancelled` status, and `review_and_wait`, `check_and_wait`, `wait`, and
+  `citecheck_and_wait` raise the failed error with `failure_class == "cancelled"`.
+  A `webhook_url` receives `review.cancelled`, `check.cancelled`,
+  `verification.cancelled`, or `citecheck.cancelled`.
 
 ## Idempotency
 
 Every call that charges or starts work sends an auto-generated
-`Idempotency-Key` by default: `verify`, `verify_and_wait`, `verify_batch`,
-`verify_batch_and_wait`, `select`, `assess`, and `extract` (one
-random key per call, reused across that call's own retries), so a network
-drop after submit doesn't spawn a duplicate or charge a second time. Override
-with `idempotency_key="..."` to pin a specific key (it also makes a retry
-from another process replay), or `idempotency=False` to opt out. `review`,
-`citecheck` and their `*_and_wait` helpers send one the same way, and take
-`idempotency=False` since 3.2 (they always sent one before). On every call an
-empty `idempotency_key=""` sends no key (since 3.2 on `review` / `citecheck`
-too, which generated one). The batch
-keys are new in 3.0; 2.x sent one there only when you passed it.
+`Idempotency-Key` by default: `review`, `review_file`, `check`, `extract`,
+`extract_file`, `verify`, `verify_batch`, `select`, `assess`, `citecheck`, and
+their `*_and_wait` helpers (one random key per call, reused across that call's
+own retries), so a network drop after submit doesn't spawn a duplicate or charge
+a second time. Override with `idempotency_key="..."` to pin a specific key (it
+also makes a retry from another process replay), or `idempotency=False` to opt
+out. On every call an empty `idempotency_key=""` sends no key.
 
 The key is never derived from the request, and is random per call: it
 protects that call's own retries. Sending the same text again in a new
 call is a new request, with a new key, submitted and charged again. Pin
-a key when your retry means "the same verification, once" — the result
-and the credit are then all the first call's:
+a key when your retry means "the same check, once" — the result
+and the charge are then all the first call's:
 
 ```python
-res = client.verify(
-    claim="Sharks don't get cancer",
-    idempotency_key="doc-42-claim-1",
+res = client.check(
+    items=["Sharks don't get cancer."],
+    verifier="fact",
+    idempotency_key="doc-42-stmt-1",
 )
 ```
 
@@ -1467,9 +1458,9 @@ which would send a new key and could run (and charge) the work twice.
 
 ## Steering extract
 
-`extract` returns every major factual claim it finds, ranked most-check-worthy
-first. On a long document that is often more than you want to verify. Pass
-`focus=` to narrow it:
+`extract` returns every major checkable statement it finds (`out.statements`),
+ranked most check-worthy first. On a long document that is often more than you
+want to verify. Pass `focus=` to narrow it:
 
 ```python
 out = client.extract(
@@ -1478,25 +1469,26 @@ out = client.extract(
 )
 ```
 
-A focus can only **select** from the claims the extractor found. It cannot add
-a claim, reword one, reorder them, change the output language, or change what
-counts as a claim — selection runs over the claim list, not over your document,
-so a claim you get back is one an unfocused call would have returned too,
-verbatim.
+A focus can only **select** from the statements the extractor found. It cannot
+add a statement, reword one, reorder them, change the output language, or change
+what counts as checkable — selection runs over the extracted list, not over your
+document, so every statement returned is one an unfocused call would have
+returned too, verbatim.
 
 At most 300 characters. A longer focus is rejected with a 422 rather than
 truncated, so you never get a subset you did not ask for.
 
-When the document has claims but none fall within your focus, `status` is
-`"no_match"` and `claims` is empty. The unfocused list is never
-substituted — widen the focus and call again.
+When the document has checkable statements but none fall within your focus,
+`status` is `"no_match"` and `statements` is empty (`0` checks charged). The
+unfocused list is never substituted — widen the focus and call again.
 
 ```python
 if out.status == "no_match":
     ...  # nothing in this document matched; broaden the focus
 ```
 
-A focused call costs the same single unit of the daily cap as an unfocused one.
+A focused call counts as the same single unit toward the daily cap (`1,000`
+calls/account/day) as an unfocused one.
 
 On the CLI:
 
@@ -1504,33 +1496,33 @@ On the CLI:
 lenz extract "$(cat deck.txt)" --focus "market size and competitors"
 ```
 
-### Locating claims in your text
+### Locating statements in your text
 
-Pass `locate=True` to keep only the claims that can be traced directly back
+Pass `locate=True` to keep only the statements that can be traced directly back
 to your text, and to learn where the text makes each one:
 
 ```python
 out = client.extract(text=draft, locate=True)
-for c in out.claims:
-    for pos in c.positions or []:
-        print(c.claim, "->", pos.text)
+for s in out.statements:
+    for pos in s.positions or []:
+        print(s.statement, "->", pos.text)
         if pos.start is not None:
             assert draft[pos.start : pos.end] == pos.text
 ```
 
-A claim found nowhere in the text, or found with a different figure, is left
-out; if that leaves no claim, `status` is `"not_a_claim"`. Each entry of
-`claims` has its `positions` (every place the text makes it, in text order,
-at least one and at most 10). Each is a `Position`:
-`start` and `end` index the text you sent in Unicode code points, so
-`text[start:end]` works natively; `end` is exclusive. Both are `None` when the
-input was a URL, since the page is not returned; `pos.text` carries the
+A statement found nowhere in the text, or found with a different figure, is left
+out; if that leaves no statement, `status` is `"no_checkable_claim"` (`"not_a_claim"`
+when `legacy_aliases=True`). Each entry of `statements` has its `positions`
+(every place the text makes it, in text order, at least one and at most 10).
+Each is a `Position`: `start` and `end` index the text you sent in Unicode code
+points, so `text[start:end]` works natively; `end` is exclusive. Both are `None`
+when the input was a URL, since the page is not returned; `pos.text` carries the
 passage.
 
-`positions` is `None` when `locate` was not set, or when the claims could not
-be located — the list is then returned unfiltered.
-Locating adds a few seconds. `locate` defaults to off; leave it `None` to use
-the server default, or pass `False` to turn it off explicitly.
+`positions` is `None` when `locate` was not set, or when the statements could
+not be located — the list is then returned unfiltered. Locating adds a few
+seconds. `locate` defaults to off; leave it `None` to use the server default, or
+pass `False` to turn it off explicitly.
 
 On the CLI:
 
@@ -1557,53 +1549,62 @@ lenz extract interview.mp3 --focus "key announcements"
 
 ## Multi-language output
 
-The Lenz API returns prose fields (atomic claim, executive summary, debate, panel
-reasoning) in any of 39 languages. Pass `language=` on `verify`, `verify_and_wait`,
-`verify_batch`, `assess`, or `extract`. Verdict labels stay English
-regardless of language. Serbian (`sr`) is answered in the Latin script. On `extract`, `language` and `focus` are independent —
-a focus written in any language selects claims emitted in `language`.
+The Lenz API returns prose fields (statement, rationale, suggested rewrite,
+executive summary, and panel reasoning) in any of 39 languages. Pass `language=`
+on `review`, `review_file`, `extract`, `extract_file`, `check`, `assess`,
+`verify`, or `verify_batch` (and their `*_and_wait` helpers). Verdict labels
+stay English regardless of language. Serbian (`sr`) is answered in the Latin
+script. On `extract`, `language` and `focus` are independent — a focus written
+in any language selects statements emitted in `language`.
 
 ```python
-v = client.verify_and_wait(
-    claim="La Tierra es plana",
+checked = client.check_and_wait(
+    items=["La Tierra es plana."],
+    verifier="fact",
     language="es",  # Spanish output
 )
-print(v.verdict, v.language)
-# False es
+print(checked.findings[0].verdict, checked.language)
+# Inaccurate es
 ```
 
-Supported codes: `en` (default), `es`, `de`, `fr`, `it`, `pt`, `nl`, `sv`, `da`,
-`no`, `fi`, `bg`. To ask for another language, contact us at
+Supported codes (39): `en` (default), `es`, `de`, `fr`, `it`, `pt`, `nl`, `sv`,
+`da`, `no`, `fi`, `bg`, `sr`, `ko`, `pl`, `ru`, `uk`, `hi`, `ar`, `ro`, `el`,
+`hu`, `cs`, `sk`, `sl`, `mk`, `hr`, `tr`, `sq`, `lt`, `lv`, `et`, `be`, `ca`,
+`eu`, `is`, `ga`, `cy`, `mt`. To ask for another language, contact us at
 https://lenz.io/contact.
 
 ### Answer in the language of the text
 
-`language="auto"` on `assess`, `verify` / `verify_and_wait`, `review` /
-`review_and_wait`, and `extract` answers in the language of the text you
-submitted (on a review, one language for the whole draft; on `extract`, for a
-`text` that is a single URL, the language of the fetched page). A concrete code
-always wins, and leaving `language` out still means English. A short or
-undetectable text gives English. The other methods (`verify_batch`, `citecheck`)
-take the codes above, not `auto`. A review of a draft that is only a link
-decides its language once the page is read: until then its `language` reads
-`"auto"`, and a page that cannot be read leaves English.
+`language="auto"` on `review` / `review_and_wait`, `extract` / `extract_file`,
+`check` / `check_and_wait`, `assess`, and `verify` / `verify_and_wait` answers
+in the language of the text you submitted (on a review, one language for the
+whole draft; on `extract`, for a `text` that is a single URL, the language of
+the fetched page). A concrete code always wins, and leaving `language` out still
+means English. A short or undetectable text gives English. Legacy `verify_batch`
+and `citecheck` take concrete codes rather than `auto`. A review of a draft that
+is only a link decides its language once the page is read: until then its
+`language` reads `"auto"`, and a page that cannot be read leaves English.
 
 ```python
-r = client.assess(claim="Die Erde ist flach.", language="auto")
-print(r.claims[0].verdict, r.claims[0].language)
-# False de
+checked = client.check_and_wait(items=["Die Erde ist flach."], verifier="fact", language="auto")
+print(checked.findings[0].verdict, checked.language)
+# Inaccurate de
 ```
 
-`extract` reports the language its claims are written in as `language` on the result
-(`None` on a replayed response stored before the API sent it). Pass it on to
-`assess` or `verify` to keep a chain in one language, rather than sending `auto`
-again on short extracted claims:
+`extract` reports the language its statements are written in as `language` on
+the result (`None` on a replayed response stored before the API sent it). Pass
+it on to `check` to keep a chain in one language, rather than sending `auto`
+again on short extracted statements:
 
 ```python
 out = client.extract(text="Die Erde ist flach.", language="auto")
 print(out.language)
 # de
-r = client.assess(claim=out.claims[0].claim, language=out.language or "")
+checked = client.check_and_wait(
+    items=[out.statements[0].statement],
+    verifier="fact",
+    language=out.language or "",
+)
 ```
 
 On `assess` with a `claims` list, one language is chosen for the whole request: the
@@ -1631,10 +1632,10 @@ results and errors as `Lenz`, awaited. It never blocks the event loop.
 from lenz_io import AsyncLenz
 
 async with AsyncLenz() as client:  # reads LENZ_API_KEY
-    row = (await client.assess(claim="The Great Wall of China is visible from space.")).claims[0]
+    checked = await client.check_and_wait(items=["The Great Wall of China is visible from space."], verifier="fact")
     review = await client.review_and_wait(draft)
-    async for item in client.verifications.iter():
-        print(item.verification_id, item.verdict)
+    async for item in client.iter_reviews():
+        print(item.review_id, item.outcome)
 ```
 
 In a web app, create one `AsyncLenz` in the app's lifespan and close it on shutdown. FastAPI
@@ -1675,11 +1676,11 @@ async def review(text: str, request: Request) -> dict[str, object] | Response:
     finally:
         wait.cancel()  # no-op once it is done; stops it if this handler is cancelled
     result = wait.result()
-    return {"outcome": result.outcome, "issues": [issue.claim for issue in result.issues]}
+    return {"outcome": result.outcome, "issues": [f.statement for f in result.findings if f.is_issue]}
 ```
 
-To check many claims at once, send them in one call (`assess(claims=[...])`,
-`verify_batch_and_wait`), or fan out with `asyncio.gather` behind a semaphore. A 429 is
+To check many statements at once, send up to 20 per call (`check_and_wait(items=[...])`),
+or fan out with `asyncio.gather` behind a semaphore. A 429 is
 retried by the SDK; the semaphore keeps the burst (and the connection pool, 100 connections
 by default) in bounds:
 
@@ -1687,12 +1688,12 @@ by default) in bounds:
 limit = asyncio.Semaphore(8)
 
 
-async def one(claim: str) -> str:
+async def one(statement: str) -> str | None:
     async with limit:
-        return (await client.assess(claim=claim)).claims[0].verdict
+        return (await client.check_and_wait(items=[statement], verifier="fact")).findings[0].verdict
 
 
-verdicts = await asyncio.gather(*(one(c) for c in claims))
+verdicts = await asyncio.gather(*(one(s) for s in statements))
 ```
 
 `verify_batch_and_wait` polls its items one after another, as the sync client does; to poll
@@ -1700,10 +1701,11 @@ items in parallel, `asyncio.gather(*(client.wait(item) for item in batch.items))
 
 **Cancellation.** Cancelling the task that awaits a call (a timeout, a caller that left)
 raises `CancelledError` and closes the request in flight. It only stops waiting: the
-verification, review or citation check keeps running on the server and is charged as usual if
-it completes. Unless the wait was called with `cancel_on_abort=True` (`wait`,
-`verify_and_wait`, `verify_batch_and_wait`, `review_and_wait`, `citecheck_and_wait`): then
-the SDK also sends the matching `cancel` / `cancel_review` / `cancel_citecheck` (one request
+review, check, verification, or citation check keeps running on the server and is charged as usual if
+it completes. Unless the wait was called with `cancel_on_abort=True` (`review_and_wait`,
+`review_file_and_wait`, `check_and_wait`, `wait`, `verify_and_wait`, `verify_batch_and_wait`,
+`citecheck_and_wait`): then
+the SDK also sends the matching `cancel_review` / `cancel_check` / `cancel` / `cancel_citecheck` (one request
 per job, at most 5 seconds) and then re-raises the `CancelledError` unchanged. Call
 `aclose()` (or leave `async with`) before the event loop ends, so pending cancels go out: a
 cancel cut off by the loop closing is logged at WARNING and never sent. A cancelled

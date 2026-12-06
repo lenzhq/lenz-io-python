@@ -243,7 +243,7 @@ def render_citecheck(out: Output, check: Citecheck) -> None:
     the key numbers, each source issue, and what was found but not checked."""
     outcome = _OUTCOME_LABEL.get(check.outcome or "", escape(check.outcome or check.status or "?"))
     out.console.print(
-        f"Citation check {escape(check.citecheck_id)}: {outcome} — {_count(check.credits.charged, 'credit')} charged"
+        f"Citation check {escape(check.citecheck_id)}: {outcome} — {_count(check.credits.charged, 'check')} charged"
     )
     if check.failure is not None:
         hint = check.failure.hint or check.failure.code or "no reason given"

@@ -49,9 +49,7 @@ def _next_wait(statuses: list[TaskStatus | None]) -> float:
 
 
 # Accepted --depth values. 'standard' is the server default; 'low' runs a
-# shallower check — fewer sources, faster. Same models, half the credits
-# (`lenz usage` prints both prices). The charge follows the depth you ask
-# for, not the one the verdict was produced with.
+# shallower check — fewer sources, faster. Both depths cost 1 check.
 DEPTH_CHOICES = ("standard", "low")
 
 # Friendlier spinner copy for the pipeline step names the status endpoint
@@ -64,8 +62,12 @@ _STEP_LABELS = {
     "framing": "Framing the claim",
     "research": "Gathering evidence",
     "researcher": "Gathering evidence",
-    "debate": "Weighing both sides",
-    "adjudication": "Panel review across models",
+    # The pipeline has four stages: framing, research, panel review,
+    # conclusion. An older server may still report a `debate` step; it gets
+    # a neutral label rather than a stage the pipeline no longer has.
+    "debate": "Working",
+    "adjudication": "Panel review",
+    "panel_review": "Panel review",
     "conclusion": "Writing the verdict",
 }
 
@@ -93,7 +95,7 @@ def verify(
         None,
         "--depth",
         metavar="standard|low",
-        help="'low' runs a shallower check — fewer sources, faster, same models, half the credits.",
+        help="'low' runs a shallower check: fewer sources, faster. Both depths cost 1 check.",
     ),
     source_file: list[str] | None = typer.Option(  # noqa: B008
         None,
@@ -102,7 +104,7 @@ def verify(
         help="Supplied source document to verify against. Repeatable.",
     ),
 ) -> None:
-    """Full verification pipeline (~90s). Needs a key; a fresh claim costs 10 credits (5 at --depth low)."""
+    """Legacy: the full verification pipeline on one claim (~90s; prefer `lenz check`). Needs a key; 1 check."""
     state: CLIState = ctx.obj
     out = state.output
     selection = _parse_claim_selection(pick)

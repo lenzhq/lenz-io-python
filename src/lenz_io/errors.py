@@ -209,7 +209,7 @@ def _resendable_409(err: LenzError) -> bool:
 class LenzAuthError(LenzError):
     """401 / 403 — the credential is missing, invalid, expired, or revoked.
 
-    Note: an out-of-credits response is NOT this error. It used to be —
+    Note: an empty-balance response is NOT this error. It used to be —
     the API returned 403 for quota, which landed here — but the API now
     returns 402 and that maps to :class:`LenzQuotaExceededError`. If you were
     catching ``LenzAuthError`` to handle an empty balance, catch the quota
@@ -257,27 +257,21 @@ class LenzQuotaExceededError(LenzError):
       * ``resets_at``    — ISO-8601 timestamp of the next monthly reset,
         or ``None``.
       * ``requested``    — for a batch call, how many units were asked for.
-      * ``credit_balance`` — credits left in the account's pool, or ``None``
+      * ``credit_balance`` — checks left in the account's pool, or ``None``
         when the server didn't say. This is the server's ``credits_remaining``
-        body field; the SDK spells it differently because
-        ``exc.credits_remaining`` is a long-standing deprecated alias of
-        ``remaining`` with a DIFFERENT meaning (see below). The raw key is
+        body field (wire keys stay ``credits``); the SDK spells it differently
+        because ``exc.credits_remaining`` is a long-standing deprecated alias
+        of ``remaining`` with a DIFFERENT meaning (see below). The raw key is
         always available as ``exc.body["credits_remaining"]``.
-      * ``cost``         — credits the rejected call would have taken (a
-        ``/verify`` is 10, ``/assess`` is 1), or ``None``.
+      * ``cost``         — checks the rejected call would have taken (1 per
+        item on ``/check``, ``/verify``, ``/assess``, ``/citecheck``, or
+        standalone ``/extract``), or ``None``.
 
-    ``remaining`` and ``requested`` are in the **capability's** unit —
-    verifications, assessments. ``credit_balance`` and ``cost``
-    are in **credits**, so together they separate "you have 4 credits and this
-    verify costs 10" from "you have nothing".
-
-    ``cost`` is **depth-aware**, not a fixed multiple of the standard price: a
-    rejected ``depth="low"`` verify reports 5, and a rejected batch that mixes
-    depths reports its real summed total rather than ``n x 10`` or ``n x 5``.
-    Read it rather than recomputing it from ``requested`` and a price you
-    assumed. The charge follows the depth **requested** — a ``low`` request is
-    priced at ``low`` even when the server could have answered it from a
-    cached ``standard`` verdict.
+    ``remaining`` and ``requested`` are in the **capability's** unit.
+    ``credit_balance`` and ``cost`` are in **checks** (the account pool), so
+    together they separate "you have 2 checks left and this batch needs 5"
+    from "you have nothing". Read ``cost`` rather than recomputing it from
+    ``requested``.
     """
 
     upgrade_url: str = ""
@@ -296,10 +290,9 @@ class LenzQuotaExceededError(LenzError):
         ambiguity ``remaining`` exists to fix — migrate to ``remaining``.
 
         Note this is NOT the server's ``credits_remaining`` body field, which
-        arrived later and reports the credit POOL. That one is
-        ``credit_balance``. The two differ by the capability's weight — a
-        verify's ``remaining`` of 0 sits next to a ``credit_balance`` of 4 —
-        so this alias is deliberately left pointing where it always pointed.
+        arrived later and reports the check POOL. That one is
+        ``credit_balance``; this alias is deliberately left pointing at
+        ``remaining``, where it always pointed.
         """
         self._warn_credits_remaining()
         return self.remaining or 0
@@ -1077,7 +1070,7 @@ def _original_error(status: int, parsed: dict[str, Any], method: str, path: str)
             and "credits_remaining" not in out
             and isinstance(out.get("remaining"), int)
         ):
-            # One credit per citation: the pool equals ``remaining``.
+            # One check per citation: the pool equals ``remaining``.
             out["credits_remaining"] = out["remaining"]
         _original_wait_and_link(out, status)
         return out

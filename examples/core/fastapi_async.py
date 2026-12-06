@@ -1,18 +1,18 @@
 # mypy: allow-untyped-decorators
-"""Check a draft from an async FastAPI app with ``AsyncLenz``.
+"""Check statements and drafts from an async FastAPI app with ``AsyncLenz``.
 
 One ``AsyncLenz`` is created in the app's lifespan (one client per event
-loop, never at import time) and closed on shutdown. Two endpoints:
+loop, never at import time) and closed on shutdown. Three endpoints:
 
-* ``POST /check`` awaits a quick ``assess`` (about 15 s) without blocking the
+* ``POST /check`` awaits ``check_and_wait`` on a statement without blocking the
   event loop: other requests keep flowing while it runs.
-* ``POST /review`` awaits a whole review (2-4 minutes). FastAPI does not
-  cancel a handler when the browser goes away, so the wait runs as a task
-  that is cancelled once ``request.is_disconnected()`` says the caller left;
-  with ``cancel_on_abort=True`` the review is then asked to stop on the
-  server too (it refunds what it had not delivered).
-* ``POST /verify-later`` starts a deep check and returns at once; its result
-  arrives by webhook (see ``fastapi_webhook.py`` for the receiver).
+* ``POST /review`` awaits a whole document review. FastAPI does not cancel a
+  handler when the browser goes away, so the wait runs as a task that is
+  cancelled once ``request.is_disconnected()`` says the caller left; with
+  ``cancel_on_abort=True`` the review is asked to stop on the server too (it
+  refunds what it had not delivered).
+* ``POST /check-later`` submits an async check with a ``webhook_url`` and
+  returns at once (see ``fastapi_webhook.py`` for the receiver).
 
 Run:
     pip install fastapi uvicorn
@@ -73,8 +73,14 @@ app = FastAPI(lifespan=lifespan)
 @app.post("/check")
 async def check(payload: dict[str, str], request: Request) -> dict[str, Any]:
     client: AsyncLenz = request.app.state.lenz
-    row = (await client.assess(claim=payload["claim"])).claims[0]
-    return {"verdict": row.verdict, "confidence": row.confidence}
+    checked = await client.check_and_wait(items=[payload["statement"]], verifier="fact")
+    finding = checked.findings[0]
+    return {
+        "verdict": finding.verdict,
+        "confidence": finding.confidence,
+        "is_issue": finding.is_issue,
+        "rationale": finding.rationale,
+    }
 
 
 @app.post("/review", response_model=None)
@@ -83,11 +89,19 @@ async def review(payload: dict[str, str], request: Request) -> dict[str, Any] | 
     result = await until_disconnected(request, client.review_and_wait(payload["text"], cancel_on_abort=True))
     if result is None:
         return Response(status_code=499)  # the caller left; the review was asked to stop
-    return {"outcome": result.outcome, "issues": [issue.claim for issue in result.issues]}
+    return {
+        "outcome": result.outcome,
+        "issues": [f.statement for f in result.findings if f.is_issue],
+    }
 
 
-@app.post("/verify-later")
-async def verify_later(payload: dict[str, str], request: Request) -> dict[str, str]:
+@app.post("/check-later")
+async def check_later(payload: dict[str, str], request: Request) -> dict[str, str]:
     client: AsyncLenz = request.app.state.lenz
-    task = await client.verify(claim=payload["claim"], webhook_url=payload["webhook_url"])
-    return {"task_id": task.task_id}
+    started = await client.check(
+        items=[payload["statement"]],
+        verifier="fact",
+        wait=False,
+        webhook_url=payload["webhook_url"],
+    )
+    return {"check_id": started.check_id, "status": started.status}

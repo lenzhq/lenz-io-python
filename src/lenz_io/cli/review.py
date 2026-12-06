@@ -15,10 +15,10 @@ never read an outage as a clean draft::
                       has No Public Record), or a source does not say what
                       the draft says it does
     2  anything else  incomplete, unchecked, failed, timed out, or an error
-                      (a bad key, no credits, a bad flag)
+                      (a bad key, no checks left, a bad flag)
 
 The draft's first 20 sources (its links and DOIs; in a file, keep links as
-markdown links) are checked too, at 1 credit per checked citation: their
+markdown links) are checked too, at 1 check per checked citation: their
 count and their issues print after the claims. ``--max-citations N`` checks
 the first N, and ``--max-citations 0`` none. ``--max-assessments 0`` checks
 the sources and no claim. This default is the CLI's own: the SDK's
@@ -104,7 +104,7 @@ def review(
         metavar="N",
         min=0,
         max=20,
-        help="Check the draft's first N sources (0-20, default 20; 0 = none). 1 credit per checked citation.",
+        help="Check the draft's first N sources (0-20, default 20; 0 = none). 1 check per checked citation.",
     ),
     language: str = typer.Option(
         None,
@@ -146,7 +146,8 @@ def review(
 ) -> None:
     """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else.
 
-    Costs 1 credit per claim checked, plus 10 per deep check, plus 1 per checked citation.
+    Costs 1 check per statement checked, plus 1 per checked citation; escalating a statement
+    costs nothing extra.
     """
     state: CLIState = ctx.obj
     out = state.output
@@ -525,7 +526,7 @@ def _summary_line(review: ReviewFull) -> str:
         parts = [f"{_count(selected, 'claim')}: " + ", ".join(b for b in buckets if b)]
     if s.verifications and s.verifications.planned:
         parts.append(f"{s.verifications.completed} of {s.verifications.planned} deep-checked")
-    parts.append(f"{_count(review.credits.charged, 'credit')} charged")
+    parts.append(f"{_count(review.credits.charged, 'check')} charged")
     outcome = _OUTCOME_LABEL.get(review.outcome or "", escape(review.outcome or review.status or "?"))
     return f"Review {escape(review.review_id)}: {outcome} — " + " · ".join(parts)
 
@@ -569,7 +570,7 @@ def _position_suffix(c: ReviewClaim) -> str:
 #: later reads as the plain line, never as its code.
 _NOT_DEEP_CHECKED = {
     "cap": "Not deep-checked: the review's limit on deep checks was reached.",
-    "credits": "Not deep-checked: there were not enough credits.",
+    "credits": "Not deep-checked: there were not enough checks left.",
     "account_cap": "Not deep-checked: the account's limit on running deep checks was reached.",
 }
 
@@ -763,7 +764,7 @@ def citation_count_lines(review: CitedBody) -> list[str]:
     if skipped == "url_input":
         return ["Sources on a linked page are not checked. Paste the page's text instead to check them."]
     if skipped == "insufficient_credits":
-        return ["The sources were not checked: not enough credits."]
+        return ["The sources were not checked: not enough checks left."]
     if skipped:
         return ["The sources were not checked."]
     is_check = isinstance(review, Citecheck)

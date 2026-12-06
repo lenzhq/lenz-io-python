@@ -1,17 +1,21 @@
-"""Lenz quickstart — the canonical integration: the four-call ladder.
+"""Lenz quickstart — review a document, or compose ``extract`` and ``check``.
 
 Run:
     export LENZ_API_KEY=lenz_...
     python examples/core/quickstart.py
 
-The pattern: ``extract`` pulls claims out of any text, ONE ``assess`` call
-over those claims returns a fast 3-model verdict per claim (up to 20, one
-row per claim, same order), and ``verify`` escalates the low-confidence rows
-to the full multi-model panel with citations.
+Two integration paths, sharing the same ``findings[]`` output shape:
 
-The demo claim is cached for an hour after anyone verifies it, so the
-verify call can come back in seconds; otherwise it runs the full pipeline
-(~90s) like your own claims. Use webhooks for production async flows.
+1. ``review_and_wait`` reviews a whole draft across all five verifiers
+   (``fact``, ``citation``, ``math``, ``visual``, ``logic``) under a single
+   ``max_checks`` budget and returns ``findings[]`` with suggested edits.
+2. ``extract`` + ``check_and_wait`` exposes the composable parts so a custom
+   pipeline can extract statements first and run a specific verifier on the
+   ones it chooses.
+
+Verdict cache hits within your account (24h default, 1h for time-sensitive
+statements) return near-instantly and cost 0 checks. Use webhooks for
+production async flows.
 """
 
 from __future__ import annotations
@@ -24,45 +28,39 @@ from lenz_io import Lenz
 def main() -> None:
     client = Lenz(api_key=os.environ.get("LENZ_API_KEY"))
 
-    # 1. extract — pull verifiable claims out of any text (free)
-    out = client.extract(text="Sharks don't get cancer. The Eiffel Tower is 330m tall.")
-    claims = [c.claim for c in out.claims]
-    print(f"Extracted {len(claims)} claims:")
-    for c in claims:
-        print(f"  - {c}")
+    # Path 1: review a draft in one call.
+    draft = (
+        "The EU AI Act entered into force on 1 August 2024. Fines for "
+        "prohibited AI practices reach 15% of global annual turnover."
+    )
+    review = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)
+    print(f"Review outcome: {review.outcome}")
+    for f in review.findings:
+        if f.is_issue:
+            print(f"  [{f.verifier}] {f.verdict}: {f.statement}")
+            if f.suggestion and f.suggestion.rewrite:
+                print(f"    Suggested rewrite: {f.suggestion.rewrite}")
     print()
 
-    # 2. assess — one call over the extracted claims, one row per claim (sync)
-    quick = client.assess(claims=claims).claims
-    for row in quick:
-        print(f"  {row.verdict:<12}  conf={row.confidence:<7}  {row.claim}")
-        if row.status == "failed" and row.failure:
-            # No verdict for this item — failure.code says why, failure.hint says what to send next.
-            print(f"    {row.failure.code}: {row.failure.hint}")
-        if row.more_claims:
-            # A compound item: only its main claim was assessed.
-            print(f"    also found (not assessed): {row.more_claims}")
+    # Path 2: extract statements, then run a verifier on up to 20 per call.
+    extracted = client.extract(text="Sharks don't get cancer. The Eiffel Tower is 330m tall.")
+    statements = [s.statement for s in extracted.statements]
+    print(f"Extracted {len(statements)} statement(s):")
+    for s in statements:
+        print(f"  - {s}")
     print()
 
-    # 3. verify — escalate the low-confidence rows to the full multi-model panel
-    # verify_batch_and_wait takes up to 20 claims a call: the first 20 here
-    low = [row for row in quick if row.status == "completed" and row.confidence == "low"]
-    doubtful = [{"claim": row.claim} for row in low[:20]]
-    # Fall back to the demo claim so the walkthrough always reaches steps 3
-    # and 4 even when every row came back confident.
-    doubtful = doubtful or [{"claim": "Sharks don't get cancer"}]
-    results = client.verify_batch_and_wait(claims=doubtful)
-    v = next((r.verification for r in results if r.verification is not None), None)
-    if v is None:
-        print("No verification completed:", [r.status for r in results])
-        return
-    print(f"Verdict: {v.verdict} (lenz_score {v.lenz_score}, confidence {v.confidence})")
-    print(f"Summary: {v.executive_summary}")
-    print()
-    print("Top sources:")
-    for source in v.sources[:3]:
-        print(f"  - {source.title}")
-        print(f"    {source.url}")
+    checked = client.check_and_wait(items=statements[:20], verifier="fact", suggest_rewrite=True)
+    for f in checked.findings:
+        if f.status == "failed":
+            code = f.failure.code if f.failure else "failed"
+            print(f"  [failed: {code}] {f.statement}")
+            continue
+        print(f"  {f.verdict:<18} conf={f.confidence or '-':<7} {f.statement}")
+        if f.rationale:
+            print(f"    {f.rationale}")
+        if f.fact and f.fact.sources:
+            print(f"    Top source: {f.fact.sources[0].url}")
 
 
 if __name__ == "__main__":

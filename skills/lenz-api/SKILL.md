@@ -1,20 +1,40 @@
 ---
 name: lenz-api
 description: >-
-  Verify factual claims, quotes, and citations in text, documents, or URLs using the Lenz Accuracy Verification API (/extract, /assess, /verify, /citecheck, /review) and the official lenz-io Python and TypeScript/Node.js SDKs. Use when an agent needs to verify statements, evaluate draft accuracy, check source citations (URLs, DOIs, legal citations), or integrate automated verification into research, due-diligence, or document-generation workflows.
+  Check facts, figures, and citations in text, documents, or URLs using the Lenz Accuracy Verification API (/review, /extract, /check) and the official lenz-io Python and TypeScript/Node.js SDKs. Use when an agent needs to review documents across the five verifiers (fact, citation, math, visual, logic), extract statements, check citations (URLs, DOIs, legal citations), or integrate accuracy verification into publishing, research, or document workflows.
 ---
 
 # Lenz Accuracy Verification API (`lenz-api`)
 
-Lenz checks the facts, figures, and citations in your work so you can sign off or publish with confidence: a quick verdict, or a deep check with sources and reasoning.
+Lenz checks the facts, figures, and citations in your work so you can sign off or publish with confidence. An independent accuracy verification API for documents and publishing pipelines.
 
-## Five API Calls
+## Three Endpoints & Five Verifiers
 
-1. **`extract`** (`POST /api/v1/extract`, `POST /api/v1/extract/file`): Pull verifiable factual claims from text, public URLs (web pages, Google Docs, YouTube, direct PDFs/images/audio), or uploaded files (`.docx`, `.pdf`, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`). Free (1,000 calls/account/day).
-2. **`assess`** (`POST /api/v1/assess`): Fast 3-model panel verdict on 1 to 20 claims in about 15 seconds (1 credit/claim). Returns `verdict`, `confidence`, `rationale`, `searched_pages`, and `suggested_rewrite` (when `suggest_rewrite=True`).
-3. **`verify`** (`POST /api/v1/verify`, `POST /api/v1/verify/batch`): Full multi-model verification pipeline with independent web research and citations in about a minute or two (10 credits standard / 5 credits at `depth="low"`). Returns `verdict`, `lenz_score` (1–10 or `null`), `confidence`, `key_finding`, `executive_summary`, and `sources`.
-4. **`citecheck`** (`POST /api/v1/citecheck`): Standalone citation verification. Checks whether cited sources (`url`, `doi`, or legal `cite`) exist and support what the draft says (1 credit/checked citation).
-5. **`review`** (`POST /api/v1/review`, `POST /api/v1/review/file`): Full document review in one async call (2–4 minutes). Extracts claims, runs quick `assess` verdicts, escalates doubtful claims to deep `verify`, and optionally checks citations (`max_citations`). Supports annotated `.docx` export (`GET /api/v1/reviews/{review_id}/export?format=docx`).
+### Endpoints
+
+| Endpoint | Purpose | Returns |
+|---|---|---|
+| `POST /api/v1/review`, `POST /api/v1/review/file` | Review a whole draft, public URL, or uploaded file (`.docx`, `.pdf`, `.png`, `.jpg`, `.webp`, `.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) across all five verifiers under a single `max_checks` budget (`0..100`, default `30`). Supports annotated `.docx` and `.pdf` export (`GET /api/v1/reviews/{review_id}/export`). | `findings[]`, `unchecked[]`, `outcome` |
+| `POST /api/v1/extract`, `POST /api/v1/extract/file` | Pull checkable statements out of text, a public URL, or an uploaded file (up to 100, most check-worthy first; optional `focus` and `locate`). | `statements[]` (`{statement, positions}`) |
+| `POST /api/v1/check` (`GET /api/v1/checks/{check_id}`) | Run one verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 structured `items[]`. Fact checks are adaptive (HTTP `200` when settled immediately, `202` + poll when a full four-stage investigation runs; `check_and_wait` / `checkAndWait` handles both). There is no `depth` parameter on `/check`. | `findings[]`, `outcome` |
+
+### Verifiers
+
+- **`fact`** (`Fact check`): Verifies factual statements against independent primary and authoritative sources (or `supplied_sources`), returning `verdict`, `confidence`, `rationale`, and `fact` (`sources`, `url` to `/workbench/<id>` when a full report was generated, and owner-only `coverage`).
+- **`citation`** (`Citation check`): Verifies URLs, DOIs, statutes, regulations, and cases against the cited source (`citation.cited`, `citation.source`, `citation.snippet`, `citation.registry`).
+- **`math`** (`Math check`): Internal verifier for table sums, percentages, rates, and cross-section numbers. Clean checks pass silently (`0` checks); only surfaced issues emit a finding (`1` check).
+- **`visual`** (`Visual check`): Internal verifier for figures, charts, and tables in `.pdf` and `.docx` uploads inside `/review/file`. Clean checks pass silently (`0` checks); only surfaced issues emit a finding (`1` check).
+- **`logic`** (`Logic check`): Internal closed-book verifier for logical consistency across the document. Clean checks pass silently (`0` checks); only surfaced issues emit a finding (`1` check).
+
+### Checks & Pricing
+
+- **1 action = 1 check**:
+  - `fact`: **1 check** per statement (full four-stage escalations inside `/review` and `/check` are prepaid — `0` extra checks; failed rows cost `0`).
+  - `citation`: **1 check** per checked citation (unreadable sources and cached judgments cost `0`).
+  - `math`, `visual`, `logic`: **0 checks** when clean; **1 check** when an issue (`is_issue: true`) is surfaced.
+  - Standalone `/extract` and `/extract/file`: **1 check** per uncached call returning at least one statement (`0` checks when `statements` is empty or cached; bounded by 1,000 calls/account/day; extraction inside `/review` has no separate extraction fee).
+  - Cache hits: **0 checks** (verdict cache is strictly per-account: 24 hours by default, 1 hour for time-sensitive statements; minting a new warranty certificate on a cached hit charges 1 check).
+- **Wire field compatibility**: JSON payloads keep `credits` keys (`credits.charged`, `usage.credits`, `usage.costs`) for backwards compatibility.
 
 ## Authentication & Installation
 
@@ -31,120 +51,44 @@ npm install lenz-io           # TypeScript / Node.js SDK
 
 ## Code Examples
 
-### 1. Fast Assessment (`/assess`)
+### 1. Review a Document (`/review`, `/review/file`)
 
 #### Python
 ```python
 from lenz_io import Lenz
 
 client = Lenz()  # reads LENZ_API_KEY
-
-res = client.assess(claim="The Great Wall of China is visible from space.")
-for row in res.claims:
-    if row.status == "failed":
-        print(row.failure.code, row.failure.hint)
-    else:
-        print(row.verdict, row.confidence)  # e.g. False high
-        if row.rationale:
-            print(row.rationale)
-```
-
-#### TypeScript / Node.js
-```ts
-import { Lenz } from "lenz-io";
-
-const client = new Lenz(); // reads LENZ_API_KEY
-
-const { claims } = await client.assess({
-  claim: "The Great Wall of China is visible from space.",
-});
-for (const row of claims) {
-  if (row.status === "failed") {
-    console.log(row.failure?.code, row.failure?.hint);
-  } else {
-    console.log(row.verdict, row.confidence); // e.g. False high
-    if (row.rationale) console.log(row.rationale);
-  }
-}
-```
-
-#### REST
-```bash
-curl -X POST https://lenz.io/api/v1/assess \
-  -H "Authorization: Bearer $LENZ_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"claim": "The Great Wall of China is visible from space."}'
-```
-
----
-
-### 2. Deep Sourced Verification (`/verify`)
-
-#### Python
-```python
-from lenz_io import Lenz
-
-client = Lenz()
-
-v = client.verify_and_wait(claim="Voyager 1 was launched in 1977.")
-print(v.verdict, v.lenz_score, v.confidence)  # True 10 high (lenz_score is None on "No Public Record")
-print(v.key_finding)
-for s in v.sources[:3]:
-    print("-", s.title, s.url)
-```
-
-#### TypeScript / Node.js
-```ts
-import { Lenz } from "lenz-io";
-
-const client = new Lenz();
-
-const v = await client.verifyAndWait({ claim: "Voyager 1 was launched in 1977." });
-console.log(v.verdict, v.lenz_score, v.confidence); // True 10 high (lenz_score is null on "No Public Record")
-console.log(v.key_finding);
-for (const s of (v.sources ?? []).slice(0, 3)) {
-  console.log("-", s.title, s.url);
-}
-```
-
-#### REST
-```bash
-TASK_ID=$(curl -s -X POST https://lenz.io/api/v1/verify \
-  -H "Authorization: Bearer $LENZ_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"claim": "Voyager 1 was launched in 1977."}' | jq -r .task_id)
-
-curl -s "https://lenz.io/api/v1/verify/status/$TASK_ID" \
-  -H "Authorization: Bearer $LENZ_API_KEY"
-```
-
----
-
-### 3. Review a Draft (`/review`, `/review/file`)
-
-#### Python
-```python
-from lenz_io import Lenz
-
-client = Lenz()
-draft = "The EU AI Act entered into force on 1 August 2024. Fines reach 7% of global annual turnover."
+draft = (
+    "The EU AI Act entered into force on 1 August 2024. Fines for prohibited "
+    "practices reach 7% of global annual turnover, per "
+    "[the regulation](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)."
+)
 
 review = client.review_and_wait(
     text=draft,
-    max_citations=20,
+    max_checks=30,
     suggest_edits=True,
 )
 print(review.outcome)  # clean | issues_found | incomplete | unchecked
-for issue in review.issues:
-    print(issue.verdict, issue.confidence, issue.claim)
-    if issue.suggested_rewrite:
-        print("  Suggested rewrite:", issue.suggested_rewrite)
+for f in review.findings:
+    if f.is_issue:
+        print(f.verifier, f.verdict, f.confidence, f.statement)
+        if f.rationale:
+            print(" ", f.rationale)
+        if f.suggestion and f.suggestion.rewrite:
+            print("  Suggested rewrite:", f.suggestion.rewrite)
 
-for c in review.citation_issues:
-    print(c.finding, c.cited_url or c.doi, c.statement)
+# Check any statements or citations left past max_checks, inheriting review context:
+fact_overflow = [u for u in (review.unchecked or []) if u.verifier == "fact"]
+if fact_overflow:
+    more = client.check_and_wait(
+        items=fact_overflow[:20],
+        verifier="fact",
+        review_id=review.review_id,
+    )
 
-# File upload (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm) and annotated .docx export:
-# review_doc = client.review_file_and_wait("report.docx")
+# File upload (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm) and annotated export:
+# review_doc = client.review_file_and_wait("report.docx", max_checks=30, suggest_edits=True)
 # export = client.export_review(review_doc.review_id, format="docx")
 ```
 
@@ -152,23 +96,36 @@ for c in review.citation_issues:
 ```ts
 import { Lenz } from "lenz-io";
 
-const client = new Lenz();
-const draft = "The EU AI Act entered into force on 1 August 2024. Fines reach 7% of global annual turnover.";
+const client = new Lenz(); // reads LENZ_API_KEY
+const draft =
+  "The EU AI Act entered into force on 1 August 2024. Fines for prohibited " +
+  "practices reach 7% of global annual turnover, per " +
+  "[the regulation](https://eur-lex.europa.eu/eli/reg/2024/1689/oj).";
 
 const review = await client.reviewAndWait({
   text: draft,
-  maxCitations: 20,
+  maxChecks: 30,
   suggestEdits: true,
 });
 console.log(review.outcome); // clean | issues_found | incomplete | unchecked
-for (const issue of review.issues) {
-  console.log(issue.verdict, issue.confidence, issue.claim);
-  if (issue.suggested_rewrite) {
-    console.log("  Suggested rewrite:", issue.suggested_rewrite);
+for (const f of review.findings) {
+  if (f.is_issue) {
+    console.log(f.verifier, f.verdict, f.confidence, f.statement);
+    if (f.rationale) console.log(" ", f.rationale);
+    if (f.suggestion?.rewrite) {
+      console.log("  Suggested rewrite:", f.suggestion.rewrite);
+    }
   }
 }
-for (const c of review.citation_issues) {
-  console.log(c.finding, c.cited_url ?? c.doi, c.statement);
+
+const factOverflow = (review.unchecked ?? []).filter((u) => u.verifier === "fact");
+if (factOverflow.length > 0) {
+  const more = await client.checkAndWait({
+    verifier: "fact",
+    reviewId: review.review_id,
+    items: factOverflow.slice(0, 20),
+  });
+  console.log(more.findings.length);
 }
 ```
 
@@ -176,13 +133,61 @@ for (const c of review.citation_issues) {
 ```bash
 curl -X POST https://lenz.io/api/v1/review \
   -H "Authorization: Bearer $LENZ_API_KEY" \
+  -H "X-Lenz-API-Version: 2026-10-11" \
   -H "Content-Type: application/json" \
-  -d '{"text": "Draft text...", "escalate": {"max_citations": 20, "suggest_edits": true}}'
+  -d '{"text": "Draft text...", "max_checks": 30, "suggest_edits": true}'
 ```
 
 ---
 
-### 4. Standalone Citation Check (`/citecheck`)
+### 2. Extract Statements (`/extract`, `/extract/file`)
+
+#### Python
+```python
+from lenz_io import Lenz
+
+client = Lenz()
+draft = "Acme Corp reported Q3 revenue of $12M, up 18% year over year."
+
+extracted = client.extract(text=draft, focus="financial figures", locate=True)
+for item in extracted.statements:
+    print(item.statement, item.positions)
+```
+
+#### TypeScript / Node.js
+```ts
+import { Lenz } from "lenz-io";
+
+const client = new Lenz();
+const draft = "Acme Corp reported Q3 revenue of $12M, up 18% year over year.";
+
+const extracted = await client.extract({
+  text: draft,
+  focus: "financial figures",
+  locate: true,
+});
+for (const item of extracted.statements) {
+  console.log(item.statement, item.positions);
+}
+```
+
+#### REST
+```bash
+curl -X POST https://lenz.io/api/v1/extract \
+  -H "Authorization: Bearer $LENZ_API_KEY" \
+  -H "X-Lenz-API-Version: 2026-10-11" \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Acme Corp reported Q3 revenue of $12M.", "locate": true}'
+```
+
+---
+
+### 3. Run a Verifier Directly (`/check`)
+
+`POST /api/v1/check` runs `fact`, `citation`, `math`, or `logic` on 1 to 20 items:
+- `context`: optional disambiguation up to 1,000 characters on `fact` (entity/scope note, not treated as evidence) or surrounding passage up to 10,000 characters on `math` and `logic` (rejected on `citation`).
+- `exclude_sources`: up to 20 URLs, DOIs, or bare domains (`"acme.com"`) excluded from `fact` retrieval (for example, your own site when checking your own draft).
+- `review_id` + `items[].review_index`: attach follow-up checks to an existing review, inheriting its language, context, `supplied_sources`, and excluded domain while recording findings back onto the review.
 
 #### Python
 ```python
@@ -190,22 +195,37 @@ from lenz_io import Lenz
 
 client = Lenz()
 
-check = client.citecheck_and_wait(
-    pairs=[
+# Fact verifier with disambiguation context and excluded self-domain:
+fact_check = client.check_and_wait(
+    items=["The Act's prohibited-practice rules applied from February 2025."],
+    verifier="fact",
+    context="Regulation (EU) 2024/1689 (EU AI Act)",
+    exclude_sources=["ourblog.example.com"],
+    suggest_rewrite=True,
+)
+for f in fact_check.findings:
+    print(f.verdict, f.confidence, f.rationale)
+    if f.fact and f.fact.sources:
+        print("  Top source:", f.fact.sources[0].url)
+
+# Citation verifier on structured statement + URL / DOI / legal cite items:
+cite_check = client.check_and_wait(
+    items=[
         {
-            "statement": "Water boils at 100 degrees Celsius at sea level.",
-            "url": "https://en.wikipedia.org/wiki/Boiling_point",
-        },
-        {
-            "statement": "Diamond sensors can measure temperature in a living cell.",
+            "statement": "Diamond sensors measure temperature inside a living cell.",
             "doi": "10.1038/nature12373",
             "cited_year": "2013",
         },
-    ]
+        {
+            "statement": "Section 1983 provides a civil remedy for deprivation of federal rights.",
+            "cite": "42 U.S.C. § 1983",
+        },
+    ],
+    verifier="citation",
 )
-print(check.outcome)  # clean | issues_found | incomplete | unchecked
-for c in check.citation_issues:
-    print(c.finding, c.cited_url or c.doi, c.statement)
+for f in cite_check.findings:
+    if f.is_issue:
+        print(f.verdict, f.rationale)
 ```
 
 #### TypeScript / Node.js
@@ -214,65 +234,63 @@ import { Lenz } from "lenz-io";
 
 const client = new Lenz();
 
-const check = await client.citecheckAndWait({
-  pairs: [
+const factCheck = await client.checkAndWait({
+  verifier: "fact",
+  items: ["The Act's prohibited-practice rules applied from February 2025."],
+  context: "Regulation (EU) 2024/1689 (EU AI Act)",
+  excludeSources: ["ourblog.example.com"],
+  suggestRewrite: true,
+});
+for (const f of factCheck.findings) {
+  console.log(f.verdict, f.confidence, f.rationale);
+}
+
+const citeCheck = await client.checkAndWait({
+  verifier: "citation",
+  items: [
     {
-      statement: "Water boils at 100 degrees Celsius at sea level.",
-      url: "https://en.wikipedia.org/wiki/Boiling_point",
-    },
-    {
-      statement: "Diamond sensors can measure temperature in a living cell.",
+      statement: "Diamond sensors measure temperature inside a living cell.",
       doi: "10.1038/nature12373",
       citedYear: "2013",
     },
   ],
 });
-console.log(check.outcome);
-for (const c of check.citation_issues) {
-  console.log(c.finding, c.cited_url ?? c.doi, c.statement);
+for (const f of citeCheck.findings) {
+  if (f.is_issue) console.log(f.verdict, f.rationale);
 }
 ```
 
----
-
-### 5. Extract Claims (`/extract`, `/extract/file`)
-
-#### Python
-```python
-from lenz_io import Lenz
-
-client = Lenz()
-draft = "Acme Corp announced Q3 earnings of $12M, beating expectations."
-
-extracted = client.extract(text=draft, focus="financial figures", locate=True)
-for item in extracted.claims:
-    print(item.claim, item.positions)
-```
-
-#### TypeScript / Node.js
-```ts
-import { Lenz } from "lenz-io";
-
-const client = new Lenz();
-const draft = "Acme Corp announced Q3 earnings of $12M, beating expectations.";
-
-const extracted = await client.extract({ text: draft, focus: "financial figures", locate: true });
-for (const item of extracted.claims ?? []) {
-  console.log(item.claim, item.positions);
-}
+#### REST
+```bash
+curl -X POST https://lenz.io/api/v1/check \
+  -H "Authorization: Bearer $LENZ_API_KEY" \
+  -H "X-Lenz-API-Version: 2026-10-11" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "verifier": "fact",
+    "context": "Regulation (EU) 2024/1689 (EU AI Act)",
+    "exclude_sources": ["ourblog.example.com"],
+    "suggest_rewrite": true,
+    "items": [{"statement": "The Act'\''s prohibited-practice rules applied from February 2025."}]
+  }'
 ```
 
 ---
 
 ## Key Semantics
 
-1. **`"No Public Record"` verdict**:
-   - Verdict labels are `True`, `Mostly True`, `Mixed`, `Mostly False`, `False`, or `No Public Record`.
-   - When `verdict == "No Public Record"`, `lenz_score` is `None` (Python) / `null` (JSON/TypeScript). No public record in the evidence settles the claim — it is neither confirmed nor refuted, so never treat it as false.
-2. **Uncheckable inputs (`no_checkable_claim`)**:
-   - Inputs with no factual claim (pure opinion, prediction, greeting) return `status: "failed"` with `failure.code == "no_checkable_claim"` and cost 0 credits.
-3. **Supplied reference documents (`supplied_sources`)**:
-   - Pass up to 50 reference documents (up to 500,000 total characters, `supplied_sources=[{"title": "...", "text": "..."}]`) on `/verify`, `/verify/batch`, `/review`, `/review/file`, or `/citecheck` (or per-pair `source_text` on `/citecheck`) to verify claims against private reference text alongside live web and registry sources.
+1. **Verdict labels on `findings[]`**:
+   - **Accuracy verifiers (`fact`, `math`, `visual`, `logic`)**: `Accurate`, `Mostly accurate`, `Mixed`, `Mostly inaccurate`, `Inaccurate`, `No Public Record`.
+   - **Citation verifier (`citation`)**: `Supported`, `Partly supported`, `Contradicted`, `Unsupported`, `Not checked`.
+   - Branch on `finding.is_issue` (`bool`) to flag items that need attention before publishing. Verdicts are directional, not absolute.
+2. **`"No Public Record"`**:
+   - Returned when no public record in the evidence settles the statement. It is a completed finding, not an error, and does not mean the statement is inaccurate.
+3. **Uncheckable inputs (`no_checkable_claim`)**:
+   - Inputs with no checkable statement (opinion, prediction, greeting) return `status: "failed"` with `failure.code == "no_checkable_claim"` and cost `0` checks.
+4. **Supplied reference documents (`supplied_sources`)**:
+   - Pass up to 50 reference documents (up to 500,000 total characters, `supplied_sources=[{"title": "...", "text": "..."}]`) on `/review`, `/review/file`, or `/check` (or per-item `source_text` on citation checks) to check statements against your own reference documents alongside primary web and registry sources.
+5. **Backwards-compatible legacy endpoints**:
+   - `/assess`, `/verify`, `/verify/batch`, `/verifications`, and `/citecheck` remain live for existing integrations (`True` / `Mostly True` / `Mixed` / `Mostly False` / `False` / `No Public Record` wire enum, 1 check per claim or checked citation). New integrations should use `/review`, `/extract`, and `/check`.
 
 ## Developer Documentation (Markdown & OpenAPI)
 

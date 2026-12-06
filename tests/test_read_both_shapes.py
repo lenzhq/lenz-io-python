@@ -223,7 +223,7 @@ def test_modified_at_follows_the_2x_rule(name):
 def test_usage_blocks_are_computed_from_the_pool(name):
     legacy_body, body = _both(name)
     canonical = Usage.model_validate(body)
-    for cap in ("verify", "ask", "assess"):
+    for cap in ("verify", "assess"):
         dumped = getattr(canonical, cap).model_dump()
         assert {k: dumped[k] for k in legacy_body[cap] if k != "credits"} == {
             k: v for k, v in legacy_body[cap].items() if k != "credits"
