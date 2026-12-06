@@ -2065,7 +2065,8 @@ class Usage(Result):
     #: The credit balance — the authoritative number. Empty on older servers.
     credits: UsageCredits = Field(default_factory=UsageCredits)
     #: Checks per call, keyed by CAPABILITY, at its default price, for
-    #: example ``{"verify": 1, "assess": 1, "extract": 1}``. Empty on older
+    #: example ``{"verify": 1, "assess": 1, "citation": 1, "math": 1,
+    #: "visual": 1, "logic": 1, "extract": 1}``. Empty on older
     #: servers. Read the weight from here rather than hard-coding it — new
     #: keys appear without an SDK release, and the SDK never rewrites the
     #: server's own key names.

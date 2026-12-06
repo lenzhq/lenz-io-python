@@ -2283,10 +2283,8 @@ class AsyncLenz:
           rejected when ``review_id`` is set because the check inherits them
           from the review.
 
-        Pricing: 1 check per ``fact`` statement or checked ``citation`` (full
-        four-stage investigations cost 0 extra checks; failed/unreadable rows
-        and account cache hits cost 0); ``math`` and ``logic`` cost 0 checks
-        when clean and 1 check when an issue is surfaced.
+        Pricing: 1 check per item, whether or not an issue is found (cached
+        answers, unchecked citations and failed rows cost 0).
         """
         options = _call_options(timeout, max_retries, extra_headers, "check()")
         payload = _check_payload(
