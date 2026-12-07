@@ -1725,13 +1725,41 @@ def _job_key(idempotency_key: str | None, idempotency: bool = True) -> str | Non
     return uuid.uuid4().hex if idempotency else None
 
 
-def _review_params(view: str) -> dict[str, Any] | None:
-    """The query of ``get_review``: ``view=issues``, nothing for the full
-    view; ``ValueError`` for any other view."""
+_VALID_TRIAGE: tuple[str, ...] = ("fix", "review", "ok", "not_checked")
+
+
+def _review_params(view: str, triage: Sequence[str] | None = None) -> dict[str, Any] | None:
+    """The query of ``get_review``: ``view=issues`` or repeatable ``triage=...``;
+    ``LenzUsageError`` for any other view, unknown triage value, or combining
+    ``view="issues"`` with ``triage``."""
+    if view not in ("full", "issues"):
+        raise LenzUsageError(f"view must be 'full' or 'issues' (got {view!r}).", code="invalid_argument", param="view")
+    triage_list: list[str] = []
+    if triage is not None:
+        if isinstance(triage, (str, bytes)) or not isinstance(triage, Sequence):
+            raise LenzUsageError(
+                "triage must be a sequence of 'fix', 'review', 'ok', or 'not_checked'.",
+                code="invalid_argument",
+                param="triage",
+            )
+        for item in triage:
+            if not isinstance(item, str) or item not in _VALID_TRIAGE:
+                raise LenzUsageError(
+                    f"triage values must be one of {_VALID_TRIAGE} (got {item!r}).",
+                    code="invalid_argument",
+                    param="triage",
+                )
+            triage_list.append(item)
+    if triage_list:
+        if view == "issues":
+            raise LenzUsageError(
+                "Cannot combine view='issues' with triage.",
+                code="invalid_argument",
+                param="triage",
+            )
+        return {"triage": triage_list}
     if view == "issues":
         return {"view": "issues"}
-    if view != "full":
-        raise LenzUsageError(f"view must be 'full' or 'issues' (got {view!r}).", code="invalid_argument", param="view")
     return None
 
 

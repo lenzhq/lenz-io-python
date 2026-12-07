@@ -162,6 +162,7 @@ from .models import (
     ClaimLocation,
     ExtractedClaims,
     ExtractedStatement,
+    FindingTriage,
     Progress,
     ReviewExport,
     ReviewExportFormat,
@@ -1492,6 +1493,7 @@ class AsyncLenz:
         self,
         review_id: str,
         *,
+        triage: Sequence[FindingTriage] | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1503,6 +1505,7 @@ class AsyncLenz:
         review_id: str,
         *,
         view: Literal["full"],
+        triage: Sequence[FindingTriage] | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1524,13 +1527,16 @@ class AsyncLenz:
         review_id: str,
         *,
         view: str = "full",
+        triage: Sequence[FindingTriage] | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ReviewFull | ReviewIssues:
-        """Read a review. ``view="issues"`` returns just the issues and the
-        failures (``ReviewIssues``, no ``claims``); the default returns every
-        claim (``ReviewFull``).
+        """Read a review. Pass ``triage=["fix", "review"]`` to filter
+        ``findings[]`` server-side (repeatable ``?triage=`` query parameter;
+        cannot be combined with ``view="issues"``). ``view="issues"``
+        (deprecated) returns ``ReviewIssues`` without ``claims``; the default
+        returns ``ReviewFull``.
 
         Works without an API key for completed ``unlisted`` reviews — the
         server accepts optional Bearer.
@@ -1543,8 +1549,8 @@ class AsyncLenz:
         """
         options = _call_options(timeout, max_retries, extra_headers, "get_review()")
         rid = _segment(review_id, "get_review() needs a review_id.", "review_id")
-        params = _review_params(view)
-        if params is not None:
+        params = _review_params(view, triage)
+        if view == "issues":
             return ReviewIssues.model_validate(
                 await self._request(
                     "GET",
@@ -1560,6 +1566,7 @@ class AsyncLenz:
             await self._request(
                 "GET",
                 f"/reviews/{rid}",
+                params=params,
                 auth_required=False,
                 auth_optional=True,
                 options=options,

@@ -1175,3 +1175,231 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
     assert legacy_full.stats is None
     assert legacy_full.warnings == []
     assert legacy_full.summary.claims_selected is None
+
+
+def test_finding_triage_flagged_stats_and_run_result() -> None:
+    from lenz_io import Finding, FindingTriage, ReviewListItem, RunResult, TriageCounts
+
+    f_fix = Finding.model_validate({**_sample_fact_finding_dict(), "triage": "fix"})
+    f_review = Finding.model_validate({**_sample_citation_finding_dict(), "triage": "review", "is_issue": False})
+    f_ok = Finding.model_validate({**_sample_citation_finding_dict(), "triage": "ok", "is_issue": True})
+    f_none = Finding.model_validate({"index": 3, "triage": "not_checked", "is_issue": True})
+    f_legacy_issue = Finding.model_validate({"index": 4, "is_issue": True})
+    f_legacy_ok = Finding.model_validate({"index": 5, "is_issue": False})
+
+    t_val: FindingTriage = "fix"
+    r_val: RunResult = "needs_review"
+    assert f_fix.triage == t_val
+    assert f_fix.flagged is True
+    assert f_review.flagged is True
+    assert f_ok.flagged is False
+    assert f_none.flagged is False
+    assert f_legacy_issue.flagged is True
+    assert f_legacy_ok.flagged is False
+
+    tc = TriageCounts.model_validate({"fix": 1, "review": None, "ok": 2, "not_checked": 0})
+    assert (tc.fix, tc.review, tc.ok, tc.not_checked) == (1, 0, 2, 0)
+
+    rev = ReviewFull.model_validate(
+        {
+            "review_id": "rev_triage_1",
+            "status": "completed",
+            "result": r_val,
+            "outcome": "clean",
+            "stats": {
+                "triage": {"fix": 0, "review": 1, "ok": 2, "not_checked": 0},
+                "completed": 3,
+                "checked": 3,
+                "issues": 0,
+                "failed": 0,
+                "unchecked": 0,
+            },
+            "findings": [f_review.model_dump()],
+        }
+    )
+    assert rev.result == "needs_review"
+    assert rev.stats is not None
+    assert rev.stats.completed == 3
+    assert rev.stats.triage is not None
+    assert (rev.stats.triage.fix, rev.stats.triage.review, rev.stats.triage.ok) == (0, 1, 2)
+
+    item = ReviewListItem.model_validate({"review_id": "rev_list_t", "status": "completed", "result": "clean"})
+    assert item.result == "clean"
+    chk = Check.model_validate({"check_id": "chk_t", "status": "completed", "result": "issues_found"})
+    assert chk.result == "issues_found"
+
+
+@respx.mock
+def test_get_review_triage_query_param_and_validation() -> None:
+    import httpx
+
+    from lenz_io import LenzUsageError
+
+    route = respx.get("https://api.lenz.test/api/v1/reviews/rev_t1").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "review_id": "rev_t1",
+                "view": "full",
+                "status": "completed",
+                "result": "issues_found",
+                "outcome": "issues_found",
+                "findings": [{**_sample_fact_finding_dict(), "triage": "fix"}],
+            },
+        )
+    )
+    with Lenz(api_key="lenz_test", base_url="https://api.lenz.test/api/v1") as client:
+        rev = client.get_review("rev_t1", triage=["fix", "review"])
+        assert isinstance(rev, ReviewFull)
+        assert rev.result == "issues_found"
+        assert rev.findings[0].triage == "fix"
+        assert route.calls[0].request.url.params.get_list("triage") == ["fix", "review"]
+
+        with pytest.raises(LenzUsageError) as exc_bad:
+            client.get_review("rev_t1", triage=["invalid"])  # type: ignore[list-item]
+        assert exc_bad.value.param == "triage"
+
+        with pytest.raises(LenzUsageError) as exc_str:
+            client.get_review("rev_t1", triage="fix")  # type: ignore[arg-type]
+        assert exc_str.value.param == "triage"
+
+        with pytest.raises(LenzUsageError) as exc_combo:
+            client.get_review("rev_t1", view="issues", triage=["fix"])  # type: ignore[call-overload]
+        assert exc_combo.value.param == "triage"
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_async_get_review_triage_query_param() -> None:
+    import httpx
+
+    from lenz_io import AsyncLenz
+
+    route = respx.get("https://api.lenz.test/api/v1/reviews/rev_t2").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "review_id": "rev_t2",
+                "view": "full",
+                "status": "completed",
+                "result": "needs_review",
+                "outcome": "clean",
+                "findings": [{**_sample_citation_finding_dict(), "triage": "review"}],
+            },
+        )
+    )
+    async with AsyncLenz(api_key="lenz_test", base_url="https://api.lenz.test/api/v1") as client:
+        rev = await client.get_review("rev_t2", triage=["review"])
+        assert isinstance(rev, ReviewFull)
+        assert rev.result == "needs_review"
+        assert route.calls[0].request.url.params.get_list("triage") == ["review"]
+
+
+def test_cli_review_summary_uses_result_and_stats_triage() -> None:
+    from lenz_io.cli.review import _summary_line, exit_code_for_review
+
+    rev = ReviewFull.model_validate(
+        {
+            "review_id": "rev_cli_1",
+            "status": "completed",
+            "result": "needs_review",
+            "outcome": "clean",
+            "stats": {
+                "triage": {"fix": 0, "review": 2, "ok": 1, "not_checked": 0},
+                "completed": 3,
+                "checked": 3,
+                "issues": 0,
+                "failed": 0,
+                "unchecked": 0,
+            },
+            "credits": {"charged": 3},
+        }
+    )
+    assert exit_code_for_review(rev) == 0
+    line = _summary_line(rev)
+    assert "needs review" in line
+    assert "3 completed" in line
+    assert "2 closer look" in line
+
+    # When stats.triage is present with all-zero counts, never fall back to deprecated checked/issues.
+    zero_triage = ReviewFull.model_validate(
+        {
+            "review_id": "rev_cli_zero",
+            "status": "completed",
+            "result": "unchecked",
+            "stats": {
+                "triage": {"fix": 0, "review": 0, "ok": 0, "not_checked": 0},
+                "completed": 0,
+                "checked": 5,
+                "issues": 2,
+                "failed": 0,
+                "unchecked": 0,
+            },
+            "credits": {"charged": 0},
+        }
+    )
+    assert "no claims checked" in _summary_line(zero_triage)
+    assert "5 checked" not in _summary_line(zero_triage)
+
+    # Pre-deploy response without result/triage/completed falls back cleanly.
+    pre_deploy = ReviewFull.model_validate(
+        {
+            "review_id": "rev_pre",
+            "status": "completed",
+            "outcome": "clean",
+            "stats": {"checked": 4, "issues": 0, "failed": 0, "unchecked": 0},
+            "credits": {"charged": 4},
+        }
+    )
+    assert pre_deploy.result == "clean"
+    assert pre_deploy.stats is not None
+    assert pre_deploy.stats.completed == 4
+    assert exit_code_for_review(pre_deploy) == 0
+    assert "4 checked" in _summary_line(pre_deploy)
+
+    # Citecheck CLI reads result with fallback to outcome and keeps needs_review at exit 0.
+    from lenz_io.cli.citecheck import exit_code_for_citecheck, render_citecheck
+    from lenz_io.cli.render import Output
+    from lenz_io.models import Citecheck
+
+    cc_nr = Citecheck.model_validate({"citecheck_id": "cc_1", "status": "completed", "result": "needs_review"})
+    assert exit_code_for_citecheck(cc_nr) == 0
+    out = Output(json_mode=False, no_color=True)
+    render_citecheck(out, cc_nr)
+
+    cc_pre = Citecheck.model_validate({"citecheck_id": "cc_2", "status": "completed", "outcome": "issues_found"})
+    assert cc_pre.result == "issues_found"
+    assert exit_code_for_citecheck(cc_pre) == 1
+
+
+@respx.mock
+def test_get_review_empty_triage_and_view_issues_params() -> None:
+    import httpx
+
+    route_empty = respx.get("https://api.lenz.test/api/v1/reviews/rev_e1").mock(
+        return_value=httpx.Response(200, json={"review_id": "rev_e1", "view": "full", "status": "completed"})
+    )
+    route_issues = respx.get("https://api.lenz.test/api/v1/reviews/rev_e2").mock(
+        return_value=httpx.Response(200, json={"review_id": "rev_e2", "view": "issues", "status": "completed"})
+    )
+    with Lenz(api_key="lenz_test", base_url="https://api.lenz.test/api/v1") as client:
+        client.get_review("rev_e1", triage=[])
+        assert list(route_empty.calls[0].request.url.params.multi_items()) == []
+
+        client.get_review("rev_e2", view="issues")
+        assert list(route_issues.calls[0].request.url.params.multi_items()) == [("view", "issues")]
+
+
+@respx.mock
+@pytest.mark.asyncio
+async def test_async_get_review_triage_validation_errors() -> None:
+    from lenz_io import AsyncLenz, LenzUsageError
+
+    async with AsyncLenz(api_key="lenz_test", base_url="https://api.lenz.test/api/v1") as client:
+        with pytest.raises(LenzUsageError) as exc_bad:
+            await client.get_review("rev_t2", triage=["bad"])  # type: ignore[list-item]
+        assert exc_bad.value.param == "triage"
+
+        with pytest.raises(LenzUsageError) as exc_combo:
+            await client.get_review("rev_t2", view="issues", triage=["fix"])  # type: ignore[call-overload]
+        assert exc_combo.value.param == "triage"

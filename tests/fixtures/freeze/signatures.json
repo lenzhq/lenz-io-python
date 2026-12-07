@@ -1,7 +1,7 @@
 {
  "get_review_overloads": [
-  "(self, review_id: 'str', *, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull'",
-  "(self, review_id: 'str', *, view: \"Literal['full']\", timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull'",
+  "(self, review_id: 'str', *, triage: 'Sequence[FindingTriage] | None' = None, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull'",
+  "(self, review_id: 'str', *, view: \"Literal['full']\", triage: 'Sequence[FindingTriage] | None' = None, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull'",
   "(self, review_id: 'str', *, view: \"Literal['issues']\", timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewIssues'"
  ],
  "signatures": {
@@ -24,7 +24,7 @@
   "Lenz.extract_file": "(self, file: 'FileInput', *, filename: 'str | None' = None, content_type: 'str | None' = None, language: 'str' = '', focus: 'str' = '', locate: 'bool | None' = None, start_page: 'int | None' = None, end_page: 'int | None' = None, timeout: 'float | httpx.Timeout | None' = None, idempotency: 'bool' = True, idempotency_key: 'str | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ExtractedClaims'",
   "Lenz.get_check": "(self, check_id: 'str', *, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'Check'",
   "Lenz.get_citecheck": "(self, citecheck_id: 'str', *, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'Citecheck'",
-  "Lenz.get_review": "(self, review_id: 'str', *, view: 'str' = 'full', timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull | ReviewIssues'",
+  "Lenz.get_review": "(self, review_id: 'str', *, view: 'str' = 'full', triage: 'Sequence[FindingTriage] | None' = None, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewFull | ReviewIssues'",
   "Lenz.get_status": "(self, task_id: 'str', *, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'TaskStatus'",
   "Lenz.iter_reviews": "(self, *, page: 'int' = 1, page_size: 'int | None' = None, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'Iterator[ReviewListItem]'",
   "Lenz.list_reviews": "(self, *, page: 'int' = 1, page_size: 'int | None' = None, timeout: 'float | httpx.Timeout | None' = None, max_retries: 'int | None' = None, extra_headers: 'Mapping[str, str | None] | None' = None) -> 'ReviewList'",
