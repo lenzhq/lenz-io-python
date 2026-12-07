@@ -162,6 +162,8 @@ def _checks_unit_rename(text: str) -> str:
     )
     text = text.replace("Panel review across models", "Panel review")
     text = text.replace("Weighing both sides", "Working")
+    text = text.replace(" · quick check", " · fact check")
+    text = text.replace(" · deep check", " · fact check")
     return text
 
 
@@ -196,14 +198,19 @@ def _domain_entities_render_gap(path: str, old: Any, new: Any) -> bool:
     return False
 
 
-_STAGE_RENAMES = {"Assessment failed:": "Quick check failed:", "Verification failed:": "Deep check failed:"}
+_STAGE_RENAMES = {
+    "Assessment failed:": "Check failed:",
+    "Verification failed:": "Check failed:",
+    "Quick check failed:": "Check failed:",
+    "Deep check failed:": "Check failed:",
+}
 
 
 def _in_plain_words(text: str) -> str:
     """The CLI's lines about a check that failed or was not run, with the
     sentence set aside: it now prints the failure's own `detail` (else its
-    hint) where it printed a hint or a code, names the stage "Quick check" /
-    "Deep check" in every view, and says why a claim got no deep check in words
+    hint) where it printed a hint or a code, names the stage "Check"
+    in every view, and says why a claim got no deep check in words
     instead of ``(cap)``. (``test_cli_review.py`` pins the new wording.)"""
     lines = []
     for line in text.splitlines():
@@ -211,7 +218,8 @@ def _in_plain_words(text: str) -> str:
         for old, new in _STAGE_RENAMES.items():
             if stripped.startswith(old):
                 line = "  " + new + stripped[len(old) :]
-        if line.startswith("  Quick check failed:") or line.startswith("  Deep check failed:"):
+                break
+        if line.startswith("  Check failed:"):
             line = line.partition(":")[0] + ": ..."
         elif line.startswith("  Not deep-checked"):
             line = "  Not deep-checked ..."

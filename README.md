@@ -167,8 +167,8 @@ edited = "".join(chars)
 ```
 
 **Waiting.** `review_and_wait` polls on the review's own
-`poll_after_seconds`. Pass `on_update=` to see the quick verdicts as soon as
-they are in and each deep check as it lands; without it the helper is silent.
+`poll_after_seconds`. Pass `on_update=` to see initial verdicts as soon as
+they are in and each escalated verification as it lands; without it the helper is silent.
 It raises `ReviewFailed` when the review fails (`review.failure.code` and
 `review.failure.hint` say why; the exception's `error_code` keeps its 2.x spelling) and `ReviewTimeout` after `timeout` seconds (600 by default); the review
 keeps running, and the error carries its `review_id` and the last body read.
@@ -593,10 +593,10 @@ elif v.has_score:
 
 The `lenz` CLI prints it in a neutral colour with no `/10`.
 
-A quick check can return it too: an `assess` row, and a review's quick check,
+An assessment can return it too: an `assess` row, and a review's assessment,
 with `verdict == "No Public Record"`, `status == "completed"` and a
-`confidence` of `"medium"` or `"low"` (a quick check never says `"high"` here;
-`"low"` is the cue to run a deep check). It has no score and
+`confidence` of `"medium"` or `"low"` (an assessment never says `"high"` here;
+`"low"` is the cue to run full verification). It has no score and
 `suggested_rewrite` is `None`. Branch on `row.verdict`:
 
 ```python
@@ -605,10 +605,10 @@ for row in client.assess(claims=claims).claims:
         print("No public record found that would show:", row.claim)
 ```
 
-In a review, a final quick-check `No Public Record` is an issue
+In a review, a final assessment `No Public Record` is an issue
 (`is_issue` is true, the review reads `issues_found`), and the default
-`verdicts` that get a deep check include it (`policy.verdicts` lists them). A
-quick check whose reviewers did not reach an answer is not a
+`verdicts` that escalate to full verification include it (`policy.verdicts` lists them). An
+assessment whose reviewers did not reach an answer is not a
 `No Public Record` row: it is a failed row, free, with `failure.code`
 `"upstream_unavailable"`, `retryable` true and the detail "The reviewers did
 not reach an answer.".
@@ -1044,7 +1044,7 @@ person; fall through on a code you do not know.
 
 | Where it used to read | It reads now |
 |---|---|
-| `timeout` (an `assess` row, a review's quick check, a citation row) | `upstream_unavailable`, retryable |
+| `timeout` (an `assess` row, a review's assessment, a citation row) | `upstream_unavailable`, retryable |
 | `framing_failed` (an `assess` row, or its single-claim 502) | `internal`, not retryable |
 | `assessment_failed` (a review) | `upstream_unavailable` when every row ran out of time or a provider failed, else `internal` |
 | `citation_check_failed` | `internal` |

@@ -463,17 +463,17 @@ def _progress_cell(c: ReviewClaim) -> Any:
 
     a, v = c.assessment, c.verification
     if a.status in ("pending", "running", ""):
-        return Spinner("dots", text=Text("quick check…", style="dim"))
+        return Spinner("dots", text=Text("checking…", style="dim"))
     if a.status == "failed":
-        return Text("quick check failed", style="red")
+        return Text("check failed", style="red")
     quick = Text.from_markup(_verdict_text(a.verdict, a.confidence))
     if v is None:
         return quick
     if v.status == "processing":
-        return Spinner("dots", text=quick + Text("  deep check…", style="dim"))
+        return Spinner("dots", text=quick + Text("  researching…", style="dim"))
     if v.status == "failed":
-        return quick + Text("  deep check failed", style="red")
-    return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  deep", style="dim")
+        return quick + Text("  check failed", style="red")
+    return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  verified", style="dim")
 
 
 _TERMINAL_REVIEW_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -641,17 +641,17 @@ def _failure_words(failure: Any, default: str = _COULD_NOT_CHECK) -> str:
 
 
 #: The stage a failed row names, in the words the rest of the output uses.
-_STAGE_WORDS = {"assessment": "Quick check", "verification": "Deep check"}
+_STAGE_WORDS = {"assessment": "Check", "verification": "Check"}
 
 
 def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
     out.console.print(f"[bold]\\[{c.index + 1}/{n}][/bold] {escape(c.claim or '')}{_position_suffix(c)}")
     a, v = c.assessment, c.verification
     if a.status == "failed":
-        out.console.print(f"  [red]Quick check failed:[/red] {escape(_failure_words(a.failure))}")
+        out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(a.failure))}")
         return
     if v is not None and v.status == "completed":
-        out.console.print(f"  {_verdict_text(v.verdict, v.confidence)} [dim]· deep check[/dim]")
+        out.console.print(f"  {_verdict_text(v.verdict, v.confidence)} [dim]· fact check[/dim]")
         if v.content_status != "available":
             out.console.print(f"  [dim]Its text has since been removed ({escape(v.verification_id or '')}).[/dim]")
         _print_text(out, v.key_finding)
@@ -660,11 +660,11 @@ def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
         if v.url:
             _print_link(out, v.url)
         return
-    out.console.print(f"  {_verdict_text(a.verdict, a.confidence)} [dim]· quick check[/dim]")
+    out.console.print(f"  {_verdict_text(a.verdict, a.confidence)} [dim]· fact check[/dim]")
     _print_text(out, a.rationale, style="dim")
     if v is not None and v.status == "failed":
-        sentence = _failure_words(v.failure, "The deep check failed.")
-        out.console.print(f"  [red]Deep check failed:[/red] {escape(sentence)}")
+        sentence = _failure_words(v.failure, "The check failed.")
+        out.console.print(f"  [red]Check failed:[/red] {escape(sentence)}")
     elif c.escalation is not None:
         words = _not_deep_checked(c.escalation.disposition, only_when_matched=True)
         if words:
@@ -673,8 +673,7 @@ def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
 
 def _render_issue(out: Output, i: Any, n: int) -> None:
     out.console.print(f"[bold]\\[{i.claim_index + 1}/{n}][/bold] {escape(i.claim or '')}")
-    kind = "deep check" if i.source == "verification" else "quick check"
-    out.console.print(f"  {_verdict_text(i.verdict, i.confidence)} [dim]· {kind}[/dim]")
+    out.console.print(f"  {_verdict_text(i.verdict, i.confidence)} [dim]· fact check[/dim]")
     if i.source == "verification":
         _print_text(out, i.key_finding)
     else:
@@ -682,7 +681,7 @@ def _render_issue(out: Output, i: Any, n: int) -> None:
     if i.suggested_rewrite:
         out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(i.suggested_rewrite)}")
     if i.failure is not None:
-        out.console.print(f"  [red]Deep check failed:[/red] {escape(_failure_words(i.failure))}")
+        out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(i.failure))}")
     elif i.source != "verification" and i.escalation is not None:
         words = _not_deep_checked(i.escalation.disposition)
         if words:

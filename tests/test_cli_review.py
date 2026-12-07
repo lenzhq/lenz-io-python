@@ -280,9 +280,9 @@ def test_full_render_lists_every_claim_with_its_final_verdict():
         " · 2 of 2 deep-checked · 14 checks charged\n"
     )
     assert "[1/4] The EU AI Act entered into force in March 2024." in text
-    assert "False (high) · deep check" in text
-    assert "True (high) · quick check" in text
-    assert "False (medium) · deep check" in text
+    assert "False (high) · fact check" in text
+    assert "True (high) · fact check" in text
+    assert "False (medium) · fact check" in text
     assert "EY reported 28% full compliance among surveyed organizations." in text
     assert "Suggested rewrite: The EU AI Act entered into force on 1 August 2024." in text
     assert "https://lenz.io/c/european-companies-ai-act-compliance-2024-86ea9355" in text
@@ -309,9 +309,9 @@ def test_a_url_review_prints_no_span():
 def test_issues_render_shows_quick_issues_and_failures():
     text = _render("review_incomplete.json", issues_only=True)
     assert "incomplete" in text
-    assert "Mostly False (medium) · quick check" in text
+    assert "Mostly False (medium) · fact check" in text
     assert "Not deep-checked: the review's limit on deep checks was reached." in text
-    assert "Quick check failed: The quick check ran out of time" in text
+    assert "Check failed: The quick check ran out of time" in text
     assert [text.count(f"[{n}/4]") for n in (1, 2, 3, 4)] == [1, 1, 1, 1]  # each row once
 
 
@@ -355,7 +355,7 @@ def test_progress_view_renders_every_state():
         console.print(render_progress(ReviewFull.model_validate(_load(name))))
     console.print(render_progress(None))
     text = console.file.getvalue()
-    assert "quick check…" in text and "deep check…" in text and "quick check failed" in text
+    assert "checking…" in text and "researching…" in text and "check failed" in text
     assert "(timeout)" not in text
 
 
@@ -385,7 +385,7 @@ def test_markup_in_a_confidence_value_is_printed_not_parsed():
     out.json_mode = False
     out.console = Console(file=buf, no_color=True, width=200, highlight=False)
     render_review(out, ReviewFull.model_validate(body))
-    assert "False ([/bold]) · deep check" in buf.getvalue()
+    assert "False ([/bold]) · fact check" in buf.getvalue()
 
 
 @pytest.mark.parametrize(
@@ -820,7 +820,7 @@ def test_help_states_the_citation_default_and_its_cost():
 def test_a_quick_no_public_record_is_listed_as_an_issue():
     text = _render("review_completed_quick_no_public_record.json")
     assert text.splitlines()[0].startswith("Review c41d7e02: issues found — 2 claims: 1 issue, 1 true or mostly true")
-    assert "No Public Record (medium) · quick check" in text
+    assert "No Public Record (medium) · fact check" in text
     assert "/10" not in text
 
 
@@ -830,7 +830,7 @@ def test_a_low_confidence_no_public_record_is_an_issue_not_a_second_look():
     body["claims"][0]["result"]["confidence"] = "low"
     body["issues"][0]["confidence"] = "low"
     text = _render_body(body, issues_only=True)
-    assert text.count("No Public Record (low) · quick check") == 1
+    assert text.count("No Public Record (low) · fact check") == 1
     assert "Low confidence" not in text
 
 
@@ -914,7 +914,7 @@ def test_a_planned_deep_check_prints_no_not_deep_checked_line():
 def test_a_failed_quick_check_reads_the_same_in_both_views():
     for issues_only in (False, True):
         text = _render("review_incomplete.json", issues_only=issues_only)
-        assert "Quick check failed:" in text
+        assert "Check failed:" in text
         assert "Assessment failed" not in text
         assert "Verification failed" not in text
 
@@ -923,7 +923,7 @@ def test_a_failed_deep_check_in_the_failures_list_says_deep_check():
     body = _load("review_incomplete.json")
     body["failures"][0]["stage"] = "verification"
     text = _render_body(body, issues_only=True)
-    assert "Deep check failed:" in text
+    assert "Check failed:" in text
     assert "Verification failed" not in text
 
 
@@ -949,7 +949,7 @@ UNRESOLVED = {
 @pytest.mark.parametrize("issues_only", [False, True])
 def test_a_failed_row_says_what_the_failure_says_it_is(issues_only):
     text = _render_body(_failed_quick_row(UNRESOLVED), issues_only=issues_only)
-    assert "Quick check failed: The reviewers did not reach an answer." in text
+    assert "Check failed: The reviewers did not reach an answer." in text
     assert "ran out of time" not in text
 
 
@@ -957,14 +957,14 @@ def test_a_failed_row_says_what_the_failure_says_it_is(issues_only):
 def test_a_failed_row_without_a_detail_uses_the_hint(issues_only):
     failure = {k: v for k, v in UNRESOLVED.items() if k != "detail"}
     text = _render_body(_failed_quick_row(failure), issues_only=issues_only)
-    assert "Quick check failed: The quick check ran out of time on this claim." in text
+    assert "Check failed: The quick check ran out of time on this claim." in text
 
 
 @pytest.mark.parametrize("issues_only", [False, True])
 @pytest.mark.parametrize("failure", [None, {"code": "upstream_unavailable", "failure_class": "upstream_unavailable"}])
 def test_a_failed_row_with_nothing_to_say_is_neutral_not_a_code(failure, issues_only):
     text = _render_body(_failed_quick_row(failure), issues_only=issues_only)
-    assert "Quick check failed: Lenz could not check this just now. Try again." in text
+    assert "Check failed: Lenz could not check this just now. Try again." in text
     assert "upstream_unavailable" not in text
 
 

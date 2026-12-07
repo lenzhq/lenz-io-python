@@ -361,6 +361,7 @@ def _render_audit(out: Output, a: Audit | None) -> None:
     if a.adjudication_summary:
         out.console.print(f"\n[bold]Panel Review[/bold]\n{a.adjudication_summary}")
     if debate:
+        # Historical verification records only; current verifications omit pro/con debate sides.
         out.console.print("\n[bold]Debate[/bold]")
         for side, label in debate:
             out.console.print(f"  [bold]{label}[/bold]  {side.argument}")
