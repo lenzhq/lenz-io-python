@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, NoReturn
 
@@ -24,6 +25,7 @@ from lenz_io.models import (
     Check,
     DebateSide,
     ExtractedClaims,
+    RunWarning,
     Source,
     TaskStatus,
     Usage,
@@ -201,27 +203,45 @@ def render_assess(out: Output, result: AssessResponse) -> None:
             out.console.print(f"  • {other}", markup=False, highlight=False)
 
 
+def render_run_warnings(out: Output, warnings: Sequence[RunWarning]) -> None:
+    """Print non-fatal run warnings with markup safely escaped."""
+    for w in warnings:
+        msg = (w.message or "").strip()
+        if not msg:
+            continue
+        label = f"{w.verifier}: " if w.verifier else ""
+        out.console.print(f"[yellow]Warning:[/yellow] {escape(label + msg)}")
+
+
 def render_check(out: Output, result: Check) -> None:
     if out.json_mode:
         out.emit_json(_model_json(result))
         return
+    render_run_warnings(out, result.warnings)
     findings = result.findings or []
     if not findings:
         out.console.print("[dim]No findings returned.[/dim]")
-        return
-    for f in findings:
-        color = _VERDICT_COLOR.get(f.verdict or "", "white")
-        detail = (
-            f.failure.code if f.status == "failed" and f.failure and f.failure.code else (f.confidence or f.verifier)
-        )
-        stmt = f.statement or ""
-        out.console.print(f"[{color}]{f.verdict or '?'}[/{color}] ({detail}) — {stmt}")
-        if f.rationale:
-            out.console.print(f"    {f.rationale}", markup=False, highlight=False)
-        if f.suggestion and f.suggestion.rewrite:
-            out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
-        if f.fact and f.fact.url:
-            out.console.print(f"    [dim]{escape(f.fact.url)}[/dim]")
+    else:
+        for f in findings:
+            color = _VERDICT_COLOR.get(f.verdict or "", "white")
+            detail = (
+                f.failure.code
+                if f.status == "failed" and f.failure and f.failure.code
+                else (f.confidence or f.verifier)
+            )
+            stmt = f.statement or ""
+            out.console.print(f"[{color}]{f.verdict or '?'}[/{color}] ({detail}) — {stmt}")
+            if f.rationale:
+                out.console.print(f"    {f.rationale}", markup=False, highlight=False)
+            if f.suggestion and f.suggestion.rewrite:
+                out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
+            if f.fact and f.fact.url:
+                out.console.print(f"    [dim]{escape(f.fact.url)}[/dim]")
+    if result.stats is not None and result.stats.sources is not None and result.stats.sources > 0:
+        stat_parts = [_count(result.stats.sources, "source")]
+        if result.stats.domains is not None and result.stats.domains > 0:
+            stat_parts.append(_count(result.stats.domains, "domain"))
+        out.console.print(f"\n[dim]{' · '.join(stat_parts)}[/dim]")
 
 
 def _verdict_header(out: Output, v: Verification) -> None:

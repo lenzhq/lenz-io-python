@@ -344,7 +344,16 @@ NEW_EVENT_ATTRS = {"event_id", "failure", "reason", "claims"}
 #: Fields added since the frozen release to models nested inside an event
 #: (additive, defaulting empty): dropped wherever the frozen output has no such
 #: key, at any depth. ``test_review_rows_carry_searched_pages`` pins them.
-NEW_NESTED_FIELDS = {"searched_pages", "trace", "findings", "max_checks", "unchecked"}
+NEW_NESTED_FIELDS = {
+    "searched_pages",
+    "trace",
+    "findings",
+    "max_checks",
+    "unchecked",
+    "progress",
+    "stats",
+    "warnings",
+}
 
 
 def _drop_new_nested(observed: Any, expected: Any) -> Any:
@@ -472,6 +481,7 @@ def test_model_schemas_match_the_previous_release() -> None:
         "findings",
         "max_checks",
         "unchecked",
+        "stats",
     }
     # ``language`` is a field of other models too, so it is dropped from
     # ``ExtractedClaims`` alone; ``test_extract_result_exposes_language`` pins it.
@@ -479,6 +489,9 @@ def test_model_schemas_match_the_previous_release() -> None:
         "ClaimLocation": {"index"},
         "ExtractedClaim": {"index"},
         "ExtractedClaims": {"language"},
+        "ReviewEnvelope": {"progress", "warnings"},
+        "ReviewFull": {"progress", "warnings"},
+        "ReviewIssues": {"progress", "warnings"},
         "Verification": {"url"},
         "VerificationListItem": {"url"},
     }
@@ -502,6 +515,9 @@ def test_model_schemas_match_the_previous_release() -> None:
         "ExtractedStatement",
         "Check",
         "UncheckedItem",
+        "RunProgress",
+        "Stats",
+        "RunWarning",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}
     retired_from_models: dict[str, set[str]] = {}

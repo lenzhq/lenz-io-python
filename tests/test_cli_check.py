@@ -165,3 +165,71 @@ def test_verify_step_labels_cover_four_stages_and_tolerate_legacy_debate():
     # An older server reporting `debate` renders neutrally without crashing or naming a retired stage.
     label = _step_label("debate", 3, 5)
     assert "debate" not in label.lower() and "weighing" not in label.lower()
+
+
+def test_render_check_displays_warnings_and_stats_footer():
+    import io
+
+    from rich.console import Console
+
+    from lenz_io import Check
+    from lenz_io.cli.render import Output, render_check
+
+    def _render(payload: dict) -> str:
+        buf = io.StringIO()
+        out = Output(json_mode=False, no_color=True)
+        out.json_mode = False
+        out.console = Console(file=buf, no_color=True, width=200, highlight=False)
+        render_check(out, Check.model_validate(payload))
+        return buf.getvalue()
+
+    body = dict(
+        _COMPLETED,
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "is_issue": False,
+                "statement": "Water boils at 100°C at sea level.",
+                "verdict": "Accurate",
+                "confidence": "high",
+                "rationale": "Standard boiling point at 1 atm.",
+            }
+        ],
+        stats={"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 6, "domains": 4},
+        warnings=[
+            {"code": "partial_sources", "verifier": "fact", "message": "One source timed out."},
+            {"code": "run_notice", "verifier": None, "message": "Checked in fallback mode."},
+            {"code": "blank_code", "verifier": None, "message": ""},
+        ],
+    )
+    text = _render(body)
+    assert "Warning: fact: One source timed out." in text
+    assert "Warning: Checked in fallback mode." in text
+    assert "blank_code" not in text
+    assert "6 sources · 4 domains" in text
+
+    # Zero-retention case: domains=None omits domains.
+    body_zr = dict(body, stats={"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 1, "domains": None})
+    text_zr = _render(body_zr)
+    assert "1 source\n" in text_zr
+    assert "domain" not in text_zr
+
+    # Empty findings still displays warnings and stats footer.
+    text_empty = _render(
+        dict(
+            _COMPLETED,
+            findings=[],
+            stats={"checked": 0, "issues": 0, "failed": 0, "unchecked": 1, "sources": 3, "domains": 2},
+            warnings=[{"code": "unchecked_item", "verifier": "fact", "message": "Item could not be checked."}],
+        )
+    )
+    assert "Warning: fact: Item could not be checked." in text_empty
+    assert "No findings returned." in text_empty
+    assert "3 sources · 2 domains" in text_empty
+
+    # Legacy check without stats/warnings omits footer and warning lines.
+    text_legacy = _render(dict(body, stats=None, warnings=[]))
+    assert "Warning:" not in text_legacy
+    assert "source" not in text_legacy

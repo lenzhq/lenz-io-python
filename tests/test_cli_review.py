@@ -1195,3 +1195,129 @@ def test_review_export_download_fails(tmp_path):
         res = _invoke("review", str(docx_file), "--export", str(out_docx))
         assert res.exit_code == 2
         assert "Failed to export annotated document" in res.output
+
+
+# ── unified progress, stats, and warnings rendering ─────────────────────────
+
+
+def test_render_progress_uses_run_progress_message_and_counter():
+    from lenz_io.cli.review import render_progress
+
+    def _draw(body: dict) -> str:
+        console = Console(file=io.StringIO(), no_color=True, width=200)
+        console.print(render_progress(ReviewFull.model_validate(body)))
+        return console.file.getvalue()
+
+    # Before claims exist: message + completed/total when total > 0.
+    queued = _load("review_queued.json")
+    queued["progress"] = {"message": "Checking 5 statements…", "completed": 2, "total": 5}
+    out = _draw(queued)
+    assert "Checking 5 statements… (2/5)" in out
+
+    # Message with total=None or total=0 omits the counter.
+    queued["progress"] = {"message": "Reading the draft…", "completed": 0, "total": None}
+    out_none = _draw(queued)
+    assert "Reading the draft…" in out_none
+    assert "(0/" not in out_none
+
+    queued["progress"] = {"message": "Preparing…", "completed": 0, "total": 0}
+    out_zero = _draw(queued)
+    assert "Preparing…" in out_zero
+    assert "(0/0)" not in out_zero
+
+    # Empty message with positive total renders counter alone; completed clamps to total.
+    queued["progress"] = {"message": "", "completed": 7, "total": 5}
+    assert "5/5" in _draw(queued)
+
+    # Populated claims table + progress header renders both and prints brackets literally.
+    verifying = _load("review_verifying.json")
+    verifying["progress"] = {"message": "Verifying [bold]claims[/bold]…", "completed": 2, "total": 4}
+    out_table = _draw(verifying)
+    assert "Verifying [bold]claims[/bold]… (2/4)" in out_table
+    assert "[1/4]" in out_table
+
+    # Terminal review never shows a live progress spinner even if progress is present.
+    settled = _load("review_completed.json")
+    settled["progress"] = {"message": "Still checking…", "completed": 4, "total": 4}
+    out_settled = _draw(settled)
+    assert "Still checking…" not in out_settled
+    assert "[1/4]" in out_settled
+
+
+def test_summary_line_includes_stats_sources_and_domains():
+    body = _load("review_completed.json")
+    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 14, "domains": 6}
+    first_line = _render_body(body).splitlines()[0]
+    assert " · 14 sources · 6 domains · 14 checks charged" in first_line
+
+    # Singular form.
+    body["stats"] = {"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 1, "domains": 1}
+    first_line_singular = _render_body(body).splitlines()[0]
+    assert " · 1 source · 1 domain · 14 checks charged" in first_line_singular
+
+    # Zero-retention case: domains is None -> omits domains cleanly.
+    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 14, "domains": None}
+    first_line_zr = _render_body(body).splitlines()[0]
+    assert " · 14 sources · 14 checks charged" in first_line_zr
+    assert "domain" not in first_line_zr
+
+    # Zero sources omits both sources and domains.
+    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 0, "domains": 0}
+    first_line_zero = _render_body(body).splitlines()[0]
+    assert "source" not in first_line_zero
+    assert "domain" not in first_line_zero
+
+
+def test_summary_line_falls_back_to_stats_when_legacy_summary_omitted():
+    body = {
+        "review_id": "rev_stats_only",
+        "view": "full",
+        "status": "completed",
+        "outcome": "issues_found",
+        "stats": {"checked": 5, "issues": 2, "failed": 1, "unchecked": 3, "sources": 8, "domains": 3},
+        "credits": {"charged": 5},
+    }
+    first_line = _render_body(body).splitlines()[0]
+    assert "5 checked, 2 issues, 1 failed, 3 unchecked · 8 sources · 3 domains · 5 checks charged" in first_line
+
+    # Issue-only stats still renders instead of "no claims checked".
+    issue_only_body = {
+        "review_id": "rev_issue_only",
+        "view": "full",
+        "status": "completed",
+        "outcome": "issues_found",
+        "stats": {"checked": 0, "issues": 2, "failed": 0, "unchecked": 0},
+        "credits": {"charged": 2},
+    }
+    assert "2 issues · 2 checks charged" in _render_body(issue_only_body).splitlines()[0]
+
+    # Empty stats still falls back to "no claims checked".
+    empty_body = {
+        "review_id": "rev_empty_stats",
+        "view": "full",
+        "status": "completed",
+        "outcome": "unchecked",
+        "stats": {"checked": 0, "issues": 0, "failed": 0, "unchecked": 0, "sources": None, "domains": None},
+        "credits": {"charged": 0},
+    }
+    assert "no claims checked" in _render_body(empty_body).splitlines()[0]
+
+
+@pytest.mark.parametrize("issues_only", [False, True])
+def test_render_review_prints_run_warnings_safely(issues_only):
+    body = _load("review_completed.json")
+    body["warnings"] = [
+        {"code": "input_truncated", "verifier": None, "message": "Draft was truncated at 50,000 characters."},
+        {
+            "code": "citations_skipped",
+            "verifier": "citation",
+            "message": "Citations on [red]linked[/red] URLs are not checked.",
+        },
+        {"code": "silent_code", "verifier": None, "message": "   "},
+    ]
+    text = _render_body(body, issues_only=issues_only)
+    assert "Warning: Draft was truncated at 50,000 characters." in text
+    assert "Warning: citation: Citations on [red]linked[/red] URLs are not checked." in text
+    assert "silent_code" not in text
+    for line in text.splitlines():
+        assert line == line.rstrip(), repr(line)
