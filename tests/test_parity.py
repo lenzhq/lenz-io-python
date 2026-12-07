@@ -363,6 +363,7 @@ NEW_NESTED_FIELDS = {
     "progress",
     "stats",
     "warnings",
+    "result",
 }
 
 
@@ -499,9 +500,11 @@ def test_model_schemas_match_the_previous_release() -> None:
         "ClaimLocation": {"index"},
         "ExtractedClaim": {"index"},
         "ExtractedClaims": {"language"},
-        "ReviewEnvelope": {"progress", "warnings"},
-        "ReviewFull": {"progress", "warnings"},
-        "ReviewIssues": {"progress", "warnings"},
+        "ReviewEnvelope": {"progress", "warnings", "result"},
+        "ReviewFull": {"progress", "warnings", "result"},
+        "ReviewIssues": {"progress", "warnings", "result"},
+        "ReviewListItem": {"result"},
+        "Citecheck": {"result"},
         "Verification": {"url"},
         "VerificationListItem": {"url"},
     }
@@ -527,6 +530,7 @@ def test_model_schemas_match_the_previous_release() -> None:
         "UncheckedItem",
         "RunProgress",
         "Stats",
+        "TriageCounts",
         "RunWarning",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}

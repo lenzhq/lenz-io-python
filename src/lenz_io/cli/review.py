@@ -56,12 +56,13 @@ _PASTE_THE_TEXT = "Paste the page's text instead."
 EXIT_CLEAN = 0
 EXIT_ISSUES = 1
 EXIT_OTHER = 2
-_EXIT_BY_OUTCOME = {"clean": EXIT_CLEAN, "issues_found": EXIT_ISSUES}
+_EXIT_BY_OUTCOME = {"clean": EXIT_CLEAN, "needs_review": EXIT_CLEAN, "issues_found": EXIT_ISSUES}
 
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 _OUTCOME_LABEL = {
     "clean": "[green]clean[/green]",
+    "needs_review": "[yellow]needs review[/yellow]",
     "issues_found": "[red]issues found[/red]",
     "incomplete": "[yellow]incomplete[/yellow]",
     "unchecked": "[yellow]unchecked[/yellow]",
@@ -325,8 +326,8 @@ def opening_line(max_assessments: int | None, max_citations: int) -> str:
 
 
 def exit_code_for_review(review: ReviewFull) -> int:
-    """0 clean, 1 issues_found, 2 for every other outcome (or none)."""
-    return _EXIT_BY_OUTCOME.get(review.outcome or "", EXIT_OTHER)
+    """0 clean/needs_review, 1 issues_found, 2 for every other result/outcome (or none)."""
+    return _EXIT_BY_OUTCOME.get(review.result or review.outcome or "", EXIT_OTHER)
 
 
 _BINARY_DOCUMENT_EXTENSIONS: tuple[str, ...] = (
@@ -543,7 +544,18 @@ def _summary_line(review: ReviewFull) -> str:
     selected = s.claims_selected or 0
     if not selected:
         st = review.stats
-        if st is not None and (st.checked or st.issues or st.failed or st.unchecked):
+        if st is not None and st.triage is not None:
+            t = st.triage
+            stat_buckets = [
+                f"{st.completed} completed" if st.completed else "",
+                _count(t.fix, "issue") if t.fix else "",
+                f"{t.review} closer look" if t.review else "",
+                f"{st.failed} failed" if st.failed else "",
+                f"{st.unchecked} unchecked" if st.unchecked else "",
+            ]
+            joined = ", ".join(b for b in stat_buckets if b)
+            parts = [joined] if joined else ["no claims checked"]
+        elif st is not None and (st.checked or st.issues or st.failed or st.unchecked):
             stat_buckets = [
                 f"{st.checked} checked" if st.checked else "",
                 _count(st.issues, "issue") if st.issues else "",
@@ -572,7 +584,8 @@ def _summary_line(review: ReviewFull) -> str:
         if review.stats.domains is not None and review.stats.domains > 0:
             parts.append(_count(review.stats.domains, "domain"))
     parts.append(f"{_count(review.credits.charged, 'check')} charged")
-    outcome = _OUTCOME_LABEL.get(review.outcome or "", escape(review.outcome or review.status or "?"))
+    run_result = review.result or review.outcome or ""
+    outcome = _OUTCOME_LABEL.get(run_result, escape(run_result or review.status or "?"))
     return f"Review {escape(review.review_id)}: {outcome} — " + " · ".join(parts)
 
 

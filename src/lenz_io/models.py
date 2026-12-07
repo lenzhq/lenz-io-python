@@ -2885,6 +2885,8 @@ CitationVerdict: TypeAlias = Literal[
     "Not checked",
 ]
 FindingVerdict: TypeAlias = AccuracyVerdict | CitationVerdict | str
+FindingTriage: TypeAlias = Literal["fix", "review", "ok", "not_checked"]
+RunResult: TypeAlias = Literal["clean", "needs_review", "issues_found", "incomplete", "unchecked"]
 
 
 class ReviewRegistered(ReviewCitationRecord):
@@ -2975,6 +2977,9 @@ class Finding(_Lax):
     index: int = 0
     verifier: str = "fact"
     status: str = "completed"
+    #: Server-classified action bucket: ``"fix"``, ``"review"``, ``"ok"``, or ``"not_checked"``.
+    triage: str | None = None
+    #: **Deprecated** in favor of :attr:`triage` (or :attr:`flagged`).
     is_issue: bool = False
     statement: str | None = None
     positions: list[Position] | None = None
@@ -2985,6 +2990,16 @@ class Finding(_Lax):
     fact: FactFindingDetail | None = None
     citation: CitationFindingDetail | None = None
     failure: Failure | None = None
+
+    @property
+    def flagged(self) -> bool:
+        """``True`` when this finding needs attention (``triage`` in ``("fix", "review")``).
+
+        Falls back to :attr:`is_issue` on payloads from older servers that omit ``triage``.
+        """
+        if self.triage is not None:
+            return self.triage in ("fix", "review")
+        return bool(self.is_issue)
 
 
 ReviewFinding = Finding
@@ -3019,18 +3034,45 @@ class RunProgress(_Lax):
     total: int | None = None
 
 
+class TriageCounts(_Lax):
+    """Counts of findings per server triage bucket on :class:`Stats`."""
+
+    _null_int = field_validator("fix", "review", "ok", "not_checked", mode="before")(_none_to_int)
+
+    fix: int = 0
+    review: int = 0
+    ok: int = 0
+    not_checked: int = 0
+
+
 class Stats(_Lax):
     """Unified run counts on ``ReviewFull``, ``ReviewIssues``, ``ReviewListItem``,
     and ``Check``.
+
+    ``triage`` breaks down findings by server action bucket (``fix``, ``review``,
+    ``ok``, ``not_checked``), and ``completed`` counts finished checks.
+    ``checked`` and ``issues`` are deprecated in favor of ``completed`` and
+    ``triage``.
 
     ``sources`` and ``domains`` count the web sources and distinct domains
     consulted across the run; either may be ``None`` when unavailable or
     omitted (for example under zero-retention policies).
     """
 
-    _null_int = field_validator("checked", "issues", "failed", "unchecked", mode="before")(_none_to_int)
+    _null_int = field_validator("completed", "checked", "issues", "failed", "unchecked", mode="before")(_none_to_int)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_completed(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "completed" not in data and "checked" in data:
+            return {**data, "completed": data["checked"]}
+        return data
+
+    triage: TriageCounts | None = None
+    completed: int = 0
+    #: **Deprecated** in favor of :attr:`completed`.
     checked: int = 0
+    #: **Deprecated** in favor of :attr:`triage`.
     issues: int = 0
     failed: int = 0
     unchecked: int = 0
@@ -3059,9 +3101,20 @@ class Check(Result):
 
     _null_warnings = field_validator("warnings", mode="before")(_none_to_list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_result(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "result" not in data and "outcome" in data:
+            return {**data, "result": data["outcome"]}
+        return data
+
     check_id: str = ""
     verifier: str = "fact"
     status: str = "queued"
+    #: Five-value run result once terminal: ``"clean"``, ``"needs_review"``,
+    #: ``"issues_found"``, ``"incomplete"``, or ``"unchecked"``.
+    result: str | None = None
+    #: **Deprecated** in favor of :attr:`result`.
     outcome: str | None = None
     created_at: str = ""
     completed_at: str | None = None
@@ -3164,7 +3217,18 @@ class Citecheck(Result):
 
     citecheck_id: str = ""
     status: str = ""
+    #: Five-value run result once terminal.
+    result: str | None = None
+    #: **Deprecated** in favor of :attr:`result`.
     outcome: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_result(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "result" not in data and "outcome" in data:
+            return {**data, "result": data["outcome"]}
+        return data
+
     created_at: str = ""
     completed_at: str | None = None
     poll_after_seconds: int | None = None
@@ -3181,7 +3245,19 @@ class Citecheck(Result):
 class _ReviewHeader(_Lax):
     review_id: str = ""
     status: str = ""
+    #: Five-value run result once terminal: ``"clean"``, ``"needs_review"``,
+    #: ``"issues_found"``, ``"incomplete"``, or ``"unchecked"``.
+    result: str | None = None
+    #: **Deprecated** in favor of :attr:`result`.
     outcome: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_result(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "result" not in data and "outcome" in data:
+            return {**data, "result": data["outcome"]}
+        return data
+
     created_at: str = ""
     completed_at: str | None = None
     language: str = "en"
@@ -3324,6 +3400,7 @@ __all__ = [
     "FileInput",
     "Finding",
     "FindingStatus",
+    "FindingTriage",
     "FindingVerdict",
     "MoreClaimLocation",
     "Position",
@@ -3360,6 +3437,7 @@ __all__ = [
     "ReviewVerification",
     "ReviewVerificationCounts",
     "RunProgress",
+    "RunResult",
     "RunWarning",
     "Source",
     "Stats",
@@ -3372,6 +3450,7 @@ __all__ = [
     "TaskAcceptedResult",
     "TaskStatus",
     "TraceSource",
+    "TriageCounts",
     "UncheckedItem",
     "Usage",
     "UsageCapacity",

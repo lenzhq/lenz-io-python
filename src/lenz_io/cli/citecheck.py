@@ -39,7 +39,7 @@ from .errors import CLIError
 from .render import Output
 from .review import _OUTCOME_LABEL, EXIT_OTHER, _count, more_found_line, render_citations
 
-_EXIT_BY_OUTCOME = {"clean": 0, "issues_found": 1}
+_EXIT_BY_OUTCOME = {"clean": 0, "needs_review": 0, "issues_found": 1}
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 URL_INPUT_HINT = "Send the page's text, with its links, to check the sources it cites."
 
@@ -126,8 +126,8 @@ def citecheck(
 
 
 def exit_code_for_citecheck(check: Citecheck) -> int:
-    """0 clean, 1 issues_found, 2 for every other outcome (or none)."""
-    return _EXIT_BY_OUTCOME.get(check.outcome or "", EXIT_OTHER)
+    """0 clean/needs_review, 1 issues_found, 2 for every other result/outcome (or none)."""
+    return _EXIT_BY_OUTCOME.get(check.result or check.outcome or "", EXIT_OTHER)
 
 
 def _read_draft(arg: str | None) -> str:
@@ -241,7 +241,8 @@ def render_progress(check: Citecheck | None) -> Any:
 def render_citecheck(out: Output, check: Citecheck) -> None:
     """The final result on stdout: one line with the outcome, then the count,
     the key numbers, each source issue, and what was found but not checked."""
-    outcome = _OUTCOME_LABEL.get(check.outcome or "", escape(check.outcome or check.status or "?"))
+    run_result = check.result or check.outcome or ""
+    outcome = _OUTCOME_LABEL.get(run_result, escape(run_result or check.status or "?"))
     out.console.print(
         f"Citation check {escape(check.citecheck_id)}: {outcome} — {_count(check.credits.charged, 'check')} charged"
     )
