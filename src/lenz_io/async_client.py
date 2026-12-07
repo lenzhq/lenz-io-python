@@ -916,15 +916,15 @@ class AsyncLenz:
         carries the same code as ``failure.code``; ``hint`` and
         ``identified_claims`` keep their original meaning.)
 
-        A "No Public Record" row is a completed quick check: it has a
+        A "No Public Record" row is a completed assessment: it has a
         ``confidence`` of ``"medium"`` or ``"low"`` (never ``"high"``), no
-        score and no ``suggested_rewrite``. A quick check whose reviewers did
+        score and no ``suggested_rewrite``. An assessment whose reviewers did
         not reach an answer is a failed row instead: not charged,
         ``upstream_unavailable`` and retryable.
 
         Use ``confidence`` to decide when to escalate: ``"low"`` rows are
-        worth re-running through ``verify_batch_and_wait`` for the deep
-        multi-model pipeline with citations.
+        worth re-running through ``verify_batch_and_wait`` for the full
+        multi-model verification pipeline with sources.
 
         ``language`` (optional, default ``""``): set to any of the 39 supported
         codes (e.g. ``'es' / 'de' / 'fr' / 'it' / 'pt' / 'nl'``) to receive
@@ -940,7 +940,7 @@ class AsyncLenz:
         row: the claim with its wrong part corrected, for a claim the check
         found ``"False"`` or ``"Mostly False"`` with high confidence (``None``
         otherwise, or when there is no correction to write). Both forms, per
-        row, at no extra check. It is written from the quick check's reasoning
+        row, at no extra check. It is written from the assessment's reasoning
         and is not itself verified: review it, or run it through ``verify``,
         before using it. ``False`` sends nothing.
 
@@ -1093,7 +1093,7 @@ class AsyncLenz:
 
         Raises :class:`LenzNotFoundError` (404) for an unknown task, another
         account's, or a task started on the website. A task that is a
-        review's deep check raises :class:`LenzError` with
+        review's verification raises :class:`LenzError` with
         ``code == "use_review_cancel"`` (409): cancel the review with
         :meth:`cancel_review`, which stops everything in it. A server error or
         a dropped connection is retried, as for every call that is safe to
@@ -1635,7 +1635,7 @@ class AsyncLenz:
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ReviewFull:
         """Stop a review (``POST /reviews/{review_id}/cancel``), including the
-        deep checks it started. Returns the review as it stands afterwards, the
+        verifications it started. Returns the review as it stands afterwards, the
         full view: ``status`` is ``"cancelled"``.
 
         A review that had already ended is returned unchanged (``completed`` or
@@ -1711,8 +1711,8 @@ class AsyncLenz:
         Returns the completed ``ReviewFull``: read ``outcome``, then
         ``issues``. Polls on the review's own ``poll_after_seconds`` (never
         faster than every 5 s). ``on_update(review)`` is called on every poll
-        whose body changed, so you can show the quick verdicts as soon as they
-        are in and each deep check as it lands; without it the helper is
+        whose body changed, so you can show initial verdicts as soon as they
+        are in and each escalated verification as it lands; without it the helper is
         silent.
 
         Raises :class:`ReviewFailed` when the review ends ``failed`` (its

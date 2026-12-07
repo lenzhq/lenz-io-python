@@ -6,6 +6,10 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Aligned CLI progress/status/failure labels (`lenz review`, `lenz assess`) and public client/model docstrings and README with canonical check, assessment, and verification terminology (replacing `quick check` / `deep check`).
+
 ## [4.3.0] - 2026-12-06
 
 ### Added

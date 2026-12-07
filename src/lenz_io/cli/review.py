@@ -1,9 +1,9 @@
-"""``lenz review`` — review a whole draft in one call: every claim gets a quick
-verdict, the ones that look wrong or uncertain get a deep check, and the issues
-come back with suggested rewrites.
+"""``lenz review`` — review a whole draft in one call: every claim gets an
+initial check, the ones that look wrong or uncertain escalate to full source
+verification, and the issues come back with suggested rewrites.
 
-Progress is shown by default on a terminal: the quick verdicts print as soon as
-they are in, and each row is rewritten when its deep check lands. The final
+Progress is shown by default on a terminal: initial verdicts print as soon as
+they are in, and each row is rewritten when its verification lands. The final
 result goes to stdout; ``--json`` (or a non-terminal stdout) prints the review
 body instead.
 
@@ -93,10 +93,13 @@ def review(
         metavar="N",
         min=0,
         max=100,
-        help="Quick-check at most N claims (0-100, default 30; 0 = no claim, e.g. with --max-citations).",
+        help="Assess at most N claims (0-100, default 30; 0 = no claim, e.g. with --max-citations).",
     ),
     max_verifications: int = typer.Option(
-        None, "--max-verifications", metavar="N", help="Deep-check at most N claims (default 5; 0 = quick checks only)."
+        None,
+        "--max-verifications",
+        metavar="N",
+        help="Verify at most N claims against sources (default 5; 0 = initial checks only).",
     ),
     depth: str | None = typer.Option(
         None,
@@ -463,17 +466,17 @@ def _progress_cell(c: ReviewClaim) -> Any:
 
     a, v = c.assessment, c.verification
     if a.status in ("pending", "running", ""):
-        return Spinner("dots", text=Text("quick check…", style="dim"))
+        return Spinner("dots", text=Text("checking…", style="dim"))
     if a.status == "failed":
-        return Text("quick check failed", style="red")
+        return Text("check failed", style="red")
     quick = Text.from_markup(_verdict_text(a.verdict, a.confidence))
     if v is None:
         return quick
     if v.status == "processing":
-        return Spinner("dots", text=quick + Text("  deep check…", style="dim"))
+        return Spinner("dots", text=quick + Text("  researching…", style="dim"))
     if v.status == "failed":
-        return quick + Text("  deep check failed", style="red")
-    return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  deep", style="dim")
+        return quick + Text("  verification failed", style="red")
+    return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  verified", style="dim")
 
 
 _TERMINAL_REVIEW_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -563,7 +566,7 @@ def _summary_line(review: ReviewFull) -> str:
         ]
         parts = [f"{_count(selected, 'claim')}: " + ", ".join(b for b in buckets if b)]
     if s.verifications and s.verifications.planned:
-        parts.append(f"{s.verifications.completed} of {s.verifications.planned} deep-checked")
+        parts.append(f"{s.verifications.completed} of {s.verifications.planned} verified")
     if review.stats is not None and review.stats.sources is not None and review.stats.sources > 0:
         parts.append(_count(review.stats.sources, "source"))
         if review.stats.domains is not None and review.stats.domains > 0:
@@ -607,25 +610,25 @@ def _position_suffix(c: ReviewClaim) -> str:
     return f" [dim]· at {first.start}-{first.end}[/dim]"
 
 
-#: Why a claim got no deep check, in words (the server's ``disposition``).
-#: ``planned`` (it got one) and an empty value say nothing; a disposition added
-#: later reads as the plain line, never as its code.
+#: Why a claim was not verified against sources, in words (the server's
+#: ``disposition``). ``planned`` (it was) and an empty value say nothing; a
+#: disposition added later reads as the plain line, never as its code.
 _NOT_DEEP_CHECKED = {
-    "cap": "Not deep-checked: the review's limit on deep checks was reached.",
-    "credits": "Not deep-checked: there were not enough checks left.",
-    "account_cap": "Not deep-checked: the account's limit on running deep checks was reached.",
+    "cap": "Not verified: the review's limit on verifications was reached.",
+    "credits": "Not verified: there were not enough checks left.",
+    "account_cap": "Not verified: the account's limit on running verifications was reached.",
 }
 
 
 def _not_deep_checked(disposition: str | None, *, only_when_matched: bool = False) -> str | None:
-    """The line for a claim that got no deep check, or ``None``. A claim no rule
-    selected (``not_selected``) is a line only where it is an issue (the
-    issues view); a full row already shows its quick verdict alone."""
+    """The line for a claim that got no full verification, or ``None``. A claim no
+    rule selected (``not_selected``) is a line only where it is an issue (the
+    issues view); a full row already shows its initial verdict alone."""
     if not disposition or disposition == "planned":
         return None
     if disposition in _NOT_DEEP_CHECKED:
         return _NOT_DEEP_CHECKED[disposition]
-    return None if only_when_matched else "Not deep-checked."
+    return None if only_when_matched else "Not verified."
 
 
 #: What a failed check says when the server gave no sentence of its own.
@@ -641,17 +644,17 @@ def _failure_words(failure: Any, default: str = _COULD_NOT_CHECK) -> str:
 
 
 #: The stage a failed row names, in the words the rest of the output uses.
-_STAGE_WORDS = {"assessment": "Quick check", "verification": "Deep check"}
+_STAGE_WORDS = {"assessment": "Check", "verification": "Verification"}
 
 
 def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
     out.console.print(f"[bold]\\[{c.index + 1}/{n}][/bold] {escape(c.claim or '')}{_position_suffix(c)}")
     a, v = c.assessment, c.verification
     if a.status == "failed":
-        out.console.print(f"  [red]Quick check failed:[/red] {escape(_failure_words(a.failure))}")
+        out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(a.failure))}")
         return
     if v is not None and v.status == "completed":
-        out.console.print(f"  {_verdict_text(v.verdict, v.confidence)} [dim]· deep check[/dim]")
+        out.console.print(f"  {_verdict_text(v.verdict, v.confidence)} [dim]· fact check[/dim]")
         if v.content_status != "available":
             out.console.print(f"  [dim]Its text has since been removed ({escape(v.verification_id or '')}).[/dim]")
         _print_text(out, v.key_finding)
@@ -660,11 +663,11 @@ def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
         if v.url:
             _print_link(out, v.url)
         return
-    out.console.print(f"  {_verdict_text(a.verdict, a.confidence)} [dim]· quick check[/dim]")
+    out.console.print(f"  {_verdict_text(a.verdict, a.confidence)} [dim]· fact check[/dim]")
     _print_text(out, a.rationale, style="dim")
     if v is not None and v.status == "failed":
-        sentence = _failure_words(v.failure, "The deep check failed.")
-        out.console.print(f"  [red]Deep check failed:[/red] {escape(sentence)}")
+        sentence = _failure_words(v.failure, "Verification failed.")
+        out.console.print(f"  [red]Verification failed:[/red] {escape(sentence)}")
     elif c.escalation is not None:
         words = _not_deep_checked(c.escalation.disposition, only_when_matched=True)
         if words:
@@ -673,8 +676,7 @@ def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
 
 def _render_issue(out: Output, i: Any, n: int) -> None:
     out.console.print(f"[bold]\\[{i.claim_index + 1}/{n}][/bold] {escape(i.claim or '')}")
-    kind = "deep check" if i.source == "verification" else "quick check"
-    out.console.print(f"  {_verdict_text(i.verdict, i.confidence)} [dim]· {kind}[/dim]")
+    out.console.print(f"  {_verdict_text(i.verdict, i.confidence)} [dim]· fact check[/dim]")
     if i.source == "verification":
         _print_text(out, i.key_finding)
     else:
@@ -682,7 +684,7 @@ def _render_issue(out: Output, i: Any, n: int) -> None:
     if i.suggested_rewrite:
         out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(i.suggested_rewrite)}")
     if i.failure is not None:
-        out.console.print(f"  [red]Deep check failed:[/red] {escape(_failure_words(i.failure))}")
+        out.console.print(f"  [red]Verification failed:[/red] {escape(_failure_words(i.failure))}")
     elif i.source != "verification" and i.escalation is not None:
         words = _not_deep_checked(i.escalation.disposition)
         if words:
@@ -693,8 +695,8 @@ def _render_issue(out: Output, i: Any, n: int) -> None:
 
 def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
     """The final result on stdout: a summary line, then one block per claim
-    (or per issue with ``--issues``): claim, verdict, the key finding (deep)
-    or the reviewers' note (quick), and the suggested rewrite."""
+    (or per issue with ``--issues``): claim, verdict, the key finding
+    (verification) or the reviewers' note (assessment), and the suggested rewrite."""
     out.console.print(_summary_line(review))
     if review.failure is not None:
         unreadable = review.failure.code == "page_unreadable"

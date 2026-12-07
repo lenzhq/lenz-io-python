@@ -341,9 +341,9 @@ def _has_debate_text(side: DebateSide) -> bool:
 
 
 def _render_audit(out: Output, a: Audit | None) -> None:
-    """The explainability block — panel assessments, adjudication, and the
-    pro/con debate transcript. Silent when the verification carries no audit,
-    and each part is left out when it is empty."""
+    """The explainability block — panel assessments, adjudication, and (on
+    historical records only) the pro/con debate transcript. Silent when the
+    verification carries no audit, and each part is left out when it is empty."""
     if a is None:
         return
     debate = [
@@ -361,6 +361,7 @@ def _render_audit(out: Output, a: Audit | None) -> None:
     if a.adjudication_summary:
         out.console.print(f"\n[bold]Panel Review[/bold]\n{a.adjudication_summary}")
     if debate:
+        # Historical verification records only; current verifications omit pro/con debate sides.
         out.console.print("\n[bold]Debate[/bold]")
         for side, label in debate:
             out.console.print(f"  [bold]{label}[/bold]  {side.argument}")
