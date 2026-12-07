@@ -360,7 +360,7 @@ class ReviewEvent(WebhookEvent):
     Deduplicate on ``event_id``: it is the same on every delivery attempt of
     one event, while ``attempt`` counts up. ``task_id`` identifies the
     delivery and cannot be polled on ``/verify/status``; the newer payload
-    shape leaves it out (it then reads ``review_id``). The deep checks a
+    shape leaves it out (it then reads ``review_id``). The verifications a
     review runs send no ``verification.*`` events of their own.
     """
 

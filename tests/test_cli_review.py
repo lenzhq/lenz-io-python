@@ -277,7 +277,7 @@ def test_full_render_lists_every_claim_with_its_final_verdict():
     text = _render("review_completed.json")
     assert text.startswith(
         "Review 442b6aa9: issues found — 4 claims: 2 issues, 2 true or mostly true"
-        " · 2 of 2 deep-checked · 14 checks charged\n"
+        " · 2 of 2 verified · 14 checks charged\n"
     )
     assert "[1/4] The EU AI Act entered into force in March 2024." in text
     assert "False (high) · fact check" in text
@@ -310,7 +310,7 @@ def test_issues_render_shows_quick_issues_and_failures():
     text = _render("review_incomplete.json", issues_only=True)
     assert "incomplete" in text
     assert "Mostly False (medium) · fact check" in text
-    assert "Not deep-checked: the review's limit on deep checks was reached." in text
+    assert "Not verified: the review's limit on verifications was reached." in text
     assert "Check failed: The quick check ran out of time" in text
     assert [text.count(f"[{n}/4]") for n in (1, 2, 3, 4)] == [1, 1, 1, 1]  # each row once
 
@@ -870,10 +870,10 @@ def test_a_review_of_an_unreadable_link_exits_two(draft):
 # ── plain words for what the server reports in codes ────────────────────────
 
 DISPOSITION_WORDS = {
-    "cap": "Not deep-checked: the review's limit on deep checks was reached.",
-    "credits": "Not deep-checked: there were not enough checks left.",
-    "account_cap": "Not deep-checked: the account's limit on running deep checks was reached.",
-    "not_selected": "Not deep-checked.",
+    "cap": "Not verified: the review's limit on verifications was reached.",
+    "credits": "Not verified: there were not enough checks left.",
+    "account_cap": "Not verified: the account's limit on running verifications was reached.",
+    "not_selected": "Not verified.",
 }
 
 
@@ -890,8 +890,8 @@ def _with_disposition(disposition: str) -> dict:
 def test_a_claim_not_deep_checked_says_why_in_words_never_a_code(disposition, issues_only):
     text = _render_body(_with_disposition(disposition), issues_only=issues_only)
     if disposition == "not_selected" and not issues_only:
-        # The full view shows a claim no rule selected by its quick verdict alone.
-        assert "Not deep-checked" not in text
+        # The full view shows a claim no rule selected by its initial verdict alone.
+        assert "Not verified" not in text
     else:
         assert DISPOSITION_WORDS[disposition] in text
     assert f"({disposition})" not in text
@@ -902,13 +902,13 @@ def test_an_unknown_or_empty_disposition_never_prints_a_code():
     body = _with_disposition("a_future_reason")
     text = _render_body(body, issues_only=True)
     assert "a_future_reason" not in text
-    assert "Not deep-checked." in text
+    assert "Not verified." in text
     assert "a_future_reason" not in _render_body(body)
     assert "()" not in _render_body(_with_disposition(""), issues_only=True)
 
 
 def test_a_planned_deep_check_prints_no_not_deep_checked_line():
-    assert "Not deep-checked" not in _render("review_completed.json", issues_only=True)
+    assert "Not verified" not in _render("review_completed.json", issues_only=True)
 
 
 def test_a_failed_quick_check_reads_the_same_in_both_views():
@@ -923,8 +923,7 @@ def test_a_failed_deep_check_in_the_failures_list_says_deep_check():
     body = _load("review_incomplete.json")
     body["failures"][0]["stage"] = "verification"
     text = _render_body(body, issues_only=True)
-    assert "Check failed:" in text
-    assert "Verification failed" not in text
+    assert "Verification failed:" in text
 
 
 def _failed_quick_row(failure: dict | None) -> dict:

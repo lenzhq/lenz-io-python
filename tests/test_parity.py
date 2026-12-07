@@ -164,6 +164,8 @@ def _checks_unit_rename(text: str) -> str:
     text = text.replace("Weighing both sides", "Working")
     text = text.replace(" · quick check", " · fact check")
     text = text.replace(" · deep check", " · fact check")
+    text = text.replace(" deep-checked", " verified")
+    text = text.replace("checks \ncharged", "checks charged")
     return text
 
 
@@ -200,18 +202,18 @@ def _domain_entities_render_gap(path: str, old: Any, new: Any) -> bool:
 
 _STAGE_RENAMES = {
     "Assessment failed:": "Check failed:",
-    "Verification failed:": "Check failed:",
     "Quick check failed:": "Check failed:",
-    "Deep check failed:": "Check failed:",
+    "Deep check failed:": "Verification failed:",
 }
 
 
 def _in_plain_words(text: str) -> str:
     """The CLI's lines about a check that failed or was not run, with the
     sentence set aside: it now prints the failure's own `detail` (else its
-    hint) where it printed a hint or a code, names the stage "Check"
-    in every view, and says why a claim got no deep check in words
-    instead of ``(cap)``. (``test_cli_review.py`` pins the new wording.)"""
+    hint) where it printed a hint or a code, names assessment failures "Check"
+    and escalated verification failures "Verification", and says why a claim
+    was not verified in words instead of ``(cap)``. (``test_cli_review.py``
+    pins the new wording.)"""
     lines = []
     for line in text.splitlines():
         stripped = line.lstrip()
@@ -219,10 +221,10 @@ def _in_plain_words(text: str) -> str:
             if stripped.startswith(old):
                 line = "  " + new + stripped[len(old) :]
                 break
-        if line.startswith("  Check failed:"):
+        if line.startswith(("  Check failed:", "  Verification failed:")):
             line = line.partition(":")[0] + ": ..."
-        elif line.startswith("  Not deep-checked"):
-            line = "  Not deep-checked ..."
+        elif line.startswith(("  Not deep-checked", "  Not verified")):
+            line = "  Not verified ..."
         lines.append(line)
     return "\n".join(lines)
 

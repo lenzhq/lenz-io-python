@@ -647,7 +647,7 @@ FailureClass = Literal[
 #: the API adds later still reads.
 VerdictLabel = Literal["True", "Mostly True", "Mixed", "Mostly False", "False"]
 
-#: A verdict as read on an assess row or a review's quick check: one of the
+#: A verdict as read on an assess row or a review's assessment: one of the
 #: five labels, ``"No Public Record"`` when the reviewers found no public record
 #: that would show the claim (a completed check with a confidence band, never
 #: ``"high"``, and no score), or ``"Error"`` on a failed row (deprecated there:
@@ -1315,8 +1315,8 @@ ExtractOut = ExtractedClaims
 
 #: The original shape's ``hint`` on an /assess verdict row that found other
 #: claims in its input, and its ``error`` on an input holding no claim.
-#: A completed quick check inside a review that found other claims: the one
-#: sentence 2.x put in ``hint`` (a failed quick check had none).
+#: A completed assessment inside a review that found other claims: the one
+#: sentence 2.x put in ``hint`` (a failed assessment had none).
 _REVIEW_COMPOUND_HINT = "This text holds more than one claim."
 _COMPOUND_HINT = "Assessed the main claim only. Send identified_claims as their own items to check the rest."
 _NO_CLAIM_ERROR = "No verifiable claim detected"
@@ -1376,7 +1376,7 @@ class AssessClaim(_Lax):
     rationale: str | None = None
     #: **Deprecated:** always null. Kept so code that reads it keeps working.
     dissent: str | None = None
-    # The pages the reviewers looked at while assessing the claim, as title
+    # The pages consulted while assessing the claim, as title
     # and link. ``[]`` when there is nothing to show, on a failed row, and on
     # a response replayed from before the API added the key. What they say
     # has not been checked: for sourced evidence, call ``verify``.
@@ -1385,8 +1385,8 @@ class AssessClaim(_Lax):
     # ``suggest_rewrite=True`` and the check found the claim "False" or
     # "Mostly False" with high confidence. ``None`` when not requested,
     # outside that, when there was no correction to write, and on a response
-    # replayed from before the API added the key. Written from the quick
-    # check's reasoning and not itself verified: review it, or run it through
+    # replayed from before the API added the key. Written from the assessment's
+    # reasoning and not itself verified: review it, or run it through
     # ``verify``, before using it.
     suggested_rewrite: str | None = None
     # Deprecated: use ``failure.code`` (``"no_checkable_claim"`` where this
@@ -2150,8 +2150,8 @@ class Usage(Result):
 
 # ── /review ──────────────────────────────────────────────────────────────
 #
-# ``POST /review`` reads a draft, gives every claim a quick verdict, sends the
-# ones that look wrong or uncertain through the deep check, and hands back the
+# ``POST /review`` reads a draft, gives every claim an initial assessment, sends the
+# ones that look wrong or uncertain through full verification, and hands back the
 # issues. ``GET /reviews/{review_id}`` answers one of two views over one
 # envelope: ``ReviewFull`` (every claim, ``claims``) and ``ReviewIssues``
 # (``?view=issues``, without ``claims``).
@@ -2267,8 +2267,8 @@ def _verification_failure(failure: Any) -> Any:
 
 
 def _deep_check_failure(data: Any) -> Any:
-    """A newer-shape ``failure`` block of a deep check inside a review: its
-    "nothing checkable" was ``not_a_claim`` (a quick check's and the review's
+    """A newer-shape ``failure`` block of a verification inside a review: its
+    "nothing checkable" was ``not_a_claim`` (an assessment's and the review's
     own, ``no_claim``, which ``FailureBlock`` reads by default)."""
     failure = data.get("failure") if isinstance(data, dict) else None
     if isinstance(failure, dict) and _is_newer(failure, "code"):
@@ -2277,16 +2277,16 @@ def _deep_check_failure(data: Any) -> Any:
 
 
 class EscalationPolicy(_Lax):
-    """Which quick-checked claims get a deep check, as the review RESOLVED it.
+    """Which assessed claims escalate to full verification, as the review RESOLVED it.
 
-    A claim is deep-checked when its quick verdict is in ``verdicts`` (by
+    A claim is escalated to verification when its initial verdict is in ``verdicts`` (by
     default ``False``, ``Mostly False``, ``Mixed`` and ``No Public Record``) OR
     its confidence band is in ``confidence``, within the review's
     ``max_checks`` budget (``max_verifications`` on legacy requests). When
     ``supplied_sources`` are provided, claims contradicted by
     a supplied source are also escalated (``matched_rules`` includes ``"verdict"``).
     ``max_assessments`` is how many of the draft's claims, most check-worthy
-    first, got a quick verdict.
+    first, got an initial assessment.
     """
 
     verdicts: list[str] = Field(default_factory=list)
@@ -2306,16 +2306,16 @@ class EscalationPolicy(_Lax):
 
 
 class Escalation(_Lax):
-    """Why a claim was, or was not, deep-checked.
+    """Why a claim did, or did not, escalate to full verification.
 
-    ``matched_rules`` lists the rules the quick check matched (``verdict``,
+    ``matched_rules`` lists the rules the assessment matched (``verdict``,
     ``confidence``, both, or neither); when ``supplied_sources`` are provided,
     claims contradicted by a supplied source also include ``"verdict"``.
     ``disposition`` says what happened:
-    ``planned`` (deep-checked), ``not_selected`` (no rule matched), ``cap``
+    ``planned`` (full verification was planned), ``not_selected`` (no rule matched), ``cap``
     (matched, but ``max_verifications`` was reached), ``credits`` (matched,
     but the balance ran out) or ``account_cap`` (matched, but the account's
-    allowance of concurrent deep checks was reached). To deep-check the
+    allowance of concurrent verifications was reached). To verify the
     ``cap`` rows yourself, send their claims to ``verify_batch_and_wait``.
     """
 
@@ -2420,14 +2420,14 @@ class ReviewSummary(_Lax):
 class ReviewCredits(_Lax):
     """``charged`` is the net checks the review cost the account (wire key
     stays ``credits``), its citation checks included. It is final once no
-    deep check or citation check is running: read it at ``completed``."""
+    verification or citation check is running: read it at ``completed``."""
 
     charged: int = 0
 
 
 class ReviewResult(_Lax):
-    """The one answer to read for a claim: the deep check's verdict when it
-    completed, else the quick check's. ``source`` says which
+    """The one answer to read for a claim: the verification's verdict when it
+    completed, else the assessment's. ``source`` says which
     (``assessment`` or ``verification``)."""
 
     verdict: str = ""
@@ -2437,7 +2437,7 @@ class ReviewResult(_Lax):
 
 
 class ReviewAssessment(_Lax):
-    """A claim's quick check. ``status``: ``pending`` | ``running`` |
+    """A claim's initial assessment. ``status``: ``pending`` | ``running`` |
     ``completed`` | ``failed``. On ``completed`` the fields mean what they
     mean on an ``/assess`` row, ``verdict`` ``"No Public Record"`` included
     (no score, a ``confidence`` of ``"medium"`` or ``"low"``, and a
@@ -2451,7 +2451,7 @@ class ReviewAssessment(_Lax):
     rationale: str | None = None
     #: **Deprecated:** always null. Kept so code that reads it keeps working.
     dissent: str | None = None
-    #: The pages the quick check's reviewers looked at, as title and link,
+    #: The pages consulted for the assessment, as title and link,
     #: as on an ``/assess`` row (:attr:`AssessClaim.searched_pages`). ``[]``
     #: when there is nothing to show, and from servers that predate the field.
     searched_pages: list[SearchedPage] = Field(default_factory=list)
@@ -2461,10 +2461,10 @@ class ReviewAssessment(_Lax):
     error_code: str | None = Field(default=None, json_schema_extra={"deprecated": True})
     #: **Deprecated**, use :attr:`more_claims`.
     identified_claims: list[str] = Field(default_factory=list, json_schema_extra={"deprecated": True})
-    #: **Deprecated**, use ``failure.hint`` (on a failed quick check).
+    #: **Deprecated**, use ``failure.hint`` (on a failed assessment).
     hint: str | None = Field(default=None, json_schema_extra={"deprecated": True})
     #: With ``suggest_edits=True``: the claim with its wrong part corrected,
-    #: from the quick check's reasoning, when it found the claim "False" or
+    #: from the assessment's reasoning, when it found the claim "False" or
     #: "Mostly False" with high confidence. ``None`` otherwise, and from
     #: servers that predate the field. Not itself verified: review it, or
     #: run it through ``verify``, before using it.
@@ -2497,7 +2497,7 @@ class ReviewAssessment(_Lax):
 
 
 class ReviewVerification(_Lax):
-    """A claim's deep check. ``status``: ``processing`` | ``completed`` |
+    """A claim's full verification. ``status``: ``processing`` | ``completed`` |
     ``failed``; while ``processing`` only ``status``, ``content_status`` and
     the ids are set. ``content_status`` is ``purged`` once the verification
     was deleted or removed by its account's retention period: the verdict and
@@ -2570,8 +2570,8 @@ class SuggestedEdit(_Lax):
 
 class SuggestedEdits(_Lax):
     """The smallest edits to the draft that make it say what the claim's
-    ``suggested_rewrite`` says (the deep check's, or the quick check's on a
-    claim that stayed on the quick verdict), in the draft's own language
+    ``suggested_rewrite`` says (the verification's, or the assessment's on a
+    claim that stayed on its initial verdict), in the draft's own language
     (``review(..., suggest_edits=True)``).
 
     ``status`` is ``"pending"`` while they are computed (``edits`` is
@@ -2587,9 +2587,9 @@ class SuggestedEdits(_Lax):
 class ReviewClaim(_Lax):
     """One claim of the draft, in the order the draft's claims were read.
 
-    ``result`` is ``None`` until the quick check completes, and on a failed
+    ``result`` is ``None`` until the assessment completes, and on a failed
     one. ``escalation`` is ``None`` until then too. ``verification`` is set
-    once a deep check was planned for the claim.
+    once full verification was planned for the claim.
 
     ``positions`` lists every place the draft makes the claim, in text
     order, at most 10 (see ``Position``). ``start`` / ``end`` index the
@@ -2610,7 +2610,7 @@ class ReviewClaim(_Lax):
     verification: ReviewVerification | None = None
     #: The claim's suggested edits to the draft (``review(...,
     #: suggest_edits=True)``). ``None`` when not asked, when the claim got no
-    #: suggested rewrite from a completed deep check or its quick check, when its passage is not in a
+    #: suggested rewrite from a completed verification or its assessment, when its passage is not in a
     #: supported language or could not be placed, once a zero-retention draft
     #: is gone, and from servers that predate the field.
     suggested_edits: SuggestedEdits | None = None
@@ -2618,16 +2618,16 @@ class ReviewClaim(_Lax):
 
 class ReviewIssue(_Lax):
     """A claim whose final verdict is ``False``, ``Mostly False`` or ``Mixed``,
-    or whose deep check found ``No Public Record`` (``verdict`` reads that
+    or whose verification or assessment found ``No Public Record`` (``verdict`` reads that
     label, ``lenz_score`` is absent and there is no suggested edit; the review
     reads ``issues_found``, not ``incomplete``).
 
-    ``source`` says which check the verdict comes from: ``verification`` (a
-    deep check, with ``verification_id``, ``url`` and ``key_finding``) or
-    ``assessment`` (the quick check only; ``escalation`` says why it was not
-    deep-checked, and ``rationale`` is the reviewers' note).
-    ``verified_claim`` is the deep check's wording of the claim when it
-    differs from ``claim``. ``failure`` is set when the claim's deep check
+    ``source`` says which check the verdict comes from: ``verification`` (full
+    verification, with ``verification_id``, ``url`` and ``key_finding``) or
+    ``assessment`` (the initial assessment only; ``escalation`` says why it was not
+    escalated, and ``rationale`` is the reviewers' note).
+    ``verified_claim`` is the verification's wording of the claim when it
+    differs from ``claim``. ``failure`` is set when the claim's verification
     failed.
     """
 
@@ -2644,9 +2644,9 @@ class ReviewIssue(_Lax):
     escalation: Escalation | None = None
     key_finding: str | None = None
     rationale: str | None = None
-    #: The claim rewritten so the findings support it: the deep check's when
+    #: The claim rewritten so the findings support it: the verification's when
     #: the claim has one, otherwise, when the review asked for suggested
-    #: edits, the quick check's (for a claim found "False" or "Mostly False"
+    #: edits, the assessment's (for a claim found "False" or "Mostly False"
     #: with high confidence); ``source`` says which check it came from.
     #: ``None`` when neither suggested one. It is a suggestion and has not
     #: been verified itself: review it, or run it through ``verify``, before
@@ -2661,7 +2661,7 @@ class ReviewIssue(_Lax):
     def _read_newer_shape(cls, data: Any, info: ValidationInfo) -> Any:
         if not _legacy(info):
             return cls._as_sent(data)
-        # An issue's failure is its deep check's.
+        # An issue's failure is its verification's.
         return _deep_check_failure(data)
 
 
@@ -3208,7 +3208,7 @@ class ReviewEnvelope(_ReviewHeader):
     On a review that asked for the citation check, a citation issue makes
     ``outcome`` ``issues_found`` too (``issues`` may then be empty: the rows
     are in ``citation_issues``), and a failed citation check makes it
-    ``incomplete``. ``status`` reads ``verifying`` while deep checks or
+    ``incomplete``. ``status`` reads ``verifying`` while verifications or
     citation checks are running.
 
     ``issues`` and ``failures`` can change until ``completed``.

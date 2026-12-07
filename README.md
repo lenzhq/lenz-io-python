@@ -605,7 +605,7 @@ for row in client.assess(claims=claims).claims:
         print("No public record found that would show:", row.claim)
 ```
 
-In a review, a final assessment `No Public Record` is an issue
+In a review, an assessment that ends `No Public Record` is an issue
 (`is_issue` is true, the review reads `issues_found`), and the default
 `verdicts` that escalate to full verification include it (`policy.verdicts` lists them). An
 assessment whose reviewers did not reach an answer is not a
