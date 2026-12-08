@@ -7,15 +7,14 @@ they are in, and each row is rewritten when its verification lands. The final
 result goes to stdout; ``--json`` (or a non-terminal stdout) prints the review
 body instead.
 
-The exit code is the review's ``outcome``, so a CI step can gate on it and
+The exit code is the review's ``result``, so a CI step can gate on it and
 never read an outage as a clean draft::
 
-    0  clean          every selected claim checked, no issue
-    1  issues_found   at least one claim is False, Mostly False or Mixed (or
-                      has No Public Record), or a source does not say what
-                      the draft says it does
-    2  anything else  incomplete, unchecked, failed, timed out, or an error
-                      (a bad key, no checks left, a bad flag)
+    0  clean          every selected check completed with no issue
+    1  issues /       ``issues_found`` or ``needs_review`` — at least one
+       needs review   finding needs attention before publishing
+    2  anything else  ``incomplete``, ``unchecked``, failed, timed out, or an
+                      error (a bad key, no checks left, a bad flag)
 
 The draft's first 20 sources (its links and DOIs; in a file, keep links as
 markdown links) are checked too, at 1 check per checked citation: their
@@ -41,7 +40,7 @@ from rich.markup import escape
 
 from lenz_io import Lenz
 from lenz_io.errors import LenzError, ReviewFailed, ReviewTimeout
-from lenz_io.models import Citecheck, ReviewCitationIssue, ReviewClaim, ReviewFull, ReviewIssues, RunProgress
+from lenz_io.models import Finding, ReviewFull, ReviewIssues, RunProgress
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
@@ -56,11 +55,15 @@ _PASTE_THE_TEXT = "Paste the page's text instead."
 EXIT_CLEAN = 0
 EXIT_ISSUES = 1
 EXIT_OTHER = 2
-_EXIT_BY_OUTCOME = {"clean": EXIT_CLEAN, "needs_review": EXIT_CLEAN, "issues_found": EXIT_ISSUES}
+_EXIT_BY_RESULT = {
+    "clean": EXIT_CLEAN,
+    "needs_review": EXIT_ISSUES,
+    "issues_found": EXIT_ISSUES,
+}
 
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
-_OUTCOME_LABEL = {
+_RESULT_LABEL = {
     "clean": "[green]clean[/green]",
     "needs_review": "[yellow]needs review[/yellow]",
     "issues_found": "[red]issues found[/red]",
@@ -326,8 +329,8 @@ def opening_line(max_assessments: int | None, max_citations: int) -> str:
 
 
 def exit_code_for_review(review: ReviewFull) -> int:
-    """0 clean/needs_review, 1 issues_found, 2 for every other result/outcome (or none)."""
-    return _EXIT_BY_OUTCOME.get(review.result or review.outcome or "", EXIT_OTHER)
+    """0 clean, 1 issues_found/needs_review, 2 for every other result (or none)."""
+    return _EXIT_BY_RESULT.get(review.result or "", EXIT_OTHER)
 
 
 _BINARY_DOCUMENT_EXTENSIONS: tuple[str, ...] = (
@@ -461,23 +464,13 @@ def _verdict_text(verdict: str | None, confidence: str | None) -> str:
     return f"[bold {color}]{escape(verdict or '?')}[/bold {color}]{conf}"
 
 
-def _progress_cell(c: ReviewClaim) -> Any:
-    from rich.spinner import Spinner
+def _finding_progress_cell(f: Finding) -> Any:
     from rich.text import Text
 
-    a, v = c.assessment, c.verification
-    if a.status in ("pending", "running", ""):
-        return Spinner("dots", text=Text("checking…", style="dim"))
-    if a.status == "failed":
+    if f.status == "failed":
         return Text("check failed", style="red")
-    quick = Text.from_markup(_verdict_text(a.verdict, a.confidence))
-    if v is None:
-        return quick
-    if v.status == "processing":
-        return Spinner("dots", text=quick + Text("  researching…", style="dim"))
-    if v.status == "failed":
-        return quick + Text("  verification failed", style="red")
-    return Text.from_markup(_verdict_text(v.verdict, v.confidence)) + Text("  verified", style="dim")
+    vlabel = _VERIFIER_LABEL.get(f.verifier, f.verifier)
+    return Text.from_markup(_verdict_text(f.verdict, f.confidence)) + Text(f"  {vlabel}", style="dim")
 
 
 _TERMINAL_REVIEW_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -493,7 +486,7 @@ def _format_run_progress(progress: RunProgress) -> str:
 
 
 def render_progress(review: ReviewFull | None) -> Any:
-    """The live stderr view: one row per claim, each rewritten as it moves."""
+    """The live stderr view: one row per finding, plus the server's progress label."""
     from rich.console import Group
     from rich.spinner import Spinner
     from rich.table import Table
@@ -504,31 +497,18 @@ def render_progress(review: ReviewFull | None) -> Any:
         if review is not None and review.progress is not None and review.status not in _TERMINAL_REVIEW_STATUSES
         else ""
     )
-    if review is None or (not review.claims and not review.summary.citations_selected):
+    if review is None or not review.findings:
         return Spinner("dots", text=Text(progress_label or "Reading the draft…", style="dim"))
     table = Table.grid(padding=(0, 2))
     table.add_column(justify="right", style="dim")
     table.add_column(min_width=26)
     table.add_column()
-    n = len(review.claims)
-    for c in review.claims:
-        table.add_row(f"[{c.index + 1}/{n}]", _progress_cell(c), Text(_truncate(c.claim or "")))
-    progress = _citation_progress(review)
-    if progress:
-        table.add_row("", Text(progress, style="dim"), Text(""))
+    total = max(len(review.findings), max(f.index for f in review.findings) + 1)
+    for f in review.findings:
+        table.add_row(f"[{f.index + 1}/{total}]", _finding_progress_cell(f), Text(_truncate(f.statement or "")))
     if progress_label:
         return Group(Spinner("dots", text=Text(progress_label, style="dim")), table)
     return table
-
-
-def _citation_progress(review: ReviewFull) -> str:
-    """ "7 of 10 sources checked" while the citation checks run."""
-    s = review.summary
-    if not review.policy.max_citations or not s.citations_selected:
-        return ""
-    counts = s.citation_checks
-    done = (counts.checked + counts.unchecked + counts.failed) if counts is not None else 0
-    return f"{done} of {s.citations_selected} {'source' if s.citations_selected == 1 else 'sources'} checked"
 
 
 def _count(n: int, one: str, many: str | None = None) -> str:
@@ -536,57 +516,51 @@ def _count(n: int, one: str, many: str | None = None) -> str:
 
 
 def _summary_line(review: ReviewFull) -> str:
-    """One line: the outcome, then where every claim landed. The issue set is
-    the server's (False, Mostly False, Mixed, No Public Record), so a claim is
-    an issue, true or mostly true, failed, or not checked: four buckets say it
-    all."""
-    s = review.summary
-    selected = s.claims_selected or 0
-    if not selected:
-        st = review.stats
-        if st is not None and st.triage is not None:
-            t = st.triage
-            stat_buckets = [
-                f"{st.completed} completed" if st.completed else "",
-                _count(t.fix, "issue") if t.fix else "",
-                f"{t.review} closer look" if t.review else "",
-                f"{st.failed} failed" if st.failed else "",
-                f"{st.unchecked} unchecked" if st.unchecked else "",
-            ]
-            joined = ", ".join(b for b in stat_buckets if b)
-            parts = [joined] if joined else ["no claims checked"]
-        elif st is not None and (st.checked or st.issues or st.failed or st.unchecked):
-            stat_buckets = [
-                f"{st.checked} checked" if st.checked else "",
-                _count(st.issues, "issue") if st.issues else "",
-                f"{st.failed} failed" if st.failed else "",
-                f"{st.unchecked} unchecked" if st.unchecked else "",
-            ]
-            parts = [", ".join(b for b in stat_buckets if b)]
-        else:
-            parts = ["no claims checked"]
-    else:
-        issues = len(review.issues)
-        fine = sum(1 for c in review.claims if c.result is not None and not c.result.is_issue)
-        failed = len(review.failures)
-        unchecked = max(0, selected - issues - fine - failed)
-        buckets = [
-            _count(issues, "issue") if issues else "",
-            f"{fine} true or mostly true" if fine else "",
-            f"{failed} failed" if failed else "",
-            f"{unchecked} not checked" if unchecked else "",
+    """One line: the result, then counts from ``stats`` (or ``findings``), sources/domains, and checks charged."""
+    st = review.stats
+    parts: list[str] = []
+    if st is not None and st.triage is not None:
+        t = st.triage
+        stat_buckets = [
+            f"{st.completed} completed" if st.completed else "",
+            _count(t.fix, "issue") if t.fix else "",
+            f"{t.review} closer look" if t.review else "",
+            f"{st.failed} failed" if st.failed else "",
+            f"{st.unchecked} unchecked" if st.unchecked else "",
         ]
-        parts = [f"{_count(selected, 'claim')}: " + ", ".join(b for b in buckets if b)]
-    if s.verifications and s.verifications.planned:
-        parts.append(f"{s.verifications.completed} of {s.verifications.planned} verified")
-    if review.stats is not None and review.stats.sources is not None and review.stats.sources > 0:
-        parts.append(_count(review.stats.sources, "source"))
-        if review.stats.domains is not None and review.stats.domains > 0:
-            parts.append(_count(review.stats.domains, "domain"))
+        joined = ", ".join(b for b in stat_buckets if b)
+        parts.append(joined if joined else "no claims checked")
+    elif st is not None and (st.completed or st.failed or st.unchecked):
+        stat_buckets = [
+            f"{st.completed} completed" if st.completed else "",
+            f"{st.failed} failed" if st.failed else "",
+            f"{st.unchecked} unchecked" if st.unchecked else "",
+        ]
+        parts.append(", ".join(b for b in stat_buckets if b))
+    elif review.findings:
+        completed = sum(1 for f in review.findings if f.status == "completed")
+        fix = sum(1 for f in review.findings if f.triage == "fix" or (f.triage is None and f.flagged))
+        closer = sum(1 for f in review.findings if f.triage == "review")
+        failed = sum(1 for f in review.findings if f.status == "failed")
+        stat_buckets = [
+            f"{completed} completed" if completed else "",
+            _count(fix, "issue") if fix else "",
+            f"{closer} closer look" if closer else "",
+            f"{failed} failed" if failed else "",
+        ]
+        joined = ", ".join(b for b in stat_buckets if b)
+        parts.append(joined if joined else "no claims checked")
+    else:
+        parts.append("no claims checked")
+
+    if st is not None and st.sources is not None and st.sources > 0:
+        parts.append(_count(st.sources, "source"))
+        if st.domains is not None and st.domains > 0:
+            parts.append(_count(st.domains, "domain"))
     parts.append(f"{_count(review.credits.charged, 'check')} charged")
-    run_result = review.result or review.outcome or ""
-    outcome = _OUTCOME_LABEL.get(run_result, escape(run_result or review.status or "?"))
-    return f"Review {escape(review.review_id)}: {outcome} — " + " · ".join(parts)
+    run_result = review.result or ""
+    label = _RESULT_LABEL.get(run_result, escape(run_result or review.status or "?"))
+    return f"Review {escape(review.review_id)}: {label} — " + " · ".join(parts)
 
 
 def _print_text(out: Output, text: str | None, *, style: str = "") -> None:
@@ -613,35 +587,14 @@ def _print_link(out: Output, url: str) -> None:
     out.console.print(Text("  " + url, style="blue"), soft_wrap=True)
 
 
-def _position_suffix(c: ReviewClaim) -> str:
-    """`` · at 2-49``: where the draft first makes the claim, when the server
+def _position_suffix(f: Finding) -> str:
+    """`` · at 2-49``: where the draft first makes the statement, when the server
     placed it by offset (never for a URL draft, whose positions carry the
-    passage only, or an older server)."""
-    first = c.positions[0] if c.positions else None
+    passage only)."""
+    first = f.positions[0] if f.positions else None
     if first is None or first.start is None or first.end is None:
         return ""
     return f" [dim]· at {first.start}-{first.end}[/dim]"
-
-
-#: Why a claim was not verified against sources, in words (the server's
-#: ``disposition``). ``planned`` (it was) and an empty value say nothing; a
-#: disposition added later reads as the plain line, never as its code.
-_NOT_DEEP_CHECKED = {
-    "cap": "Not verified: the review's limit on verifications was reached.",
-    "credits": "Not verified: there were not enough checks left.",
-    "account_cap": "Not verified: the account's limit on running verifications was reached.",
-}
-
-
-def _not_deep_checked(disposition: str | None, *, only_when_matched: bool = False) -> str | None:
-    """The line for a claim that got no full verification, or ``None``. A claim no
-    rule selected (``not_selected``) is a line only where it is an issue (the
-    issues view); a full row already shows its initial verdict alone."""
-    if not disposition or disposition == "planned":
-        return None
-    if disposition in _NOT_DEEP_CHECKED:
-        return _NOT_DEEP_CHECKED[disposition]
-    return None if only_when_matched else "Not verified."
 
 
 #: What a failed check says when the server gave no sentence of its own.
@@ -656,125 +609,16 @@ def _failure_words(failure: Any, default: str = _COULD_NOT_CHECK) -> str:
     return failure.detail or failure.hint or default
 
 
-#: The stage a failed row names, in the words the rest of the output uses.
-_STAGE_WORDS = {"assessment": "Check", "verification": "Verification"}
+_VERIFIER_LABEL = {
+    "fact": "fact check",
+    "citation": "citation",
+    "math": "math",
+    "visual": "visual",
+    "logic": "logic",
+}
 
-
-def _render_claim(out: Output, c: ReviewClaim, n: int) -> None:
-    out.console.print(f"[bold]\\[{c.index + 1}/{n}][/bold] {escape(c.claim or '')}{_position_suffix(c)}")
-    a, v = c.assessment, c.verification
-    if a.status == "failed":
-        out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(a.failure))}")
-        return
-    if v is not None and v.status == "completed":
-        out.console.print(f"  {_verdict_text(v.verdict, v.confidence)} [dim]· fact check[/dim]")
-        if v.content_status != "available":
-            out.console.print(f"  [dim]Its text has since been removed ({escape(v.verification_id or '')}).[/dim]")
-        _print_text(out, v.key_finding)
-        if v.suggested_rewrite:
-            out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(v.suggested_rewrite)}")
-        if v.url:
-            _print_link(out, v.url)
-        return
-    out.console.print(f"  {_verdict_text(a.verdict, a.confidence)} [dim]· fact check[/dim]")
-    _print_text(out, a.rationale, style="dim")
-    if v is not None and v.status == "failed":
-        sentence = _failure_words(v.failure, "Verification failed.")
-        out.console.print(f"  [red]Verification failed:[/red] {escape(sentence)}")
-    elif c.escalation is not None:
-        words = _not_deep_checked(c.escalation.disposition, only_when_matched=True)
-        if words:
-            out.console.print(f"  [dim]{words}[/dim]")
-
-
-def _render_issue(out: Output, i: Any, n: int) -> None:
-    out.console.print(f"[bold]\\[{i.claim_index + 1}/{n}][/bold] {escape(i.claim or '')}")
-    out.console.print(f"  {_verdict_text(i.verdict, i.confidence)} [dim]· fact check[/dim]")
-    if i.source == "verification":
-        _print_text(out, i.key_finding)
-    else:
-        _print_text(out, i.rationale, style="dim")
-    if i.suggested_rewrite:
-        out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(i.suggested_rewrite)}")
-    if i.failure is not None:
-        out.console.print(f"  [red]Verification failed:[/red] {escape(_failure_words(i.failure))}")
-    elif i.source != "verification" and i.escalation is not None:
-        words = _not_deep_checked(i.escalation.disposition)
-        if words:
-            out.console.print(f"  [dim]{words}[/dim]")
-    if i.url:
-        _print_link(out, i.url)
-
-
-def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
-    """The final result on stdout: a summary line, then one block per claim
-    (or per issue with ``--issues``): claim, verdict, the key finding
-    (verification) or the reviewers' note (assessment), and the suggested rewrite."""
-    out.console.print(_summary_line(review))
-    if review.failure is not None:
-        unreadable = review.failure.code == "page_unreadable"
-        hint = review.failure.hint or ("The page at the link could not be read." if unreadable else None)
-        out.console.print(f"[red]Failed:[/red] {escape(hint or review.failure.code or 'no reason given')}")
-        if unreadable:
-            # A link the review could not read: the draft's text is what to send.
-            out.console.print(f"  [dim]{_PASTE_THE_TEXT}[/dim]")
-    elif review.status == "cancelled":
-        out.console.print("[red]Cancelled.[/red]")
-    render_run_warnings(out, review.warnings)
-    n = review.summary.claims_selected or len(review.claims)
-    if issues_only:
-        for i in review.issues:
-            out.console.print()
-            _render_issue(out, i, n)
-        for f in review.failures:
-            out.console.print()
-            out.console.print(f"[bold]\\[{f.claim_index + 1}/{n}][/bold] {escape(f.claim or '')}")
-            stage = _STAGE_WORDS.get(f.stage, "Check")
-            out.console.print(f"  [red]{stage} failed:[/red] {escape(_failure_words(f.failure))}")
-        uncertain = _low_confidence_claims(review)
-        if uncertain:
-            out.console.print("\n[bold]Low confidence[/bold] [dim](not an issue, but worth a second look)[/dim]")
-            for c in uncertain:
-                out.console.print()
-                _render_claim(out, c, n)
-        if (
-            not review.issues
-            and not review.failures
-            and not review.citation_issues
-            and not review.citation_failures
-            and review.failure is None
-        ):
-            out.console.print("\n[green]No issues.[/green]")
-        _rewrite_note(out, review)
-        render_citations(out, review)
-        _more_note(out, review)
-        return
-    for c in review.claims:
-        out.console.print()
-        _render_claim(out, c, n)
-    _rewrite_note(out, review)
-    render_citations(out, review)
-    _more_note(out, review)
-
-
-def _low_confidence_claims(review: ReviewFull) -> list[ReviewClaim]:
-    """Claims whose final verdict is not an issue but carries low confidence."""
-    return [c for c in review.claims if c.result is not None and not c.result.is_issue and c.result.confidence == "low"]
-
-
-def _rewrite_note(out: Output, review: ReviewFull) -> None:
-    if any(i.suggested_rewrite for i in review.issues):
-        out.console.print(
-            "\n[dim]A suggested rewrite has not been verified itself: review it, or run it through "
-            "`lenz verify`, before you use it.[/dim]"
-        )
-
-
-# ── citations (--citations) ─────────────────────────────────────────────────
-
-#: The issue findings, most serious first, with the words each issue uses for
-#: them.
-CITATION_FINDING_WORDS = {
+#: Actionable wording for citation ``reason`` codes when a finding has no rationale.
+_CITATION_REASON_WORDS = {
     "doi_not_found": "DOI not registered",
     "page_not_found": "page not found",
     "contradicted": "contradicted",
@@ -784,17 +628,8 @@ CITATION_FINDING_WORDS = {
     "metadata_mismatch": "reference details differ",
 }
 
-
-def _sources(n: int) -> str:
-    return f"{n} {'source' if n == 1 else 'sources'}"
-
-
-#: A body that carries citation rows: a review (either view) or a citation check.
-CitedBody = ReviewFull | ReviewIssues | Citecheck
-
-
-#: Why a source could not be checked, when the server sent no hint.
-_UNCHECKED_WORDS = {
+#: Why a citation could not be checked, when the server sent no hint.
+_UNCHECKED_CITATION_WORDS = {
     "no_text": "The page gave no text to read.",
     "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
     "login_required": "The page needs a login.",
@@ -807,175 +642,144 @@ _UNCHECKED_WORDS = {
 }
 
 
-def citation_count_lines(review: CitedBody) -> list[str]:
-    """The count heading and the line under it, as plain text; ``[]`` when
-    the review checks no citation (``policy.max_citations`` is 0) or
-    ``citations_skipped`` is ``switched_off``.
+def _render_finding(out: Output, f: Finding, total: int) -> None:
+    """Render one canonical ``Finding`` across any verifier."""
+    out.console.print(f"[bold]\\[{f.index + 1}/{total}][/bold] {escape(f.statement or '')}{_position_suffix(f)}")
+    if f.status == "failed":
+        out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(f.failure))}")
+        if f.citation is not None:
+            link = f.citation.cited.url or (f"doi:{f.citation.cited.doi}" if f.citation.cited.doi else None)
+            if link:
+                _print_link(out, link)
+        return
 
-    While checks run: the heading, then "Lenz checks…". Once every row has
-    ended: the heading, then the key numbers, then (over the cap) how many
-    more were not checked. A citation check always checks its citations."""
-    s = review.summary
-    skipped = getattr(s, "citations_skipped", None)
-    if skipped == "switched_off":
-        return []
-    if skipped == "url_input":
-        return ["Sources on a linked page are not checked. Paste the page's text instead to check them."]
-    if skipped == "insufficient_credits":
-        return ["The sources were not checked: not enough checks left."]
-    if skipped:
-        return ["The sources were not checked."]
-    is_check = isinstance(review, Citecheck)
-    if not is_check and not review.policy.max_citations:
-        return []
-    found = s.citations_found
-    if found is None:
-        return []
-    if found == 0:
-        return ["No links found in the draft, so no sources were checked."]
-    heading = f"{_sources(found)} cited in your draft"
-    selected = s.citations_selected or 0
-    other = max(0, found - selected)
-    counts = s.citation_checks
-    ended = counts is not None and counts.checked + counts.unchecked + counts.failed >= selected
-    if not ended or counts is None:
-        if other:
-            verb = "is" if other == 1 else "are"
-            return [
-                heading,
-                f"Lenz checks the first {selected}: does the source say what your draft says it does. "
-                f"The other {other} {verb} not checked; one check covers at most {selected}.",
-            ]
-        return [heading, "Lenz checks each one: does the source say what your draft says it does."]
-    lines = [heading, citation_summary_line(review)]
-    if other:
-        verb = "was" if other == 1 else "were"
-        lines.append(f"{other} more {verb} not checked: one check covers {selected}.")
-    return lines
+    vlabel = _VERIFIER_LABEL.get(f.verifier, f.verifier)
+    out.console.print(f"  {_verdict_text(f.verdict, f.confidence)} [dim]· {escape(vlabel)}[/dim]")
 
-
-def citation_summary_line(review: CitedBody) -> str:
-    """ "8 checked, 7 with a problem. 2 could not be checked."
-
-    The key numbers only: citations checked, those with a problem (the
-    citation issues) and those that could not be checked (for a reason of the
-    page, the draft or ours). Each part only when it is not zero."""
-    s = review.summary
-    counts = s.citation_checks
-    checked = counts.checked if counts is not None else 0
-    not_checked = (counts.unchecked + counts.failed) if counts is not None else 0
-    problems = s.citation_issues or len(review.citation_issues)
-    first = [f"{checked} checked"] if checked else []
-    if problems:
-        first.append(f"{problems} with a problem")
-    parts = [", ".join(first) + "."] if first else []
-    if not_checked:
-        parts.append(f"{not_checked} could not be checked.")
-    return " ".join(parts) or "0 checked."
-
-
-def _finding_words(finding: str) -> str:
-    words = CITATION_FINDING_WORDS.get(finding, finding.replace("_", " "))
-    return words[:1].upper() + words[1:]
-
-
-def _render_citation_issue(out: Output, i: ReviewCitationIssue, total: int) -> None:
-    """Finding, the draft's sentence, the link, then the evidence."""
-    label = f"source {i.citation_index + 1}/{total}" if total else f"source {i.citation_index + 1}"
-    out.console.print(f"[bold]\\[{label}][/bold] [red]{escape(_finding_words(i.finding))}[/red]")
-    _print_text(out, i.statement)
-    link = i.cited_url or (f"doi:{i.doi}" if i.doi else None)
-    if link:
-        _print_link(out, link)
-    elif i.reference:
-        _print_text(out, i.reference, style="dim")
-    if i.source == "support":
-        # "Not in the source" carries no passage, only the reason: print the
-        # reason whenever there is one.
-        if i.snippet:
+    if f.citation is None:
+        if f.rationale:
+            _print_text(out, f.rationale)
+    else:
+        cited = f.citation.cited
+        link = cited.url or (f"doi:{cited.doi}" if cited.doi else None)
+        if link:
+            _print_link(out, link)
+        elif cited.reference:
+            _print_text(out, cited.reference, style="dim")
+        if f.citation.snippet:
             out.console.print("  [dim]The source says:[/dim]")
-            _print_text(out, f"\u201c{i.snippet}\u201d")
-        if i.rationale:
-            _print_text(out, f"Reviewer's note: {i.rationale}", style="dim")
-    elif i.source == "quote" and (i.missing_quote or i.quotes):
-        out.console.print("  [dim]These quoted words were not found in the source:[/dim]")
-        # The excerpt the check did not find; an older body names none, so
-        # every quote is shown.
-        for q in [i.missing_quote] if i.missing_quote else i.quotes:
-            _print_text(out, f"\u201c{q}\u201d")
-    elif i.source == "metadata":
-        for d in i.metadata_differences:
+            _print_text(out, f"\u201c{f.citation.snippet}\u201d")
+        if f.citation.missing_quote:
+            out.console.print("  [dim]These quoted words were not found in the source:[/dim]")
+            _print_text(out, f"\u201c{f.citation.missing_quote}\u201d")
+        for d in f.citation.registry.differences:
             _print_text(out, f"Your reference says {d.cited or '(none)'}; the record says {d.registered or '(none)'}.")
-        # No differences listed: the reference was compared with the page at
-        # its own address, not with a registry record, and the page is
-        # another work.
-        if not i.metadata_differences and i.page_title:
+        if not f.citation.registry.differences and f.citation.reason == "metadata_mismatch" and f.citation.source.title:
             out.console.print("  [dim]The page at this address is titled:[/dim]")
-            _print_text(out, f"“{i.page_title}”")
-    if i.failure is not None:
-        hint = i.failure.hint or i.failure.code or "failed"
+            _print_text(out, f"\u201c{f.citation.source.title}\u201d")
+        if f.triage == "not_checked":
+            reason = f.citation.hint or _UNCHECKED_CITATION_WORDS.get(f.citation.reason or "", "")
+            if reason:
+                _print_text(out, reason, style="dim")
+        elif f.rationale:
+            _print_text(out, f"Reviewer's note: {f.rationale}", style="dim")
+        elif f.citation.reason:
+            reason_words = _CITATION_REASON_WORDS.get(f.citation.reason)
+            if reason_words:
+                _print_text(out, reason_words[:1].upper() + reason_words[1:] + ".", style="dim")
+
+    if f.suggestion and f.suggestion.rewrite:
+        out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
+
+    if f.fact is not None and f.fact.url:
+        _print_link(out, f.fact.url)
+
+    if f.failure is not None:
+        hint = f.failure.hint or f.failure.detail or f.failure.code or "failed"
         out.console.print(f"  [yellow]Part of the check failed:[/yellow] {escape(hint)}")
 
 
-def render_citations(out: Output, review: CitedBody) -> None:
-    """After the claims: the count line and the summary line, then the
-    citation issues, then the citations that could not be checked this time."""
-    lines = citation_count_lines(review)
-    if not lines:
+def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
+    """The final result on stdout: a summary line, warnings, then one block per finding
+    (or per flagged/failed/unchecked finding with ``--issues``), plus any unchecked overflow note."""
+    out.console.print(_summary_line(review))
+    if review.failure is not None:
+        unreadable = review.failure.code == "page_unreadable"
+        hint = review.failure.hint or ("The page at the link could not be read." if unreadable else None)
+        out.console.print(f"[red]Failed:[/red] {escape(hint or review.failure.code or 'no reason given')}")
+        if unreadable:
+            out.console.print(f"  [dim]{_PASTE_THE_TEXT}[/dim]")
+    elif review.status == "cancelled":
+        out.console.print("[red]Cancelled.[/red]")
+    render_run_warnings(out, review.warnings)
+
+    findings = review.findings
+    total = max(len(findings), max((f.index for f in findings), default=-1) + 1)
+    if issues_only:
+        fix_items = [
+            f for f in findings if f.status == "completed" and (f.triage == "fix" or (f.triage is None and f.flagged))
+        ]
+        review_items = [f for f in findings if f.status == "completed" and f.triage == "review"]
+        failed_items = [f for f in findings if f.status == "failed"]
+        unchecked_items = [f for f in findings if f.status == "completed" and f.triage == "not_checked"]
+        for f in fix_items:
+            out.console.print()
+            _render_finding(out, f, total)
+        for f in failed_items:
+            out.console.print()
+            _render_finding(out, f, total)
+        if review_items:
+            out.console.print("\n[bold]Needs review[/bold] [dim](worth a closer look)[/dim]")
+            for f in review_items:
+                out.console.print()
+                _render_finding(out, f, total)
+        if unchecked_items:
+            out.console.print("\n[bold]Check these by hand[/bold] [dim](Lenz could not check them)[/dim]")
+            for f in unchecked_items:
+                out.console.print()
+                _render_finding(out, f, total)
+        if not fix_items and not review_items and not failed_items and not unchecked_items and review.failure is None:
+            out.console.print("\n[green]No issues.[/green]")
+        _rewrite_note(out, findings)
+        _unchecked_note(out, review)
         return
-    out.console.print()
-    out.console.print(f"[bold]{escape(lines[0])}[/bold]")
-    for line in lines[1:]:
-        out.console.print(escape(line))
-    total = review.summary.citations_selected or 0
-    for i in review.citation_issues:
+
+    for f in findings:
         out.console.print()
-        _render_citation_issue(out, i, total)
-    for f in review.citation_failures:
-        out.console.print()
-        label = f"source {f.citation_index + 1}/{total}" if total else f"source {f.citation_index + 1}"
-        link = f.cited_url or (f"doi:{f.doi}" if f.doi else f.reference or "")
-        out.console.print(f"[bold]\\[{label}][/bold] [yellow]Could not be checked this time.[/yellow]")
-        if link:
-            _print_link(out, link)
-        hint = f.failure.hint if f.failure else None
-        if hint:
-            _print_text(out, hint, style="dim")
-    unchecked = [
-        c for c in getattr(review, "citations", []) if c.result is not None and c.result.finding == "unchecked"
-    ]
-    if unchecked:
-        out.console.print("\n[bold]Check these by hand[/bold] [dim](Lenz could not check them)[/dim]")
-        for c in unchecked:
-            label = f"source {c.index + 1}/{total}" if total else f"source {c.index + 1}"
-            link = c.cited_url or (f"doi:{c.doi}" if c.doi else c.reference or "")
-            reason = c.check.hint or _UNCHECKED_WORDS.get(c.check.unchecked_reason or "", "It could not be checked.")
-            out.console.print(f"[bold]\\[{label}][/bold] {escape(reason)}")
-            if link:
-                _print_link(out, link)
-    if review.citation_issues:
+        _render_finding(out, f, total)
+    _rewrite_note(out, findings)
+    _unchecked_note(out, review)
+
+
+def _rewrite_note(out: Output, findings: list[Finding]) -> None:
+    if any(f.suggestion and f.suggestion.rewrite for f in findings):
         out.console.print(
-            "\n[dim]A reviewer's note is reasoning, not a checked source; the quoted passage is from the page.[/dim]"
+            "\n[dim]A suggested rewrite has not been verified itself: review it, or run it through "
+            "`lenz check`, before you use it.[/dim]"
         )
 
 
-def more_found_line(review: CitedBody) -> str:
-    """ "2 more claims and 13 more citations were found but not checked.";
+def unchecked_found_line(review: ReviewFull | ReviewIssues) -> str:
+    """ "2 more statements and 13 more citations were found but not checked.";
     ``""`` when there are none (or the draft has not been read)."""
-    claims = len(getattr(review, "more_claims", None) or [])
-    citations = len(review.more_citations or [])
-    parts = []
-    if claims:
-        parts.append(f"{claims} more {'claim' if claims == 1 else 'claims'}")
+    items = review.unchecked or []
+    if not items:
+        return ""
+    citations = sum(1 for item in items if item.verifier == "citation")
+    statements = len(items) - citations
+    parts: list[str] = []
+    if statements:
+        parts.append(f"{statements} more {'statement' if statements == 1 else 'statements'}")
     if citations:
         parts.append(f"{citations} more {'citation' if citations == 1 else 'citations'}")
-    if not parts:
-        return ""
-    verb = "was" if claims + citations == 1 else "were"
-    return f"{' and '.join(parts)} {verb} found but not checked."
+    verb = "was" if len(items) == 1 else "were"
+    line = f"{' and '.join(parts)} {verb} found but not checked."
+    if review.policy.max_checks is not None:
+        line += f" (limit: {review.policy.max_checks})"
+    return line
 
 
-def _more_note(out: Output, review: ReviewFull | ReviewIssues) -> None:
-    line = more_found_line(review)
+def _unchecked_note(out: Output, review: ReviewFull | ReviewIssues) -> None:
+    line = unchecked_found_line(review)
     if line:
         out.console.print(f"\n[dim]{escape(line)}[/dim]")

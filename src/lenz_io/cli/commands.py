@@ -20,6 +20,7 @@ from .config import ENV_API_KEY, clear_api_key, config_path, mask_key, save_api_
 from .context import CLIState
 from .errors import CLIError
 from .render import (
+    deprecation_notice,
     render_assess,
     render_check,
     render_config,
@@ -295,6 +296,7 @@ def assess(
     """Legacy: a fast verdict on 1-20 claims (prefer `lenz check`). Needs a key; 1 check per claim."""
     state: CLIState = ctx.obj
     out = state.output
+    deprecation_notice(out, "assess")
 
     def work(client: Lenz) -> None:
         items = list(claim or [])

@@ -57,23 +57,23 @@ async def lenz_webhook(request: Request) -> dict[str, str]:
     if isinstance(event, ReviewEvent):
         # review.completed / review.failed / review.cancelled
         if event.review is not None:
-            issues = [f for f in event.review.findings if f.is_issue]
+            issues = [f for f in event.review.findings if f.triage in ("fix", "review")]
             logger.info(
-                "Review %s %s: outcome %s, %d issue(s)",
+                "Review %s %s: result %s, %d issue(s)",
                 event.review_id,
                 event.status,
-                event.review.outcome,
+                event.review.result,
                 len(issues),
             )
     elif isinstance(event, CheckEvent):
         # check.completed / check.failed / check.cancelled
         if event.check is not None:
-            issues = [f for f in event.check.findings if f.is_issue]
+            issues = [f for f in event.check.findings if f.triage in ("fix", "review")]
             logger.info(
-                "Check %s %s: outcome %s, %d issue(s)",
+                "Check %s %s: result %s, %d issue(s)",
                 event.check_id,
                 event.status,
-                event.check.outcome,
+                event.check.result,
                 len(issues),
             )
     elif isinstance(event, CertificateTimestamped):
@@ -103,10 +103,10 @@ async def lenz_webhook(request: Request) -> dict[str, str]:
     elif isinstance(event, CitecheckEvent):
         if event.citecheck is not None:
             logger.info(
-                "Citation check %s %s: outcome %s, %d issue(s)",
+                "Citation check %s %s: result %s, %d issue(s)",
                 event.citecheck_id,
                 event.status,
-                event.citecheck.outcome,
+                event.citecheck.result,
                 len(event.citecheck.citation_issues),
             )
     else:

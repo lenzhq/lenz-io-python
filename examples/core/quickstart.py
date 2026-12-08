@@ -34,9 +34,9 @@ def main() -> None:
         "prohibited AI practices reach 15% of global annual turnover."
     )
     review = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)
-    print(f"Review outcome: {review.outcome}")
+    print(f"Review result: {review.result}")
     for f in review.findings:
-        if f.is_issue:
+        if f.triage in ("fix", "review"):
             print(f"  [{f.verifier}] {f.verdict}: {f.statement}")
             if f.suggestion and f.suggestion.rewrite:
                 print(f"    Suggested rewrite: {f.suggestion.rewrite}")

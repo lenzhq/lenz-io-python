@@ -36,7 +36,7 @@ review = client.review_and_wait(
     suggest_edits=True,
 )
 for f in review.findings:
-    if f.is_issue:
+    if f.triage in ("fix", "review"):
         print(f.verifier, f.verdict, f.statement, f.suggestion.rewrite if f.suggestion else None)
 
 # 2. /extract — enumerate checkable statements in text
@@ -77,9 +77,9 @@ practices reach 7% of global annual turnover, according to
 """
 
 review = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)
-print(review.outcome)  # clean | issues_found | incomplete | unchecked
+print(review.result)  # clean | needs_review | issues_found | incomplete | unchecked
 for f in review.findings:
-    if f.is_issue:
+    if f.triage in ("fix", "review"):
         print(f.verifier, f.verdict, f.confidence, f.statement)
         if f.rationale:
             print(" ", f.rationale)
@@ -113,13 +113,16 @@ client.review_and_wait(
 `max_citations`, `verdicts`, and `confidence` — remain accepted for older
 callers; prefer `max_checks`.)
 
-**Reading the result.** `outcome` (`clean` | `issues_found` | `incomplete` |
-`unchecked`) is the top-level summary field, and `review.findings` holds every
-finding across all five verifiers (`Finding`, exported from `lenz_io`):
+**Reading the result.** `result` (`clean` | `needs_review` | `issues_found` | `incomplete` |
+`unchecked`) is the top-level run result, `review.stats` holds the run counts
+(`triage`, `completed`, `failed`, `unchecked`, `sources`, `domains`), and
+`review.findings` holds every finding across all five verifiers (`Finding`,
+exported from `lenz_io`):
 
 - **External verifiers (`fact`, `citation`)** emit a `Finding` for every checked
-  statement or citation (`is_issue=True` when it needs attention before
-  publishing, `False` when it checks out).
+  statement or citation (`triage` is `"fix"` or `"review"` when it needs
+  attention before publishing, `"ok"` when it checks out, `"not_checked"` when
+  it could not be checked).
   - `verifier == "fact"` populates `finding.fact` (`FactFindingDetail`:
     `sources` (key sources), `sources_researched` (count of candidate sources
     examined during research, `None` when not reported), `url` to
@@ -133,7 +136,7 @@ finding across all five verifiers (`Finding`, exported from `lenz_io`):
 - **Internal verifiers (`math`, `visual`, `logic`)** check quantitative
   calculations, figures/charts/tables in `.pdf` and `.docx` uploads, and
   closed-book logical consistency across the document. Clean internal checks
-  pass silently and cost `0` checks; only surfaced issues (`is_issue=True`)
+  pass silently and cost `0` checks; only surfaced issues (`triage` in `("fix", "review")`)
   appear in `findings[]`.
 - **Overflow (`review.unchecked`)** lists extracted statements and citations
   past `max_checks` (`UncheckedItem`: `verifier`, `index`, `statement`,
@@ -183,7 +186,7 @@ To list previous reviews, `client.list_reviews(page=1, page_size=20)` returns on
 
 ```python
 for item in client.iter_reviews(page_size=100):
-    print(item.review_id, item.status, item.outcome)
+    print(item.review_id, item.status, item.result)
 ```
 
 **Reviewing document, image, and audio files (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, .wav, .ogg, .webm).** Instead of raw text, you can upload Word documents, PDFs, images, or audio files directly using `review_file` and `review_file_and_wait`. URL inputs also accept Google Docs, YouTube videos, direct PDF URLs (`.pdf`, `arxiv.org/pdf/<id>`), direct image links, and direct audio links alongside web articles. Pass a file path, `pathlib.Path`, open binary reader, or raw `bytes`:
@@ -218,8 +221,9 @@ with the same `Idempotency-Key` within 24 hours returns the same review; a new
 key is a new review.
 
 **From the terminal.** `lenz review draft.md` streams progress as findings
-settle. The exit code is the outcome, for CI: `0` clean, `1` issues found, `2`
-anything else (incomplete, unchecked, failed, timed out, or an error).
+settle. The exit code is the result, for CI: `0` clean, `1` issues found or
+needs review, `2` anything else (incomplete, unchecked, failed, timed out, or an
+error).
 `--issues` prints only the issues, `--json` the review body, `--max-checks N`
 caps total checks across verifiers (legacy `--max-assessments N`,
 `--max-verifications N`, and `--max-citations N` still work), and `--detach`
@@ -539,7 +543,7 @@ yourself — it's a single non-blocking poll.
 | `index` | `int` | 0-based index of this finding across the review or check. |
 | `verifier` | `str` | `"fact"` \| `"citation"` \| `"math"` \| `"visual"` \| `"logic"`. |
 | `status` | `str` | `"completed"` \| `"failed"` (`FindingStatus`). |
-| `is_issue` | `bool` | `True` when the finding needs attention before publishing. |
+| `triage` | `str \| None` | Server-classified action bucket: `"fix"`, `"review"`, `"ok"`, or `"not_checked"` (`FindingTriage`). |
 | `statement` | `str` | The statement evaluated by the verifier. |
 | `positions` | `list[Position] \| None` | Character-offset spans in the submitted document, when located. |
 | `verdict` | `str \| None` | **Accuracy verifiers (`fact`, `math`, `visual`, `logic`, `AccuracyVerdict`):** `"Accurate"` \| `"Mostly accurate"` \| `"Mixed"` \| `"Mostly inaccurate"` \| `"Inaccurate"` \| `"No Public Record"`.<br>**Citation verifier (`citation`, `CitationVerdict`):** `"Supported"` \| `"Partly supported"` \| `"Contradicted"` \| `"Unsupported"` \| `"Not checked"`. |
@@ -559,7 +563,7 @@ NEEDS_ATTENTION: set[AccuracyVerdict] = {
     "Mixed",
     "No Public Record",
 }
-flagged = [f for f in checked.findings if f.is_issue]
+flagged = [f for f in checked.findings if f.triage in ("fix", "review")]
 ```
 
 ### Legacy claim-shaped responses (`/verify`, `/assess`, `/verifications`)
@@ -905,11 +909,11 @@ from lenz_io import CheckEvent, ReviewEvent
 
 if isinstance(event, ReviewEvent) and event.review and not already_seen(event.event_id):
     for f in event.review.findings:
-        if f.is_issue:
+        if f.triage in ("fix", "review"):
             flag(f.statement, f.verdict, f.suggestion.rewrite if f.suggestion else None)
 elif isinstance(event, CheckEvent) and event.check and not already_seen(event.event_id):
     for f in event.check.findings:
-        if f.is_issue:
+        if f.triage in ("fix", "review"):
             flag(f.statement, f.verdict, f.suggestion.rewrite if f.suggestion else None)
 ```
 
@@ -935,7 +939,7 @@ check):
 | `fact` (`check` / `check_and_wait` with `verifier="fact"`, `review` fact findings) | **1** per statement, whether or not an issue is found; deeper four-stage investigations inside `/review` and `/check` are prepaid (`0` extra checks); cached answers and failed rows cost `0` |
 | `citation` (`check` / `check_and_wait` with `verifier="citation"`, `review` citation findings, legacy `citecheck`) | **1** per checked citation, whether or not an issue is found; unreadable or unchecked sources, cached judgments and failed rows cost `0` |
 | `math`, `logic` (standalone `check` / `check_and_wait`) | **1** per item, whether or not an issue is found; cached answers and failed rows cost `0` |
-| `math`, `visual`, `logic` (inside `review` / `review_file`) | **0** when clean (pass silently, no finding emitted); **1** per surfaced issue (`is_issue=True`). `visual` runs on figures in uploaded `.docx` / `.pdf` files; standalone `check` rejects it |
+| `math`, `visual`, `logic` (inside `review` / `review_file`) | **0** when clean (pass silently, no finding emitted); **1** per surfaced issue (`triage` in `("fix", "review")`). `visual` runs on figures in uploaded `.docx` / `.pdf` files; standalone `check` rejects it |
 | `extract` / `extract_file` (standalone) | **1** per uncached call returning at least one statement (`0` when `statements` is empty or cached; bounded by `1,000` calls/account/day; extraction inside `/review` has no separate extraction fee) |
 | `verify` / `assess` (legacy) | **1** per claim (`depth="standard"` and `depth="low"` both cost `1` check); failed rows cost `0` |
 
@@ -1639,7 +1643,7 @@ async with AsyncLenz() as client:  # reads LENZ_API_KEY
     checked = await client.check_and_wait(items=["The Great Wall of China is visible from space."], verifier="fact")
     review = await client.review_and_wait(draft)
     async for item in client.iter_reviews():
-        print(item.review_id, item.outcome)
+        print(item.review_id, item.result)
 ```
 
 In a web app, create one `AsyncLenz` in the app's lifespan and close it on shutdown. FastAPI
@@ -1680,7 +1684,7 @@ async def review(text: str, request: Request) -> dict[str, object] | Response:
     finally:
         wait.cancel()  # no-op once it is done; stops it if this handler is cancelled
     result = wait.result()
-    return {"outcome": result.outcome, "issues": [f.statement for f in result.findings if f.is_issue]}
+    return {"result": result.result, "issues": [f.statement for f in result.findings if f.triage in ("fix", "review")]}
 ```
 
 To check many statements at once, send up to 20 per call (`check_and_wait(items=[...])`),

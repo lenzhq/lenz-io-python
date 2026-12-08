@@ -37,7 +37,7 @@ def main() -> None:
         print(f"[{f.verifier}] {f.verdict} (confidence={f.confidence}): {f.statement}")
         if f.rationale:
             print(f"  {f.rationale}")
-        if f.is_issue and f.suggestion and f.suggestion.rewrite:
+        if f.triage in ("fix", "review") and f.suggestion and f.suggestion.rewrite:
             print(f"  Suggested rewrite: {f.suggestion.rewrite}")
         if f.fact and f.fact.sources:
             print(f"  Top source: {f.fact.sources[0].url}")
@@ -59,7 +59,7 @@ def main() -> None:
         verifier="citation",
     )
     for f in citations.findings:
-        print(f"[{f.verifier}] {f.verdict} (issue={f.is_issue}): {f.statement}")
+        print(f"[{f.verifier}] {f.verdict} (triage={f.triage}): {f.statement}")
     print()
 
     # 3. Follow up on overflow items past a review's max_checks budget.

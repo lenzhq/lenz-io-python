@@ -33,7 +33,7 @@ from lenz_io.models import TaskStatus
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
-from .render import Output, render_batch_details, render_batch_table, render_verification
+from .render import Output, deprecation_notice, render_batch_details, render_batch_table, render_verification
 
 POLL_INTERVAL = 2.5  # seconds: the fallback when the server gives no hint.
 
@@ -107,6 +107,7 @@ def verify(
     """Legacy: the full verification pipeline on one claim (~90s; prefer `lenz check`). Needs a key; 1 check."""
     state: CLIState = ctx.obj
     out = state.output
+    deprecation_notice(out, "verify")
     selection = _parse_claim_selection(pick)
 
     def work(client: Lenz) -> None:

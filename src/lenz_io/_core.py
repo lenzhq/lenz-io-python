@@ -771,15 +771,18 @@ def _is_cancel_body(body: Any, task_id: str) -> bool:
 
 
 def _is_full_review_body(body: Any, review_id: str) -> bool:
-    """Whether a 200 is this review's full view: its id, a status, and the
-    three lists. A proxy page or another review's body is a failed poll, never
-    a result (an empty ``{"status": "completed"}`` would otherwise end the
-    wait with no issues)."""
+    """Whether a 200 is this review's full view: its id, a status, and either
+    the canonical ``findings`` list or the legacy ``issues``/``failures``/``claims``
+    lists. A proxy page or another review's body is a failed poll, never a result
+    (an empty ``{"status": "completed"}`` would otherwise end the wait with no issues)."""
     return (
         isinstance(body, dict)
         and body.get("review_id") == review_id
         and isinstance(body.get("status"), str)
-        and all(isinstance(body.get(k), list) for k in ("issues", "failures", "claims"))
+        and (
+            isinstance(body.get("findings"), list)
+            or all(isinstance(body.get(k), list) for k in ("issues", "failures", "claims"))
+        )
     )
 
 

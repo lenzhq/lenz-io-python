@@ -26,7 +26,7 @@ DRAFT = (
 
 
 def report_legacy(label: str, check: Citecheck) -> None:
-    print(f"{label}: {check.outcome}")  # clean | issues_found | incomplete | unchecked
+    print(f"{label}: {check.result}")  # clean | needs_review | issues_found | incomplete | unchecked
     for row in check.citations:
         finding = row.result.finding if row.result else "pending"
         print(f"  {finding}: {row.cited_url or row.doi}")
@@ -51,7 +51,7 @@ def main() -> None:
         verifier="citation",
     )
     for f in checked.findings:
-        print(f"[check] {f.verdict} (issue={f.is_issue}): {f.statement}")
+        print(f"[check] {f.verdict} (triage={f.triage}): {f.statement}")
         if f.citation and f.citation.snippet:
             print(f"  The source says: {f.citation.snippet}")
 

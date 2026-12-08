@@ -54,9 +54,9 @@ def main() -> None:
         print("Could not run the review:", exc.message, "(retryable)" if exc.retryable else "")
         return
 
-    print(f"\nOutcome: {review.outcome}")  # clean | issues_found | incomplete | unchecked
+    print(f"\nResult: {review.result}")  # clean | needs_review | issues_found | incomplete | unchecked
     for f in review.findings:
-        if f.is_issue:
+        if f.triage in ("fix", "review"):
             print(f"- [{f.verifier}] {f.verdict} ({f.confidence or 'n/a'}): {f.statement}")
             if f.rationale:
                 print(f"  {f.rationale}")
