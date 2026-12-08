@@ -122,10 +122,19 @@ def test_deprecated_depth_flag_is_silent_noop(draft):
 
 
 @pytest.mark.parametrize(
-    ("outcome", "code"), [("clean", 0), ("issues_found", 1), ("incomplete", 2), ("unchecked", 2), (None, 2), ("new", 2)]
+    ("result", "code"),
+    [
+        ("clean", 0),
+        ("needs_review", 1),
+        ("issues_found", 1),
+        ("incomplete", 2),
+        ("unchecked", 2),
+        (None, 2),
+        ("new", 2),
+    ],
 )
-def test_exit_code_table(outcome, code):
-    assert exit_code_for_review(ReviewFull(outcome=outcome)) == code
+def test_exit_code_table(result, code):
+    assert exit_code_for_review(ReviewFull(result=result)) == code
 
 
 @pytest.mark.parametrize(
@@ -273,46 +282,160 @@ def _render(fixture: str, *, issues_only: bool = False) -> str:
     return buf.getvalue()
 
 
+def _canonical_completed_review(**overrides: object) -> dict:
+    """A canonical review body with zero deprecated fields (`outcome`, `summary`, `claims`, etc.)."""
+    body: dict = {
+        "review_id": "442b6aa9",
+        "view": "full",
+        "status": "completed",
+        "result": "issues_found",
+        "policy": {"max_checks": 30},
+        "stats": {
+            "triage": {"fix": 2, "review": 0, "ok": 2, "not_checked": 0},
+            "completed": 4,
+            "failed": 0,
+            "unchecked": 0,
+            "sources": None,
+            "domains": None,
+        },
+        "credits": {"charged": 14},
+        "warnings": [],
+        "findings": [
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "The EU AI Act entered into force in March 2024.",
+                "verdict": "Inaccurate",
+                "confidence": "high",
+                "rationale": "The EU AI Act entered into force on 1 August 2024.",
+                "suggestion": {"rewrite": "The EU AI Act entered into force on 1 August 2024."},
+                "fact": {"url": "https://lenz.io/c/eu-ai-act-entry-into-force-march-2024-c9b769e1"},
+            },
+            {
+                "index": 1,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "ok",
+                "statement": "Regulation (EU) 2024/1689 is the EU AI Act.",
+                "verdict": "Accurate",
+                "confidence": "high",
+                "rationale": "Confirmed by the Official Journal of the European Union.",
+            },
+            {
+                "index": 2,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "ok",
+                "statement": "The EU AI Act establishes risk tiers for AI systems.",
+                "verdict": "Accurate",
+                "confidence": "high",
+            },
+            {
+                "index": 3,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "About 40% of European companies had started AI Act compliance work by the end of 2024.",
+                "verdict": "Inaccurate",
+                "confidence": "medium",
+                "rationale": "EY reported 28% full compliance among surveyed organizations.",
+                "fact": {"url": "https://lenz.io/c/european-companies-ai-act-compliance-2024-86ea9355"},
+            },
+        ],
+    }
+    body.update(overrides)
+    return body
+
+
 def test_full_render_lists_every_claim_with_its_final_verdict():
-    text = _render("review_completed.json")
-    assert text.startswith(
-        "Review 442b6aa9: issues found — 4 claims: 2 issues, 2 true or mostly true"
-        " · 2 of 2 verified · 14 checks charged\n"
-    )
+    text = _render_body(_canonical_completed_review())
+    assert text.startswith("Review 442b6aa9: issues found — 4 completed, 2 issues · 14 checks charged\n")
     assert "[1/4] The EU AI Act entered into force in March 2024." in text
-    assert "False (high) · fact check" in text
-    assert "True (high) · fact check" in text
-    assert "False (medium) · fact check" in text
+    assert "Inaccurate (high) · fact check" in text
+    assert "Accurate (high) · fact check" in text
+    assert "Inaccurate (medium) · fact check" in text
     assert "EY reported 28% full compliance among surveyed organizations." in text
     assert "Suggested rewrite: The EU AI Act entered into force on 1 August 2024." in text
     assert "https://lenz.io/c/european-companies-ai-act-compliance-2024-86ea9355" in text
     assert "has not been verified itself" in text
+    assert "`lenz check`" in text
 
 
 def test_full_render_shows_where_the_draft_first_makes_each_claim():
-    text = _render("review_completed_located.json")
+    body = _canonical_completed_review()
+    body["findings"][0]["positions"] = [
+        {"start": 2, "end": 49, "text": "The EU AI Act entered into force in March 2024."}
+    ]
+    text = _render_body(body)
     assert "[1/4] The EU AI Act entered into force in March 2024. · at 2-49\n" in text
-    assert " · at " not in _render("review_completed.json")
+    assert " · at " not in _render_body(_canonical_completed_review())
 
 
 def test_a_url_review_prints_no_span():
     """A URL draft's positions carry the passage but no offsets: no suffix."""
-    body = _load("review_completed_located.json")
-    for c in body["claims"]:
-        for pos in c["positions"]:
-            pos["start"] = pos["end"] = None
+    body = _canonical_completed_review()
+    body["findings"][0]["positions"] = [{"start": None, "end": None, "text": "The EU AI Act entered into force."}]
     text = _render_body(body)
     assert "[1/4] The EU AI Act entered into force in March 2024.\n" in text
     assert " · at " not in text
 
 
 def test_issues_render_shows_quick_issues_and_failures():
-    text = _render("review_incomplete.json", issues_only=True)
+    body = _canonical_completed_review(
+        result="incomplete",
+        stats={
+            "triage": {"fix": 2, "review": 1, "ok": 0, "not_checked": 0},
+            "completed": 3,
+            "failed": 1,
+            "unchecked": 0,
+        },
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Claim one.",
+                "verdict": "Mostly inaccurate",
+                "confidence": "medium",
+                "rationale": "Contradicted by official data.",
+            },
+            {
+                "index": 1,
+                "verifier": "fact",
+                "status": "failed",
+                "statement": "Claim two.",
+                "failure": {"code": "timeout", "hint": "The quick check ran out of time."},
+            },
+            {
+                "index": 2,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "review",
+                "statement": "Claim three.",
+                "verdict": "Mixed",
+                "confidence": "low",
+                "rationale": "Evidence is ambiguous.",
+            },
+            {
+                "index": 3,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Claim four.",
+                "verdict": "Inaccurate",
+                "confidence": "high",
+            },
+        ],
+    )
+    text = _render_body(body, issues_only=True)
     assert "incomplete" in text
-    assert "Mostly False (medium) · fact check" in text
-    assert "Not verified: the review's limit on verifications was reached." in text
-    assert "Check failed: The quick check ran out of time" in text
-    assert [text.count(f"[{n}/4]") for n in (1, 2, 3, 4)] == [1, 1, 1, 1]  # each row once
+    assert "Mostly inaccurate (medium) · fact check" in text
+    assert "Check failed: The quick check ran out of time." in text
+    assert "Needs review" in text
+    assert [text.count(f"[{n}/4]") for n in (1, 2, 3, 4)] == [1, 1, 1, 1]
 
 
 def test_failed_review_render_says_why():
@@ -322,9 +445,8 @@ def test_failed_review_render_says_why():
 
 
 def test_model_text_is_not_read_as_markup():
-    body = _load("review_completed.json")
-    body["issues"][0]["key_finding"] = "A [bold]tag[/bold] in page text."
-    body["claims"][3]["verification"]["key_finding"] = "A [bold]tag[/bold] in page text."
+    body = _canonical_completed_review()
+    body["findings"][0]["rationale"] = "A [bold]tag[/bold] in page text."
     buf = io.StringIO()
     out = Output(json_mode=False, no_color=True)
     out.json_mode = False
@@ -334,10 +456,18 @@ def test_model_text_is_not_read_as_markup():
 
 
 def test_human_run_prints_the_final_view(draft, human):
+    canonical = _canonical_completed_review()
+    receipt = dict(_load("review_accepted.json"), review_id="442b6aa9")
     with respx.mock(base_url=BASE) as r:
-        _serve(r, "review_queued.json", "review_assessing.json", "review_completed.json")
+        r.post("/review").respond(202, json=receipt)
+        r.get("/reviews/442b6aa9").mock(
+            side_effect=[
+                httpx.Response(200, json=_load("review_queued.json")),
+                httpx.Response(200, json=canonical),
+            ]
+        )
         result = _invoke("review", draft)
-    assert result.exit_code == 1
+    assert result.exit_code == 1, result.output
     assert "Suggested rewrite:" in result.stdout
 
 
@@ -345,17 +475,36 @@ def test_progress_view_renders_every_state():
     from lenz_io.cli.review import render_progress
 
     console = Console(file=io.StringIO(), no_color=True, width=200)
-    for name in (
-        "review_queued.json",
-        "review_assessing.json",
-        "review_verifying.json",
-        "review_completed.json",
-        "review_incomplete.json",
-    ):
-        console.print(render_progress(ReviewFull.model_validate(_load(name))))
     console.print(render_progress(None))
+    console.print(render_progress(ReviewFull.model_validate(_load("review_queued.json"))))
+    in_flight = _canonical_completed_review(
+        status="verifying",
+        progress={"message": "Checking statements…", "completed": 2, "total": 4},
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Claim A.",
+                "verdict": "Inaccurate",
+                "confidence": "high",
+            },
+            {
+                "index": 1,
+                "verifier": "fact",
+                "status": "failed",
+                "statement": "Claim B.",
+                "failure": {"code": "timeout"},
+            },
+        ],
+    )
+    console.print(render_progress(ReviewFull.model_validate(in_flight)))
+    console.print(render_progress(ReviewFull.model_validate(_canonical_completed_review())))
     text = console.file.getvalue()
-    assert "checking…" in text and "researching…" in text and "check failed" in text
+    assert "Reading the draft…" in text
+    assert "Checking statements… (2/4)" in text
+    assert "check failed" in text
     assert "(timeout)" not in text
 
 
@@ -378,31 +527,54 @@ def test_ctrl_c_during_submit_exits_130(draft, monkeypatch):
 
 
 def test_markup_in_a_confidence_value_is_printed_not_parsed():
-    body = _load("review_completed.json")
-    body["claims"][3]["verification"]["confidence"] = "[/bold]"
+    body = _canonical_completed_review()
+    body["findings"][3]["confidence"] = "[/bold]"
     buf = io.StringIO()
     out = Output(json_mode=False, no_color=True)
     out.json_mode = False
     out.console = Console(file=buf, no_color=True, width=200, highlight=False)
     render_review(out, ReviewFull.model_validate(body))
-    assert "False ([/bold]) · fact check" in buf.getvalue()
+    assert "Inaccurate ([/bold]) · fact check" in buf.getvalue()
 
 
 @pytest.mark.parametrize(
-    ("fixture", "summary"),
+    ("body", "summary"),
     [
-        ("review_incomplete.json", "4 claims: 3 issues, 1 failed"),
-        ("review_failed_insufficient_credits.json", "4 claims: 4 not checked"),
-        ("review_failed_no_claim.json", "no claims checked"),
+        (
+            _canonical_completed_review(
+                result="incomplete",
+                stats={
+                    "triage": {"fix": 3, "review": 0, "ok": 0, "not_checked": 0},
+                    "completed": 3,
+                    "failed": 1,
+                    "unchecked": 0,
+                },
+            ),
+            "3 completed, 3 issues, 1 failed",
+        ),
+        (
+            _canonical_completed_review(
+                result="unchecked",
+                stats={
+                    "triage": {"fix": 0, "review": 0, "ok": 0, "not_checked": 0},
+                    "completed": 0,
+                    "failed": 0,
+                    "unchecked": 4,
+                },
+                findings=[],
+            ),
+            "4 unchecked",
+        ),
+        (_load("review_failed_no_claim.json"), "no claims checked"),
     ],
 )
-def test_summary_counts_every_claim(fixture, summary):
-    assert summary in _render(fixture).splitlines()[0]
+def test_summary_counts_every_claim(body, summary):
+    assert summary in _render_body(body).splitlines()[0]
 
 
 def test_no_line_carries_trailing_spaces():
-    for fixture in ("review_completed.json", "review_incomplete.json"):
-        for line in _render(fixture).splitlines():
+    for body in (_canonical_completed_review(), _load("review_failed_no_claim.json")):
+        for line in _render_body(body).splitlines():
             assert line == line.rstrip(), repr(line)
 
 
@@ -460,122 +632,154 @@ def test_a_citation_outcome_sets_the_exit_code_like_a_claim_one(draft, outcome, 
     assert result.exit_code == code, result.output
 
 
-def test_citation_render_count_summary_and_issues():
-    text = _render("review_citations_constructed.json")
-    lines = text.splitlines()
-    i = lines.index("23 sources cited in your draft")
-    assert lines[i + 1] == "6 checked, 6 with a problem. 4 could not be checked."
-    assert lines[i + 2] == "13 more were not checked: one check covers 10."
-    # each issue: the finding, the draft's sentence, the link, the evidence
-    j = lines.index("[source 1/10] Contradicted")
-    assert lines[j + 1].strip() == "Unemployment fell to 4.1% in 2024, according to a report from the ministry."
-    assert lines[j + 2].strip() == "https://example.gov/report-2024"
-    assert "The source says:" in lines[j + 3]
-    assert "The unemployment rate averaged 4.6% in 2024, down from 4.9%." in lines[j + 4]
-    assert "Reviewer's note: The report gives 4.6% for 2024; the draft says 4.1%." in text
-    assert "[source 2/10] Quote not in the source" in text and "the best in a decade" in text
-    assert "Your reference says 2015; the record says 2013." in text
-    assert "[source 9/10] DOI not registered" in text
-    assert "[source 7/10] Page not found" in text and "Part of the check failed:" in text
-    assert "[source 8/10] Could not be checked this time." in text
-    assert "[source 3/10] Partly supported" in text
-    # an unchecked row is not an issue: it is listed once, to check by hand
-    by_hand = text.index("Check these by hand")
-    assert text.index("[source 4/10]") > by_hand
-    assert text.count("[source 4/10]") == 1
+def _canonical_citation_findings_review(**overrides: object) -> dict:
+    body: dict = {
+        "review_id": "cit_rev_1",
+        "view": "full",
+        "status": "completed",
+        "result": "issues_found",
+        "policy": {"max_checks": 10},
+        "stats": {
+            "triage": {"fix": 4, "review": 1, "ok": 1, "not_checked": 1},
+            "completed": 7,
+            "failed": 1,
+            "unchecked": 2,
+        },
+        "credits": {"charged": 7},
+        "findings": [
+            {
+                "index": 0,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Unemployment fell to 4.1% in 2024, according to a report from the ministry.",
+                "verdict": "Contradicted",
+                "confidence": "high",
+                "rationale": "The report gives 4.6% for 2024; the draft says 4.1%.",
+                "citation": {
+                    "cited": {"url": "https://example.gov/report-2024"},
+                    "snippet": "The unemployment rate averaged 4.6% in 2024, down from 4.9%.",
+                    "reason": "contradicted",
+                },
+            },
+            {
+                "index": 1,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "The report said it was 'the best in a decade'.",
+                "verdict": "Unsupported",
+                "rationale": "Quote not found in the cited page.",
+                "citation": {
+                    "cited": {"url": "https://example.gov/report-2024", "quotes": ["the best in a decade"]},
+                    "missing_quote": "the best in a decade",
+                    "reason": "quote_not_in_source",
+                },
+            },
+            {
+                "index": 2,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Smith (2015) studied rainfall.",
+                "verdict": "Contradicted",
+                "citation": {
+                    "cited": {"doi": "10.1000/xyz"},
+                    "reason": "metadata_mismatch",
+                    "registry": {"differences": [{"field": "year", "cited": "2015", "registered": "2013"}]},
+                },
+            },
+            {
+                "index": 3,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "not_checked",
+                "statement": "Video claim.",
+                "verdict": "Not checked",
+                "citation": {
+                    "cited": {"url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ"},
+                    "reason": "unsupported_site",
+                },
+            },
+            {
+                "index": 4,
+                "verifier": "citation",
+                "status": "failed",
+                "statement": "Timed-out source.",
+                "citation": {"cited": {"url": "https://example.org/slow"}},
+                "failure": {"code": "timeout", "hint": "Source fetch timed out."},
+            },
+        ],
+        "unchecked": [
+            {"verifier": "citation", "index": 5, "statement": "Extra cite.", "citation": "https://example.org/extra"},
+        ],
+    }
+    body.update(overrides)
+    return body
 
 
-def test_quote_finding_shows_the_missing_excerpt_only():
-    body = _load("review_citations_constructed.json")
-    body["citation_issues"][3]["quotes"] = ["found words here", "the best in a decade"]
-    buf = io.StringIO()
-    out = Output(json_mode=False, no_color=True)
-    out.json_mode = False
-    out.console = Console(file=buf, no_color=True, width=200, highlight=False)
-    render_review(out, ReviewFull.model_validate(body))
-    text = buf.getvalue()
+def test_citation_render_findings_and_unchecked():
+    text = _render_body(_canonical_citation_findings_review())
+    assert "Contradicted (high) · citation" in text
+    assert "Unemployment fell to 4.1% in 2024, according to a report from the ministry." in text
+    assert "https://example.gov/report-2024" in text
+    assert "The source says:" in text
+    assert "The unemployment rate averaged 4.6% in 2024, down from 4.9%." in text
+    assert "The report gives 4.6% for 2024; the draft says 4.1%." in text
+    assert "These quoted words were not found in the source:" in text
     assert "\u201cthe best in a decade\u201d" in text
-    assert "found words here" not in text
+    assert "Your reference says 2015; the record says 2013." in text
+    assert "doi:10.1000/xyz" in text
+    assert "Lenz does not read this site." in text
+    assert "https://www.youtube.com/watch?v=dQw4w9WgXcQ" in text
+    assert "Check failed: Source fetch timed out." in text
+    assert "1 more citation was found but not checked. (limit: 10)" in text
 
 
 def test_a_reference_whose_page_is_another_work_shows_the_pages_title():
-    # A reference no sentence cites, compared with the page at its own address:
-    # the API lists no differences and gives the page's title.
-    body = _load("review_citations_constructed.json")
-    row = next(i for i in body["citation_issues"] if i["finding"] == "metadata_mismatch")
-    row.update(metadata_differences=[], doi=None, page_title="Annual rainfall in the Sahel, 1950 to 2020")
-    buf = io.StringIO()
-    out = Output(json_mode=False, no_color=True)
-    out.json_mode = False
-    out.console = Console(file=buf, no_color=True, width=200, highlight=False)
-    render_review(out, ReviewFull.model_validate(body))
-    text = buf.getvalue()
+    body = _canonical_citation_findings_review(
+        findings=[
+            {
+                "index": 0,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Wrong page.",
+                "verdict": "Contradicted",
+                "citation": {
+                    "cited": {"reference": "Jones (2020)"},
+                    "source": {"title": "Annual rainfall in the Sahel, 1950 to 2020"},
+                    "reason": "metadata_mismatch",
+                    "registry": {"differences": []},
+                },
+            }
+        ]
+    )
+    text = _render_body(body)
     assert "The page at this address is titled:" in text
-    assert "“Annual rainfall in the Sahel, 1950 to 2020”" in text
+    assert "\u201cAnnual rainfall in the Sahel, 1950 to 2020\u201d" in text
     assert "the record says" not in text
 
 
 def test_citation_render_issues_only_view_keeps_the_citations():
-    text = _render("review_citations_constructed.json", issues_only=True)
-    assert "23 sources cited in your draft" in text and "[source 1/10] Contradicted" in text
+    text = _render_body(_canonical_citation_findings_review(), issues_only=True)
+    assert "Contradicted (high) · citation" in text
     assert "No issues." not in text
 
 
-def test_citation_count_line_cases():
-    from lenz_io.cli.review import citation_count_lines
-
-    base = _load("review_citations_constructed.json")
-
-    def lines(**summary):
-        body = json.loads(json.dumps(base))
-        body["summary"].update(summary)
-        return citation_count_lines(ReviewFull.model_validate(body))
-
-    running = {"checked": 1, "unchecked": 0, "failed": 0}
-    assert lines(citations_found=8, citations_selected=8, citation_checks=running) == [
-        "8 sources cited in your draft",
-        "Lenz checks each one: does the source say what your draft says it does.",
-    ]
-    assert lines(citations_found=1, citations_selected=1, citation_checks=None) == [
-        "1 source cited in your draft",
-        "Lenz checks each one: does the source say what your draft says it does.",
-    ]
-    assert lines(citation_checks=running) == [
-        "23 sources cited in your draft",
-        "Lenz checks the first 10: does the source say what your draft says it does. "
-        "The other 13 are not checked; one check covers at most 10.",
-    ]
-    assert lines(citations_found=0, citations_selected=0) == [
-        "No links found in the draft, so no sources were checked."
-    ]
-    assert lines(citations_found=None, citations_skipped="url_input") == [
-        "Sources on a linked page are not checked. Paste the page's text instead to check them."
-    ]
-    assert lines(citations_skipped="switched_off") == []
-    assert citation_count_lines(ReviewFull.model_validate(_load("review_completed.json"))) == []
-
-
 def test_a_review_without_citations_renders_as_before():
-    assert "source" not in _render("review_completed.json").lower().replace("sourced", "")
+    assert "citation" not in _render_body(_canonical_completed_review()).lower()
 
 
 def test_citation_text_is_not_read_as_markup():
-    body = _load("review_citations_constructed.json")
-    body["citation_issues"][2]["snippet"] = "A [bold]tag[/bold] in page text."
+    body = _canonical_citation_findings_review()
+    body["findings"][0]["citation"]["snippet"] = "A [bold]tag[/bold] in page text."
     buf = io.StringIO()
     out = Output(json_mode=False, no_color=True)
     out.json_mode = False
     out.console = Console(file=buf, no_color=True, width=200, highlight=False)
     render_review(out, ReviewFull.model_validate(body))
     assert "A [bold]tag[/bold] in page text." in buf.getvalue()
-
-
-def test_progress_view_counts_the_citation_checks():
-    from lenz_io.cli.review import render_progress
-
-    console = Console(file=io.StringIO(), no_color=True, width=200)
-    console.print(render_progress(ReviewFull.model_validate(_load("review_citations_verifying.json"))))
-    assert "1 of 10 sources checked" in console.file.getvalue()
 
 
 def test_links_only_review_sends_max_assessments_zero(draft):
@@ -626,120 +830,31 @@ def test_max_checks_out_of_range_is_refused(draft, value):
     assert not post.called
 
 
-@pytest.mark.parametrize(
-    ("checks", "issues", "expected"),
-    [
-        ({"checked": 8, "unchecked": 1, "failed": 1}, 7, "8 checked, 7 with a problem. 2 could not be checked."),
-        ({"checked": 8, "unchecked": 0, "failed": 0}, 0, "8 checked."),
-        ({"checked": 3, "unchecked": 0, "failed": 0}, 3, "3 checked, 3 with a problem."),
-        ({"checked": 0, "unchecked": 2, "failed": 0}, 0, "2 could not be checked."),
-    ],
-)
-def test_citation_summary_line_is_the_key_numbers(checks, issues, expected):
-    from lenz_io.cli.review import citation_summary_line
+def test_unchecked_found_line():
+    from lenz_io.cli.review import unchecked_found_line
 
-    body = _load("review_citations_constructed.json")
-    body["summary"].update(citation_checks=checks, citation_issues=issues)
-    body["citation_issues"] = body["citation_issues"][:issues]
-    assert citation_summary_line(ReviewFull.model_validate(body)) == expected
+    def line(unchecked, max_checks=None):
+        body = {
+            "review_id": "rev_u",
+            "status": "completed",
+            "result": "clean",
+            "policy": {"max_checks": max_checks},
+            "unchecked": unchecked,
+        }
+        return unchecked_found_line(ReviewFull.model_validate(body))
 
-
-def test_one_more_over_the_cap_is_singular():
-    from lenz_io.cli.review import citation_count_lines
-
-    body = _load("review_citations_constructed.json")
-    body["summary"].update(citations_found=11)
-    assert citation_count_lines(ReviewFull.model_validate(body))[-1] == "1 more was not checked: one check covers 10."
-
-
-def test_citation_render_of_a_recorded_review():
-    text = _render("review_citations_completed.json")
-    lines = text.splitlines()
-    i = lines.index("10 sources cited in your draft")
-    assert lines[i + 1] == "6 checked, 5 with a problem. 4 could not be checked."
-    assert "[source 3/10] Contradicted" in text and "[source 9/10] DOI not registered" in text
-    # a supported row is counted, never listed
-    assert "[source 1/10]" not in text
-    assert "The source says:" in text
-
-
-def test_citation_render_of_a_recorded_quote_finding():
-    text = _render("review_citations_quote.json")
-    assert "These quoted words were not found in the source:" in text
-    assert "“built the tower to stand for a thousand years”" in text
-
-
-def test_more_found_line():
-    from lenz_io.cli.review import more_found_line
-
-    def line(claims, citations):
-        body = _load("review_citations_constructed.json")
-        body["more_claims"] = claims
-        body["more_citations"] = citations
-        return more_found_line(ReviewFull.model_validate(body))
-
-    cit = _load("review_citations_constructed.json")["more_citations"][0]
-    assert line(["a", "b"], [cit] * 13) == "2 more claims and 13 more citations were found but not checked."
-    assert line([], [cit]) == "1 more citation was found but not checked."
-    assert line(["a"], []) == "1 more claim was found but not checked."
-    assert line([], []) == "" and line(None, None) == ""
-
-
-def test_the_more_line_prints_after_the_citations():
-    text = _render("review_citations_constructed.json")
-    assert text.rstrip().endswith("1 more citation was found but not checked.")
-
-
-def test_skipped_for_credits_says_so():
-    from lenz_io.cli.review import citation_count_lines
-
-    body = _load("review_citations_constructed.json")
-    body["summary"].update(citations_skipped="insufficient_credits", citations_found=None)
-    assert citation_count_lines(ReviewFull.model_validate(body)) == [
-        "The sources were not checked: not enough checks left."
-    ]
-
-
-def test_no_max_citations_prints_no_sources_section():
-    from lenz_io.cli.review import citation_count_lines
-
-    body = _load("review_citations_constructed.json")
-    body["policy"]["max_citations"] = 0
-    assert citation_count_lines(ReviewFull.model_validate(body)) == []
-
-
-# ── the editor's view: every reason, what to check by hand, clickable links ─
-
-
-def test_a_not_in_source_issue_prints_its_reason():
-    body = _load("review_citations_completed.json")
-    body["citation_issues"] = [
-        dict(
-            body["citation_issues"][0],
-            finding="not_in_source",
-            source="support",
-            snippet=None,
-            rationale="The page does not mention the four risk tiers.",
-        )
-    ]
-    text = _render_body(body)
-    assert "Not in the source" in text
-    assert "Reviewer's note: The page does not mention the four risk tiers." in text
-    assert "The source says:" not in text
-
-
-def test_sources_that_could_not_be_checked_are_listed_with_why():
-    text = _render("review_citations_completed.json")
-    assert "Check these by hand" in text
-    after = text[text.index("Check these by hand") :]
-    assert "Lenz does not read this site." in after or "not checked" in after.lower()
-    assert "https://www.youtube.com/watch?v=dQw4w9WgXcQ" in after
+    stmt = {"verifier": "fact", "index": 0, "statement": "A"}
+    cit = {"verifier": "citation", "index": 1, "statement": "B", "citation": "https://example.org"}
+    assert line([stmt, stmt, cit] + [cit] * 12) == "2 more statements and 13 more citations were found but not checked."
+    assert line([cit]) == "1 more citation was found but not checked."
+    assert line([stmt], max_checks=30) == "1 more statement was found but not checked. (limit: 30)"
+    assert line([]) == "" and line(None) == ""
 
 
 def test_a_long_link_is_never_hard_wrapped():
-    body = _load("review_citations_completed.json")
+    body = _canonical_citation_findings_review()
     long_url = "https://example.org/" + "a" * 250
-    body["citation_issues"][0]["cited_url"] = long_url
+    body["findings"][0]["citation"]["cited"]["url"] = long_url
     buf = io.StringIO()
     out = Output(json_mode=False, no_color=True)
     out.json_mode = False
@@ -748,17 +863,17 @@ def test_a_long_link_is_never_hard_wrapped():
     assert "  " + long_url + "\n" in buf.getvalue()
 
 
-def test_the_issues_view_shows_low_confidence_claims():
-    body = _load("review_completed.json")
-    target = next(c for c in body["claims"] if c["result"] and not c["result"]["is_issue"])
-    target["result"]["confidence"] = "low"
+def test_the_issues_view_shows_needs_review_findings():
+    body = _canonical_completed_review()
+    body["findings"][1]["triage"] = "review"
+    body["findings"][1]["confidence"] = "low"
     text = _render_body(body, issues_only=True)
-    assert "Low confidence" in text
-    assert target["claim"] in text[text.index("Low confidence") :]
+    assert "Needs review" in text
+    assert body["findings"][1]["statement"] in text[text.index("Needs review") :]
 
 
-def test_the_issues_view_has_no_low_confidence_section_without_one():
-    assert "Low confidence" not in _render("review_completed.json", issues_only=True)
+def test_the_issues_view_has_no_needs_review_section_without_one():
+    assert "Needs review" not in _render_body(_canonical_completed_review(), issues_only=True)
 
 
 def test_language_is_sent(draft):
@@ -818,20 +933,58 @@ def test_help_states_the_citation_default_and_its_cost():
 
 
 def test_a_quick_no_public_record_is_listed_as_an_issue():
-    text = _render("review_completed_quick_no_public_record.json")
-    assert text.splitlines()[0].startswith("Review c41d7e02: issues found — 2 claims: 1 issue, 1 true or mostly true")
+    body = _canonical_completed_review(
+        review_id="c41d7e02",
+        stats={
+            "triage": {"fix": 1, "review": 0, "ok": 1, "not_checked": 0},
+            "completed": 2,
+            "failed": 0,
+            "unchecked": 0,
+        },
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Internal metric reached 42%.",
+                "verdict": "No Public Record",
+                "confidence": "medium",
+            },
+            {
+                "index": 1,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "ok",
+                "statement": "Water boils at 100 C.",
+                "verdict": "Accurate",
+                "confidence": "high",
+            },
+        ],
+    )
+    text = _render_body(body)
+    assert text.splitlines()[0].startswith("Review c41d7e02: issues found — 2 completed, 1 issue")
     assert "No Public Record (medium) · fact check" in text
     assert "/10" not in text
 
 
 def test_a_low_confidence_no_public_record_is_an_issue_not_a_second_look():
-    body = _load("review_completed_quick_no_public_record.json")
-    body["claims"][0]["assessment"]["confidence"] = "low"
-    body["claims"][0]["result"]["confidence"] = "low"
-    body["issues"][0]["confidence"] = "low"
+    body = _canonical_completed_review(
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "Internal metric reached 42%.",
+                "verdict": "No Public Record",
+                "confidence": "low",
+            }
+        ],
+    )
     text = _render_body(body, issues_only=True)
     assert text.count("No Public Record (low) · fact check") == 1
-    assert "Low confidence" not in text
+    assert "Needs review" not in text
 
 
 def test_a_quick_no_public_record_exits_one(draft):
@@ -869,71 +1022,26 @@ def test_a_review_of_an_unreadable_link_exits_two(draft):
 
 # ── plain words for what the server reports in codes ────────────────────────
 
-DISPOSITION_WORDS = {
-    "cap": "Not verified: the review's limit on verifications was reached.",
-    "credits": "Not verified: there were not enough checks left.",
-    "account_cap": "Not verified: the account's limit on running verifications was reached.",
-    "not_selected": "Not verified.",
-}
 
-
-def _with_disposition(disposition: str) -> dict:
-    body = _load("review_incomplete.json")
-    for row in body["claims"] + body["issues"]:
-        if (row.get("escalation") or {}).get("disposition") == "cap":
-            row["escalation"]["disposition"] = disposition
-    return body
-
-
-@pytest.mark.parametrize("disposition", sorted(DISPOSITION_WORDS))
-@pytest.mark.parametrize("issues_only", [False, True])
-def test_a_claim_not_deep_checked_says_why_in_words_never_a_code(disposition, issues_only):
-    text = _render_body(_with_disposition(disposition), issues_only=issues_only)
-    if disposition == "not_selected" and not issues_only:
-        # The full view shows a claim no rule selected by its initial verdict alone.
-        assert "Not verified" not in text
-    else:
-        assert DISPOSITION_WORDS[disposition] in text
-    assert f"({disposition})" not in text
-    assert "not_selected" not in text and "account_cap" not in text
-
-
-def test_an_unknown_or_empty_disposition_never_prints_a_code():
-    body = _with_disposition("a_future_reason")
-    text = _render_body(body, issues_only=True)
-    assert "a_future_reason" not in text
-    assert "Not verified." in text
-    assert "a_future_reason" not in _render_body(body)
-    assert "()" not in _render_body(_with_disposition(""), issues_only=True)
-
-
-def test_a_planned_deep_check_prints_no_not_deep_checked_line():
-    assert "Not verified" not in _render("review_completed.json", issues_only=True)
-
-
-def test_a_failed_quick_check_reads_the_same_in_both_views():
-    for issues_only in (False, True):
-        text = _render("review_incomplete.json", issues_only=issues_only)
-        assert "Check failed:" in text
-        assert "Assessment failed" not in text
-        assert "Verification failed" not in text
-
-
-def test_a_failed_deep_check_in_the_failures_list_says_deep_check():
-    body = _load("review_incomplete.json")
-    body["failures"][0]["stage"] = "verification"
-    text = _render_body(body, issues_only=True)
-    assert "Verification failed:" in text
-
-
-def _failed_quick_row(failure: dict | None) -> dict:
-    body = _load("review_incomplete.json")
-    row = next(c for c in body["claims"] if c["assessment"]["status"] == "failed")
-    row["assessment"]["failure"] = failure
-    for f in body["failures"]:
-        if f["claim_index"] == row["index"]:
-            f["failure"] = failure
-    return body
+def _failed_finding_body(failure: dict | None) -> dict:
+    return _canonical_completed_review(
+        result="incomplete",
+        stats={
+            "triage": {"fix": 0, "review": 0, "ok": 0, "not_checked": 0},
+            "completed": 0,
+            "failed": 1,
+            "unchecked": 0,
+        },
+        findings=[
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "failed",
+                "statement": "A statement that could not be checked.",
+                "failure": failure,
+            }
+        ],
+    )
 
 
 UNRESOLVED = {
@@ -947,7 +1055,7 @@ UNRESOLVED = {
 
 @pytest.mark.parametrize("issues_only", [False, True])
 def test_a_failed_row_says_what_the_failure_says_it_is(issues_only):
-    text = _render_body(_failed_quick_row(UNRESOLVED), issues_only=issues_only)
+    text = _render_body(_failed_finding_body(UNRESOLVED), issues_only=issues_only)
     assert "Check failed: The reviewers did not reach an answer." in text
     assert "ran out of time" not in text
 
@@ -955,14 +1063,14 @@ def test_a_failed_row_says_what_the_failure_says_it_is(issues_only):
 @pytest.mark.parametrize("issues_only", [False, True])
 def test_a_failed_row_without_a_detail_uses_the_hint(issues_only):
     failure = {k: v for k, v in UNRESOLVED.items() if k != "detail"}
-    text = _render_body(_failed_quick_row(failure), issues_only=issues_only)
+    text = _render_body(_failed_finding_body(failure), issues_only=issues_only)
     assert "Check failed: The quick check ran out of time on this claim." in text
 
 
 @pytest.mark.parametrize("issues_only", [False, True])
 @pytest.mark.parametrize("failure", [None, {"code": "upstream_unavailable", "failure_class": "upstream_unavailable"}])
 def test_a_failed_row_with_nothing_to_say_is_neutral_not_a_code(failure, issues_only):
-    text = _render_body(_failed_quick_row(failure), issues_only=issues_only)
+    text = _render_body(_failed_finding_body(failure), issues_only=issues_only)
     assert "Check failed: Lenz could not check this just now. Try again." in text
     assert "upstream_unavailable" not in text
 
@@ -1228,75 +1336,116 @@ def test_render_progress_uses_run_progress_message_and_counter():
     queued["progress"] = {"message": "", "completed": 7, "total": 5}
     assert "5/5" in _draw(queued)
 
-    # Populated claims table + progress header renders both and prints brackets literally.
-    verifying = _load("review_verifying.json")
-    verifying["progress"] = {"message": "Verifying [bold]claims[/bold]…", "completed": 2, "total": 4}
+    # Populated findings table + progress header renders both and prints brackets literally.
+    verifying = _canonical_completed_review(
+        status="verifying",
+        progress={"message": "Verifying [bold]claims[/bold]…", "completed": 2, "total": 4},
+    )
     out_table = _draw(verifying)
     assert "Verifying [bold]claims[/bold]… (2/4)" in out_table
     assert "[1/4]" in out_table
 
     # Terminal review never shows a live progress spinner even if progress is present.
-    settled = _load("review_completed.json")
-    settled["progress"] = {"message": "Still checking…", "completed": 4, "total": 4}
+    settled = _canonical_completed_review(
+        progress={"message": "Still checking…", "completed": 4, "total": 4},
+    )
     out_settled = _draw(settled)
     assert "Still checking…" not in out_settled
     assert "[1/4]" in out_settled
 
 
 def test_summary_line_includes_stats_sources_and_domains():
-    body = _load("review_completed.json")
-    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 14, "domains": 6}
+    body = _canonical_completed_review()
+    body["stats"] = {
+        "triage": {"fix": 2, "review": 0, "ok": 2, "not_checked": 0},
+        "completed": 4,
+        "failed": 0,
+        "unchecked": 0,
+        "sources": 14,
+        "domains": 6,
+    }
     first_line = _render_body(body).splitlines()[0]
     assert " · 14 sources · 6 domains · 14 checks charged" in first_line
 
     # Singular form.
-    body["stats"] = {"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 1, "domains": 1}
+    body["stats"] = {
+        "triage": {"fix": 0, "review": 0, "ok": 1, "not_checked": 0},
+        "completed": 1,
+        "failed": 0,
+        "unchecked": 0,
+        "sources": 1,
+        "domains": 1,
+    }
     first_line_singular = _render_body(body).splitlines()[0]
     assert " · 1 source · 1 domain · 14 checks charged" in first_line_singular
 
     # Zero-retention case: domains is None -> omits domains cleanly.
-    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 14, "domains": None}
+    body["stats"] = {
+        "triage": {"fix": 2, "review": 0, "ok": 2, "not_checked": 0},
+        "completed": 4,
+        "failed": 0,
+        "unchecked": 0,
+        "sources": 14,
+        "domains": None,
+    }
     first_line_zr = _render_body(body).splitlines()[0]
     assert " · 14 sources · 14 checks charged" in first_line_zr
     assert "domain" not in first_line_zr
 
     # Zero sources omits both sources and domains.
-    body["stats"] = {"checked": 4, "issues": 2, "failed": 0, "unchecked": 0, "sources": 0, "domains": 0}
+    body["stats"] = {
+        "triage": {"fix": 2, "review": 0, "ok": 2, "not_checked": 0},
+        "completed": 4,
+        "failed": 0,
+        "unchecked": 0,
+        "sources": 0,
+        "domains": 0,
+    }
     first_line_zero = _render_body(body).splitlines()[0]
     assert "source" not in first_line_zero
     assert "domain" not in first_line_zero
 
 
-def test_summary_line_falls_back_to_stats_when_legacy_summary_omitted():
+def test_summary_line_uses_canonical_stats_without_deprecated_fields():
     body = {
         "review_id": "rev_stats_only",
         "view": "full",
         "status": "completed",
-        "outcome": "issues_found",
-        "stats": {"checked": 5, "issues": 2, "failed": 1, "unchecked": 3, "sources": 8, "domains": 3},
+        "result": "issues_found",
+        "stats": {
+            "triage": {"fix": 2, "review": 1, "ok": 2, "not_checked": 0},
+            "completed": 5,
+            "failed": 1,
+            "unchecked": 3,
+            "sources": 8,
+            "domains": 3,
+        },
         "credits": {"charged": 5},
     }
     first_line = _render_body(body).splitlines()[0]
-    assert "5 checked, 2 issues, 1 failed, 3 unchecked · 8 sources · 3 domains · 5 checks charged" in first_line
+    assert (
+        "5 completed, 2 issues, 1 closer look, 1 failed, 3 unchecked · 8 sources · 3 domains · 5 checks charged"
+        in first_line
+    )
 
-    # Issue-only stats still renders instead of "no claims checked".
-    issue_only_body = {
-        "review_id": "rev_issue_only",
+    # Stats without triage still renders completed/failed/unchecked.
+    no_triage_body = {
+        "review_id": "rev_no_triage",
         "view": "full",
         "status": "completed",
-        "outcome": "issues_found",
-        "stats": {"checked": 0, "issues": 2, "failed": 0, "unchecked": 0},
-        "credits": {"charged": 2},
+        "result": "issues_found",
+        "stats": {"completed": 3, "failed": 1, "unchecked": 2},
+        "credits": {"charged": 3},
     }
-    assert "2 issues · 2 checks charged" in _render_body(issue_only_body).splitlines()[0]
+    assert "3 completed, 1 failed, 2 unchecked · 3 checks charged" in _render_body(no_triage_body).splitlines()[0]
 
     # Empty stats still falls back to "no claims checked".
     empty_body = {
         "review_id": "rev_empty_stats",
         "view": "full",
         "status": "completed",
-        "outcome": "unchecked",
-        "stats": {"checked": 0, "issues": 0, "failed": 0, "unchecked": 0, "sources": None, "domains": None},
+        "result": "unchecked",
+        "stats": {"completed": 0, "failed": 0, "unchecked": 0, "sources": None, "domains": None},
         "credits": {"charged": 0},
     }
     assert "no claims checked" in _render_body(empty_body).splitlines()[0]

@@ -31,13 +31,13 @@ from rich.markup import escape
 
 from lenz_io import Lenz
 from lenz_io.errors import CitecheckFailed, CitecheckTimeout, LenzError
-from lenz_io.models import Citecheck
+from lenz_io.models import Citecheck, ReviewCitationIssue
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
-from .render import Output
-from .review import _OUTCOME_LABEL, EXIT_OTHER, _count, more_found_line, render_citations
+from .render import Output, deprecation_notice
+from .review import _RESULT_LABEL, EXIT_OTHER, _count, _print_link, _print_text
 
 _EXIT_BY_OUTCOME = {"clean": 0, "needs_review": 0, "issues_found": 1}
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
@@ -74,9 +74,11 @@ def citecheck(
         help="Supplied source document to verify against. Repeatable.",
     ),
 ) -> None:
-    """Check a draft's sources: does each link say what the draft says? Exit code: 0 clean, 1 issues, 2 other."""
+    """Legacy: check a draft's sources (prefer `lenz check --verifier citation`).
+    Exit code: 0 clean, 1 issues, 2 other."""
     state: CLIState = ctx.obj
     out = state.output
+    deprecation_notice(out, "citecheck", replacement="lenz check --verifier citation")
 
     def work(client: Lenz) -> None:
         try:
@@ -239,10 +241,10 @@ def render_progress(check: Citecheck | None) -> Any:
 
 
 def render_citecheck(out: Output, check: Citecheck) -> None:
-    """The final result on stdout: one line with the outcome, then the count,
+    """The final result on stdout: one line with the result, then the count,
     the key numbers, each source issue, and what was found but not checked."""
     run_result = check.result or check.outcome or ""
-    outcome = _OUTCOME_LABEL.get(run_result, escape(run_result or check.status or "?"))
+    outcome = _RESULT_LABEL.get(run_result, escape(run_result or check.status or "?"))
     out.console.print(
         f"Citation check {escape(check.citecheck_id)}: {outcome} — {_count(check.credits.charged, 'check')} charged"
     )
@@ -257,3 +259,170 @@ def render_citecheck(out: Output, check: Citecheck) -> None:
     line = more_found_line(check)
     if line:
         out.console.print(f"\n[dim]{escape(line)}[/dim]")
+
+
+#: The issue findings, most serious first, with the words each issue uses for them.
+CITATION_FINDING_WORDS = {
+    "doi_not_found": "DOI not registered",
+    "page_not_found": "page not found",
+    "contradicted": "contradicted",
+    "quote_not_in_source": "quote not in the source",
+    "not_in_source": "not in the source",
+    "partly_supported": "partly supported",
+    "metadata_mismatch": "reference details differ",
+}
+
+#: Why a source could not be checked, when the server sent no hint.
+_UNCHECKED_WORDS = {
+    "no_text": "The page gave no text to read.",
+    "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
+    "login_required": "The page needs a login.",
+    "unsupported_site": "Lenz does not read this site.",
+    "no_statement": "No sentence in the draft rests on this source.",
+    "other_version": "Only a preprint could be read, and its wording may differ from the published paper.",
+    "inconclusive": "The check could not decide from this page.",
+    "ambiguous_reference": "The DOI could not be read off the reference with certainty.",
+    "invalid_url": "This is not a public web address.",
+}
+
+
+def _sources(n: int) -> str:
+    return f"{n} {'source' if n == 1 else 'sources'}"
+
+
+def citation_count_lines(check: Citecheck) -> list[str]:
+    """The count heading and the line under it for a legacy ``Citecheck``."""
+    s = check.summary
+    skipped = getattr(s, "citations_skipped", None)
+    if skipped == "switched_off":
+        return []
+    if skipped == "url_input":
+        return ["Sources on a linked page are not checked. Paste the page's text instead to check them."]
+    if skipped == "insufficient_credits":
+        return ["The sources were not checked: not enough checks left."]
+    if skipped:
+        return ["The sources were not checked."]
+    found = s.citations_found
+    if found is None:
+        return []
+    if found == 0:
+        return ["No links found in the draft, so no sources were checked."]
+    heading = f"{_sources(found)} cited in your draft"
+    selected = s.citations_selected or 0
+    other = max(0, found - selected)
+    counts = s.citation_checks
+    ended = counts is not None and counts.checked + counts.unchecked + counts.failed >= selected
+    if not ended or counts is None:
+        if other:
+            verb = "is" if other == 1 else "are"
+            return [
+                heading,
+                f"Lenz checks the first {selected}: does the source say what your draft says it does. "
+                f"The other {other} {verb} not checked; one check covers at most {selected}.",
+            ]
+        return [heading, "Lenz checks each one: does the source say what your draft says it does."]
+    lines = [heading, citation_summary_line(check)]
+    if other:
+        verb = "was" if other == 1 else "were"
+        lines.append(f"{other} more {verb} not checked: one check covers {selected}.")
+    return lines
+
+
+def citation_summary_line(check: Citecheck) -> str:
+    """ "8 checked, 7 with a problem. 2 could not be checked." """
+    s = check.summary
+    counts = s.citation_checks
+    checked = counts.checked if counts is not None else 0
+    not_checked = (counts.unchecked + counts.failed) if counts is not None else 0
+    problems = s.citation_issues or len(check.citation_issues)
+    first = [f"{checked} checked"] if checked else []
+    if problems:
+        first.append(f"{problems} with a problem")
+    parts = [", ".join(first) + "."] if first else []
+    if not_checked:
+        parts.append(f"{not_checked} could not be checked.")
+    return " ".join(parts) or "0 checked."
+
+
+def _finding_words(finding: str) -> str:
+    words = CITATION_FINDING_WORDS.get(finding, finding.replace("_", " "))
+    return words[:1].upper() + words[1:]
+
+
+def _render_citation_issue(out: Output, i: ReviewCitationIssue, total: int) -> None:
+    """Finding, the draft's sentence, the link, then the evidence."""
+    label = f"source {i.citation_index + 1}/{total}" if total else f"source {i.citation_index + 1}"
+    out.console.print(f"[bold]\\[{label}][/bold] [red]{escape(_finding_words(i.finding))}[/red]")
+    _print_text(out, i.statement)
+    link = i.cited_url or (f"doi:{i.doi}" if i.doi else None)
+    if link:
+        _print_link(out, link)
+    elif i.reference:
+        _print_text(out, i.reference, style="dim")
+    if i.source == "support":
+        if i.snippet:
+            out.console.print("  [dim]The source says:[/dim]")
+            _print_text(out, f"\u201c{i.snippet}\u201d")
+        if i.rationale:
+            _print_text(out, f"Reviewer's note: {i.rationale}", style="dim")
+    elif i.source == "quote" and (i.missing_quote or i.quotes):
+        out.console.print("  [dim]These quoted words were not found in the source:[/dim]")
+        for q in [i.missing_quote] if i.missing_quote else i.quotes:
+            _print_text(out, f"\u201c{q}\u201d")
+    elif i.source == "metadata":
+        for d in i.metadata_differences:
+            _print_text(out, f"Your reference says {d.cited or '(none)'}; the record says {d.registered or '(none)'}.")
+        if not i.metadata_differences and i.page_title:
+            out.console.print("  [dim]The page at this address is titled:[/dim]")
+            _print_text(out, f"\u201c{i.page_title}\u201d")
+    if i.failure is not None:
+        hint = i.failure.hint or i.failure.code or "failed"
+        out.console.print(f"  [yellow]Part of the check failed:[/yellow] {escape(hint)}")
+
+
+def render_citations(out: Output, check: Citecheck) -> None:
+    """Render citation counts, issues, failures, and unchecked rows for ``Citecheck``."""
+    lines = citation_count_lines(check)
+    if not lines:
+        return
+    out.console.print()
+    out.console.print(f"[bold]{escape(lines[0])}[/bold]")
+    for line in lines[1:]:
+        out.console.print(escape(line))
+    total = check.summary.citations_selected or 0
+    for i in check.citation_issues:
+        out.console.print()
+        _render_citation_issue(out, i, total)
+    for f in check.citation_failures:
+        out.console.print()
+        label = f"source {f.citation_index + 1}/{total}" if total else f"source {f.citation_index + 1}"
+        link = f.cited_url or (f"doi:{f.doi}" if f.doi else f.reference or "")
+        out.console.print(f"[bold]\\[{label}][/bold] [yellow]Could not be checked this time.[/yellow]")
+        if link:
+            _print_link(out, link)
+        hint = f.failure.hint if f.failure else None
+        if hint:
+            _print_text(out, hint, style="dim")
+    unchecked = [c for c in check.citations if c.result is not None and c.result.finding == "unchecked"]
+    if unchecked:
+        out.console.print("\n[bold]Check these by hand[/bold] [dim](Lenz could not check them)[/dim]")
+        for c in unchecked:
+            label = f"source {c.index + 1}/{total}" if total else f"source {c.index + 1}"
+            link = c.cited_url or (f"doi:{c.doi}" if c.doi else c.reference or "")
+            reason = c.check.hint or _UNCHECKED_WORDS.get(c.check.unchecked_reason or "", "It could not be checked.")
+            out.console.print(f"[bold]\\[{label}][/bold] {escape(reason)}")
+            if link:
+                _print_link(out, link)
+    if check.citation_issues:
+        out.console.print(
+            "\n[dim]A reviewer's note is reasoning, not a checked source; the quoted passage is from the page.[/dim]"
+        )
+
+
+def more_found_line(check: Citecheck) -> str:
+    """Overflow citations count for ``Citecheck``."""
+    citations = len(check.more_citations or [])
+    if not citations:
+        return ""
+    verb = "was" if citations == 1 else "were"
+    return f"{citations} more {'citation' if citations == 1 else 'citations'} {verb} found but not checked."

@@ -49,9 +49,10 @@ def main() -> None:
                 reason = f.failure.hint if f.failure and f.failure.hint else "failed"
                 print(f"  [failed]            {f.statement} ({reason})")
                 continue
-            flag = "ISSUE" if f.is_issue else "OK"
+            flagged = f.triage in ("fix", "review")
+            flag = "ISSUE" if flagged else "OK"
             print(f"  [{flag:<5}] {f.verdict or '':<18} conf={f.confidence or '-':<7} {f.statement}")
-            if f.is_issue:
+            if flagged:
                 if f.rationale:
                     print(f"          {f.rationale}")
                 if f.suggestion and f.suggestion.rewrite:

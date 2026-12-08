@@ -78,7 +78,7 @@ async def check(payload: dict[str, str], request: Request) -> dict[str, Any]:
     return {
         "verdict": finding.verdict,
         "confidence": finding.confidence,
-        "is_issue": finding.is_issue,
+        "triage": finding.triage,
         "rationale": finding.rationale,
     }
 
@@ -90,8 +90,8 @@ async def review(payload: dict[str, str], request: Request) -> dict[str, Any] | 
     if result is None:
         return Response(status_code=499)  # the caller left; the review was asked to stop
     return {
-        "outcome": result.outcome,
-        "issues": [f.statement for f in result.findings if f.is_issue],
+        "result": result.result,
+        "issues": [f.statement for f in result.findings if f.triage in ("fix", "review")],
     }
 
 

@@ -427,6 +427,16 @@ def _canonical_names() -> list[str]:
     return [n for n in names() if (FIXTURES / "canonical" / n).exists()]
 
 
+def _canonical_review_render_gap(name: str, path: str, canonical: dict[str, Any]) -> bool:
+    """`lenz review` now renders canonical `findings`/`stats`/`unchecked` rather than
+    deprecated `claims`/`summary`/`issues`/`citations` (which are the only fields in the
+    pre-findings parity recordings)."""
+    if not name.startswith("review__") or path not in ("render", "render_issues"):
+        return False
+    body = canonical.get("body") or {}
+    return "findings" not in body and "stats" not in body
+
+
 @pytest.mark.parametrize("name", _canonical_names())
 def test_newer_shape_reads_the_same(name: str) -> None:
     expected = {k: v for k, v in _expected(name).items() if k not in ("render_json", "dump_unset", "repr")}
@@ -443,6 +453,7 @@ def test_newer_shape_reads_the_same(name: str) -> None:
         and not _ask_hint_render_gap(path, old, new)
         and not _usage_costs_render_gap(path, old, new)
         and not _domain_entities_render_gap(path, old, new)
+        and not _canonical_review_render_gap(name, path, canonical)
     ]
     assert not gaps, "\n".join(f"{path}: {old!r} -> {new!r}" for path, old, new in gaps)
 

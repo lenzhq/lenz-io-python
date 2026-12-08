@@ -1350,7 +1350,7 @@ def test_cli_review_summary_uses_result_and_stats_triage() -> None:
             "credits": {"charged": 3},
         }
     )
-    assert exit_code_for_review(rev) == 0
+    assert exit_code_for_review(rev) == 1
     line = _summary_line(rev)
     assert "needs review" in line
     assert "3 completed" in line
@@ -1390,7 +1390,7 @@ def test_cli_review_summary_uses_result_and_stats_triage() -> None:
     assert pre_deploy.stats is not None
     assert pre_deploy.stats.completed == 4
     assert exit_code_for_review(pre_deploy) == 0
-    assert "4 checked" in _summary_line(pre_deploy)
+    assert "4 completed" in _summary_line(pre_deploy)
 
     # Citecheck CLI reads result with fallback to outcome and keeps needs_review at exit 0.
     from lenz_io.cli.citecheck import exit_code_for_citecheck, render_citecheck

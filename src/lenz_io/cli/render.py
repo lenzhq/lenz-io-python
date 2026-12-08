@@ -111,26 +111,35 @@ class Output:
             )
 
 
+def deprecation_notice(out: Output, command: str, *, replacement: str = "lenz check") -> None:
+    """Emit a concise deprecation notice to stderr without touching stdout."""
+    out.err.print(
+        f"[yellow]Note:[/yellow] 'lenz {command}' is deprecated and will be removed in lenz-io 5.0; "
+        f"use '{replacement}' instead.",
+        soft_wrap=True,
+    )
+
+
 # ── per-result renderers ──
 def render_extract(out: Output, result: ExtractedClaims) -> None:
     if out.json_mode:
         out.emit_json(_model_json(result))
         return
-    # ``claims`` is the whole list, most check-worthy first (one entry for one
-    # claim); blank and repeated entries are skipped.
-    claims: list[str] = []
-    for found in result.claims:
-        c = (found.claim or "").strip()
-        if c and c not in claims:
-            claims.append(c)
-    if len(claims) > 1:
-        out.console.print(f"[bold]{len(claims)} claims found:[/bold]")
-        for i, claim in enumerate(claims, 1):
-            out.console.print(f"  {i}. {claim}")
-            _render_positions(out, result, claim, indent="     ")
-    elif claims:
-        out.console.print(f"[bold]Claim:[/bold] {claims[0]}")
-        _render_positions(out, result, claims[0], indent="  ")
+    # ``statements`` is the whole list, most check-worthy first (one entry for
+    # one statement); blank and repeated entries are skipped.
+    statements: list[str] = []
+    for found in result.statements:
+        s = (found.statement or "").strip()
+        if s and s not in statements:
+            statements.append(s)
+    if len(statements) > 1:
+        out.console.print(f"[bold]{len(statements)} claims found:[/bold]")
+        for i, stmt in enumerate(statements, 1):
+            out.console.print(f"  {i}. {stmt}")
+            _render_positions(out, result, stmt, indent="     ")
+    elif statements:
+        out.console.print(f"[bold]Claim:[/bold] {statements[0]}")
+        _render_positions(out, result, statements[0], indent="  ")
     elif result.status == "no_match":
         # Distinct from the empty case below: the text DID have claims, they
         # just fell outside the focus. Saying "no claim found" here would send
@@ -146,19 +155,19 @@ def render_extract(out: Output, result: ExtractedClaims) -> None:
 
     # Only nudge to verify when there's a single, unambiguous claim — a lone
     # hint next to a multi-claim list reads as if it belongs to one of them.
-    if len(claims) == 1:
-        out.console.print(f'\n[dim]Verify it:[/dim] lenz verify "{claims[0]}"')
+    if len(statements) == 1:
+        out.console.print(f'\n[dim]Verify it:[/dim] lenz verify "{statements[0]}"')
 
 
-def _render_positions(out: Output, result: ExtractedClaims, claim: str, *, indent: str) -> None:
-    """Where the text makes ``claim``, when the call asked to ``locate``.
+def _render_positions(out: Output, result: ExtractedClaims, statement: str, *, indent: str) -> None:
+    """Where the text makes ``statement``, when the call asked to ``locate``.
 
     One line per position: the ``start``-``end`` span (absent for a URL
     input, where there is nothing to index) and the passage itself. The
     passage is the user's own text, so it prints with ``markup=False``.
     """
-    for loc in result.claims:
-        if (loc.claim or "").strip() != claim:
+    for loc in result.statements:
+        if (loc.statement or "").strip() != statement:
             continue
         for pos in loc.positions or []:
             span = f"{pos.start}-{pos.end}: " if pos.start is not None and pos.end is not None else ""
