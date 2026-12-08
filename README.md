@@ -121,9 +121,10 @@ finding across all five verifiers (`Finding`, exported from `lenz_io`):
   statement or citation (`is_issue=True` when it needs attention before
   publishing, `False` when it checks out).
   - `verifier == "fact"` populates `finding.fact` (`FactFindingDetail`:
-    key `sources`, `sources_researched` (the count of sources examined during
-    research, `None` when not reported), `url` to `/workbench/<id>` when a full
-    report was generated, and owner-only `coverage`).
+    `sources` (key sources), `sources_researched` (count of candidate sources
+    examined during research, `None` when not reported), `url` to
+    `/workbench/<id>` when a full report was generated, and owner-only
+    `coverage`).
   - `verifier == "citation"` populates `finding.citation`
     (`CitationFindingDetail`: `cited`, `source`, `reason`, `snippet`,
     `missing_quote`, `registry`, `hint`). Links and DOIs are read from `text`,

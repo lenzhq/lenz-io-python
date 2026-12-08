@@ -268,15 +268,20 @@ def test_fact_finding_coverage_present_null_and_absent() -> None:
 
 
 def test_fact_finding_sources_researched_present_zero_null_and_absent() -> None:
-    """``fact.sources_researched`` parses integer counts (including 0) and defaults to ``None``."""
+    """``fact.sources_researched`` parses integer counts (including 0), serializes cleanly, and defaults to ``None``."""
+    from pydantic import ValidationError
+
     present = _sample_fact_finding_dict()
     present["fact"] = {**present["fact"], "sources_researched": 24}
     fp = Finding.model_validate(present)
     assert fp.fact is not None
     assert fp.fact.sources_researched == 24
+    assert FactFindingDetail.model_validate(fp.fact.model_dump()).sources_researched == 24
 
     zero = FactFindingDetail.model_validate({"sources": [], "sources_researched": 0})
     assert zero.sources_researched == 0
+    assert zero.model_dump(exclude_none=True)["sources_researched"] == 0
+    assert FactFindingDetail.model_validate(zero.model_dump()).sources_researched == 0
 
     null_val = _sample_fact_finding_dict()
     null_val["fact"] = {**null_val["fact"], "sources_researched": None}
@@ -290,6 +295,10 @@ def test_fact_finding_sources_researched_present_zero_null_and_absent() -> None:
     assert fa.fact is not None
     assert fa.fact.sources_researched is None
     assert FactFindingDetail().sources_researched is None
+    assert "sources_researched" not in FactFindingDetail().model_dump(exclude_none=True)
+
+    with pytest.raises(ValidationError):
+        FactFindingDetail.model_validate({"sources_researched": 24.5})
 
 
 def test_check_response_carries_fact_coverage(any_client) -> None:

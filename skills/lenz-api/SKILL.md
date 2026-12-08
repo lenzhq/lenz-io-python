@@ -20,7 +20,7 @@ Lenz checks the facts, figures, and citations in your work so you can sign off o
 
 ### Verifiers
 
-- **`fact`** (`Fact check`): Verifies factual statements against independent primary and authoritative sources (or `supplied_sources`), returning `verdict`, `confidence`, `rationale`, and `fact` (`sources`, `url` to `/workbench/<id>` when a full report was generated, and owner-only `coverage`).
+- **`fact`** (`Fact check`): Verifies factual statements against independent primary and authoritative sources (or `supplied_sources`), returning `verdict`, `confidence`, `rationale`, and `fact` (`sources`; `sources_researched`, the count of candidate sources examined during research, or `None` when not reported; `url` to `/workbench/<id>` when a full report was generated; and owner-only `coverage`).
 - **`citation`** (`Citation check`): Verifies URLs, DOIs, statutes, regulations, and cases against the cited source (`citation.cited`, `citation.source`, `citation.snippet`, `citation.registry`).
 - **`math`** (`Math check`): Internal verifier for table sums, percentages, rates, and cross-section numbers. Clean checks pass silently (`0` checks); only surfaced issues emit a finding (`1` check).
 - **`visual`** (`Visual check`): Internal verifier for figures, charts, and tables in `.pdf` and `.docx` uploads inside `/review/file`. Clean checks pass silently (`0` checks); only surfaced issues emit a finding (`1` check).
