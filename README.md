@@ -341,7 +341,7 @@ exit (an out-of-checks run keeps wire `"code": "no_credits"` and adds
 
 ```text
 Lenz usage  (Pro plan)
-  1180 checks left  (140 / 1320 quota + 120 extra · 1 check each)
+  1300 checks left  (140 / 1320 quota + 120 extra · 1 check each)
   Extract:  4 / 1000 today  (1 check when statements are found; 0 if empty or cached)
   Checks reset in 3 days (Jan 1, 2027)
 ```
@@ -897,7 +897,7 @@ parsed as `ReviewEvent` with the final review on `event.review`. An async
 `/check` call sends `check.completed`, `check.failed`, or `check.cancelled`,
 parsed as `CheckEvent` (`CheckWebhookPayload`) with the final `Check` on
 `event.check` (and `event.findings`). Deduplicate on `event.event_id`: it is the
-same on every retry of one delivery. Fact checks escalated inside a review send
+same on every retry of one delivery. Fact checks inside a review send
 no separate `verification.*` or `check.*` events of their own, and events this
 SDK version does not recognize parse as a plain `WebhookEvent`: ignore them.
 

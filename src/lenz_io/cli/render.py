@@ -601,7 +601,9 @@ def render_usage(out: Output, u: Usage) -> None:
         detail = f"{c.used} / {c.total} quota"
         if c.extra:
             detail += f" + {c.extra} extra"
-        detail += " · 1 check each"
+        non_zero_costs = [v for v in u.costs.values() if v]
+        if not non_zero_costs or all(v == 1 for v in non_zero_costs):
+            detail += " · 1 check each"
         out.console.print(f"  [bold]{_count(c.remaining, 'check')} left[/bold]  [dim]({detail})[/dim]")
     ex = u.extract
     label = f"{'Extract:':<9}"

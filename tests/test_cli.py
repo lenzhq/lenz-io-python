@@ -1115,7 +1115,8 @@ def test_usage_pretty_singularizes_a_lone_check():
     )
     assert "1 check left" in text
     assert "99 / 100 quota · 1 check each" in text
-    assert "extra" not in text
+    balance_line = next(ln for ln in text.splitlines() if "check left" in ln)
+    assert "extra" not in balance_line
     assert "verification" not in text
     assert "assessment" not in text
 
@@ -1124,6 +1125,14 @@ def test_usage_pretty_renders_when_costs_are_omitted():
     text = _render_usage_text(_pool_usage(costs={}))
     assert "5070 checks left" in text
     assert "130 / 5200 quota + 200 extra · 1 check each" in text
+
+
+def test_usage_pretty_omits_flat_price_when_server_reports_non_unit_costs():
+    """On a server with non-1 capability costs, omit the flat '1 check each' tail."""
+    text = _render_usage_text(_pool_usage(costs={"verify": 10, "assess": 1}))
+    assert "5070 checks left" in text
+    assert "130 / 5200 quota + 200 extra" in text
+    assert "1 check each" not in text
 
 
 def test_usage_pretty_does_not_print_legacy_tier_or_depth_notes():

@@ -169,7 +169,7 @@ def _checks_unit_rename(text: str) -> str:
     return text
 
 
-def _usage_costs_render_gap(path: str, old: Any, new: Any) -> bool:
+def _usage_costs_render_gap(name: str, path: str, old: Any, new: Any) -> bool:
     """Whether a `render` text differs only by the retired `Ask:` / `Verify:` /
     `Assess:` rows, `depth "low"` note, or the `credits` -> `checks` / four-stage
     pipeline copy rename."""
@@ -179,12 +179,14 @@ def _usage_costs_render_gap(path: str, old: Any, new: Any) -> bool:
 
     cleaned_old = re.sub(r"^\s*Ask:.*?\n", "", old, flags=re.MULTILINE)
     cleaned_old = re.sub(r' · \d+ at depth "low"', "", cleaned_old)
-    cleaned_old = re.sub(
-        r"^(  \d+ credits? left)  \(≈ [^\n]+\)\n  Verify:[^\n]+\n  Assess:\s+\d+ left  (\([^\n]+\))\n",
-        r"\1  \2\n",
-        cleaned_old,
-        flags=re.MULTILINE,
-    )
+    if name.startswith("account__me_usage_"):
+        cleaned_old = re.sub(
+            r"^(  \d+ credits? left)  \(≈ [^\n]+\)\n  Verify:[^\n]+\n"
+            r"  Assess:\s+\d+ left  \(([^)\n]+?) · 1 credit each\)\n",
+            r"\1  (\2)\n",
+            cleaned_old,
+            flags=re.MULTILINE,
+        )
     return _checks_unit_rename(cleaned_old) == new
 
 
@@ -458,7 +460,7 @@ def test_newer_shape_reads_the_same(name: str) -> None:
         and not _empty_debate_render_gap(path, old, new)
         and not _failure_words_render_gap(path, old, new, canonical["body"].get("status") == "cancelled")
         and not _ask_hint_render_gap(path, old, new)
-        and not _usage_costs_render_gap(path, old, new)
+        and not _usage_costs_render_gap(name, path, old, new)
         and not _domain_entities_render_gap(path, old, new)
         and not _canonical_review_render_gap(name, path, canonical)
     ]
