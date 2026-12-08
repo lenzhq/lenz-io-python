@@ -187,9 +187,10 @@ def test_review_findings_models_parse_fact_and_citation_details() -> None:
     assert isinstance(f0.suggestion.edits[0], SuggestedEditItem)
     assert f0.suggestion.edits[0].replacement == "entered into force on 1 August 2024"
     assert isinstance(f0.fact, FactFindingDetail)
-    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "url", "coverage"}
-    # The sample payload carries no ``coverage`` key: absent parses as None.
+    assert set(FactFindingDetail.model_fields.keys()) == {"sources", "sources_researched", "url", "coverage"}
+    # The sample payload carries no ``coverage`` or ``sources_researched`` keys: absent parses as None.
     assert f0.fact.coverage is None
+    assert f0.fact.sources_researched is None
     assert f0.fact.url == "https://lenz.io/workbench/v_12345678"
     assert len(f0.fact.sources) == 1
     assert f0.fact.sources[0].source_name == "EUR-Lex"
@@ -264,6 +265,31 @@ def test_fact_finding_coverage_present_null_and_absent() -> None:
     fa = Finding.model_validate(absent)
     assert fa.fact is not None
     assert fa.fact.coverage is None
+
+
+def test_fact_finding_sources_researched_present_zero_null_and_absent() -> None:
+    """``fact.sources_researched`` parses integer counts (including 0) and defaults to ``None``."""
+    present = _sample_fact_finding_dict()
+    present["fact"] = {**present["fact"], "sources_researched": 24}
+    fp = Finding.model_validate(present)
+    assert fp.fact is not None
+    assert fp.fact.sources_researched == 24
+
+    zero = FactFindingDetail.model_validate({"sources": [], "sources_researched": 0})
+    assert zero.sources_researched == 0
+
+    null_val = _sample_fact_finding_dict()
+    null_val["fact"] = {**null_val["fact"], "sources_researched": None}
+    fn = Finding.model_validate(null_val)
+    assert fn.fact is not None
+    assert fn.fact.sources_researched is None
+
+    absent = _sample_fact_finding_dict()
+    assert "sources_researched" not in absent["fact"]
+    fa = Finding.model_validate(absent)
+    assert fa.fact is not None
+    assert fa.fact.sources_researched is None
+    assert FactFindingDetail().sources_researched is None
 
 
 def test_check_response_carries_fact_coverage(any_client) -> None:

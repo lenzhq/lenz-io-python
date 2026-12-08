@@ -121,8 +121,9 @@ finding across all five verifiers (`Finding`, exported from `lenz_io`):
   statement or citation (`is_issue=True` when it needs attention before
   publishing, `False` when it checks out).
   - `verifier == "fact"` populates `finding.fact` (`FactFindingDetail`:
-    `sources` examined, `url` to `/workbench/<id>` when a full report was
-    generated, and owner-only `coverage`).
+    key `sources`, `sources_researched` (the count of sources examined during
+    research, `None` when not reported), `url` to `/workbench/<id>` when a full
+    report was generated, and owner-only `coverage`).
   - `verifier == "citation"` populates `finding.citation`
     (`CitationFindingDetail`: `cited`, `source`, `reason`, `snippet`,
     `missing_quote`, `registry`, `hint`). Links and DOIs are read from `text`,
@@ -544,7 +545,7 @@ yourself — it's a single non-blocking poll.
 | `confidence` | `str \| None` | `"high"` \| `"medium"` \| `"low"` (`None` on `citation` or failed rows). |
 | `rationale` | `str \| None` | 1–2 sentence explanation leading with the specific fact, figure, date, or entity. |
 | `suggestion` | `Suggestion \| None` | `rewrite` (`str \| None`) and `edits` (`list[SuggestedEditItem]`). |
-| `fact` | `FactFindingDetail \| None` | Populated on `verifier == "fact"`: `sources` (`list[TraceSource]`), `url` (`str \| None`), and owner-only `coverage` (`Coverage \| None`). |
+| `fact` | `FactFindingDetail \| None` | Populated on `verifier == "fact"`: `sources` (`list[TraceSource]`), `sources_researched` (`int \| None`, the count of sources examined during research), `url` (`str \| None`), and owner-only `coverage` (`Coverage \| None`). |
 | `citation` | `CitationFindingDetail \| None` | Populated on `verifier == "citation"`: `cited`, `source`, `reason`, `snippet`, `missing_quote`, `registry`, `hint`. |
 | `failure` | `FailureBlock \| None` | Populated when `status == "failed"`. |
 

@@ -2919,8 +2919,11 @@ class Suggestion(_Lax):
 class FactFindingDetail(_Lax):
     """Fact-verifier detail block on a ``Finding``.
 
-    ``sources`` lists the pages examined; ``url`` links the full report when
-    one was generated. ``coverage`` is the warranty block for a completed fact
+    ``sources`` lists the key sources returned with the finding;
+    ``sources_researched`` counts every candidate source examined during
+    research for this statement (``None`` when not reported, including on
+    servers that predate it); ``url`` links the full report when one was
+    generated. ``coverage`` is the warranty block for a completed fact
     finding, sent only to the account that owns the review or check (on
     ``POST /check``, ``GET /checks/{id}``, ``GET /reviews/{id}`` and the
     ``review.completed`` webhook). It is ``None`` for anyone else, for a failed
@@ -2928,6 +2931,7 @@ class FactFindingDetail(_Lax):
     """
 
     sources: list[TraceSource] = Field(default_factory=list)
+    sources_researched: int | None = None
     url: str | None = None
     coverage: Coverage | None = None
 
