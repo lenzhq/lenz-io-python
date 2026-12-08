@@ -1718,8 +1718,8 @@ class AsyncLenz:
         Returns the completed ``ReviewFull``: read ``outcome``, then
         ``issues``. Polls on the review's own ``poll_after_seconds`` (never
         faster than every 5 s). ``on_update(review)`` is called on every poll
-        whose body changed, so you can show initial verdicts as soon as they
-        are in and each escalated verification as it lands; without it the helper is
+        whose body changed, so you can show each finding as soon as it is in
+        and each update to it as it lands; without it the helper is
         silent.
 
         Raises :class:`ReviewFailed` when the review ends ``failed`` (its
