@@ -1083,20 +1083,18 @@ def test_usage_json_success(monkeypatch):
 
 
 def test_usage_pretty_leads_with_the_credit_balance():
-    """One pool funds everything, so the balance is the headline; the
-    per-capability rows below it are projections, each with its price."""
+    """One pool funds everything at 1 action = 1 check, so the balance is the
+    single headline with quota and extra breakdown — no retired Verify/Assess split."""
     text = _render_usage_text(_pool_usage())
     assert "pro plan" in text
     assert "5070 checks left" in text
-    assert "≈ 5070 verifications · 5070 assessments" in text
-    # Per-capability rows beneath, in order, with the extra-check + price tails.
-    assert "5070 left" in text
     assert "130 / 5200 quota + 200 extra · 1 check each" in text
-    assert '5 at depth "low"' not in text
-    assert text.index("checks left") < text.index("Verify:")
-    assert text.index("Verify:") < text.index("Assess:") < text.index("Extract:")
+    assert "verifications" not in text
+    assert "assessments" not in text
+    assert "Verify:" not in text
+    assert "Assess:" not in text
     assert "Ask:" not in text
-    assert "+ 200 extra" in text.split("Assess:")[1].split("Extract:")[0]
+    assert text.index("checks left") < text.index("Extract:")
     assert "4 / 1000 today" in text
     assert "1 check when statements are found; 0 if empty or cached" in text
     assert "free" not in text
@@ -1107,7 +1105,7 @@ def test_usage_pretty_leads_with_the_credit_balance():
     assert "Sep 1, 2026" in text
 
 
-def test_usage_pretty_singularizes_a_lone_verification():
+def test_usage_pretty_singularizes_a_lone_check():
     text = _render_usage_text(
         _pool_usage(
             credits={"total": 100, "used": 99, "remaining": 1, "bonus": 0, "resets_at": "2026-09-01"},
@@ -1116,43 +1114,35 @@ def test_usage_pretty_singularizes_a_lone_verification():
         )
     )
     assert "1 check left" in text
-    assert "≈ 1 verification · 1 assessment" in text
+    assert "99 / 100 quota · 1 check each" in text
+    balance_line = next(ln for ln in text.splitlines() if "check left" in ln)
+    assert "extra" not in balance_line
+    assert "verification" not in text
+    assert "assessment" not in text
 
 
-def test_usage_pretty_falls_back_to_one_check_when_costs_are_omitted():
+def test_usage_pretty_renders_when_costs_are_omitted():
     text = _render_usage_text(_pool_usage(costs={}))
-    assert "≈ 5070 verifications · 5070 assessments" in text
-    assert "5070 left" in text
+    assert "5070 checks left" in text
+    assert "130 / 5200 quota + 200 extra · 1 check each" in text
 
 
-def test_usage_pretty_does_not_print_low_depth_note():
-    """Verify row shows its check price without the retired depth='low' note."""
-    text = _render_usage_text(_pool_usage())
-    verify_row = text.split("Verify:")[1].split("Assess:")[0]
-    assert "1 check each" in verify_row
-    assert "depth" not in verify_row
-    assert "Verify low" not in text
-    assert "verify_low" not in text
-    rows = [ln.strip().split(":")[0] for ln in text.splitlines() if " quota" in ln]
-    assert rows == ["Verify", "Assess"]
+def test_usage_pretty_omits_flat_price_when_server_reports_non_unit_costs():
+    """On a server with non-1 capability costs, omit the flat '1 check each' tail."""
+    text = _render_usage_text(_pool_usage(costs={"verify": 10, "assess": 1}))
+    assert "5070 checks left" in text
+    assert "130 / 5200 quota + 200 extra" in text
+    assert "1 check each" not in text
 
 
-def test_usage_pretty_omits_the_low_depth_note_on_a_server_without_it():
-    """A server predating depth pricing sends no depth prices. Say nothing
-    rather than assuming half of `verify`."""
-    # `cost_options` empty, not `costs` trimmed: the note reads the nested
-    # map now, so trimming the flat one would leave the note rendering and
-    # the test asserting nothing.
-    text = _render_usage_text(_pool_usage(cost_options={}))
-    assert "1 check each" in text
-    assert "depth" not in text
-
-
-def test_usage_pretty_omits_a_low_depth_note_that_equals_the_standard_price():
-    """`5 at depth "low"` beside `5 credits each` is noise, not information."""
+def test_usage_pretty_does_not_print_legacy_tier_or_depth_notes():
+    """Usage output shows one unified check balance without retired Verify/Assess rows or depth notes."""
     text = _render_usage_text(_pool_usage(cost_options={"verify": {"depth": {"standard": 1, "low": 1}}}))
     assert "1 check each" in text
     assert "depth" not in text
+    assert "Verify" not in text
+    assert "Assess" not in text
+    assert "verify_low" not in text
 
 
 def test_usage_pretty_never_reads_the_deprecated_alias():

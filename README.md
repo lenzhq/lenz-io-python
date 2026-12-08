@@ -172,8 +172,8 @@ edited = "".join(chars)
 ```
 
 **Waiting.** `review_and_wait` polls on the review's own
-`poll_after_seconds`. Pass `on_update=` to see initial verdicts as soon as
-they are in and each escalated verification as it lands; without it the helper is silent.
+`poll_after_seconds`. Pass `on_update=` to see each finding as soon as
+it is in and each update to it as it lands; without it the helper is silent.
 It raises `ReviewFailed` when the review fails (`review.failure.code` and
 `review.failure.hint` say why; the exception's `error_code` keeps its 2.x spelling) and `ReviewTimeout` after `timeout` seconds (600 by default); the review
 keeps running, and the error carries its `review_id` and the last body read.
@@ -323,7 +323,7 @@ lenz extract report.pdf                                        # extract from do
 lenz check "The EU AI Act took effect in March 2024."          # adaptive fact check (1 check)
 lenz check "The Act took effect in March 2024." --context "EU AI Act" --exclude-sources example.com
 lenz check --review-id <review_id> --review-index 0            # check an unchecked item from a review
-lenz usage                       # checks left, projections, and when they reset
+lenz usage                       # checks left, quota, and when they reset
 lenz config                      # show which key/base URL is in use
 # Legacy single-capability commands (still supported):
 lenz assess  "<claim 1>" "<claim 2>"                           # up to 20 claims
@@ -341,9 +341,7 @@ exit (an out-of-checks run keeps wire `"code": "no_credits"` and adds
 
 ```text
 Lenz usage  (Pro plan)
-  1180 checks left  (≈ 1180 verifications · 1180 assessments)
-  Verify:   1180 left  (140 / 1320 quota + 120 extra · 1 check each)
-  Assess:   1180 left  (140 / 1320 quota + 120 extra · 1 check each)
+  1300 checks left  (140 / 1320 quota + 120 extra · 1 check each)
   Extract:  4 / 1000 today  (1 check when statements are found; 0 if empty or cached)
   Checks reset in 3 days (Jan 1, 2027)
 ```
@@ -599,10 +597,10 @@ elif v.has_score:
 
 The `lenz` CLI prints it in a neutral colour with no `/10`.
 
-An assessment can return it too: an `assess` row, and a review's assessment,
-with `verdict == "No Public Record"`, `status == "completed"` and a
-`confidence` of `"medium"` or `"low"` (an assessment never says `"high"` here;
-`"low"` is the cue to run full verification). It has no score and
+The legacy `assess` method can return it too: an `assess` row with
+`verdict == "No Public Record"`, `status == "completed"` and a
+`confidence` of `"medium"` or `"low"` (an `assess` row never says `"high"` here;
+`"low"` is the cue to check it with `client.check()`). It has no score and
 `suggested_rewrite` is `None`. Branch on `row.verdict`:
 
 ```python
@@ -611,10 +609,9 @@ for row in client.assess(claims=claims).claims:
         print("No public record found that would show:", row.claim)
 ```
 
-In a review, an assessment that ends `No Public Record` is an issue
-(`is_issue` is true, the review reads `issues_found`), and the default
-`verdicts` that escalate to full verification include it (`policy.verdicts` lists them). An
-assessment whose reviewers did not reach an answer is not a
+In a review, a fact finding that ends `No Public Record` is an issue
+(`is_issue` is true and its `triage` is `"review"`). A
+fact check whose reviewers did not reach an answer is not a
 `No Public Record` row: it is a failed row, free, with `failure.code`
 `"upstream_unavailable"`, `retryable` true and the detail "The reviewers did
 not reach an answer.".
@@ -900,7 +897,7 @@ parsed as `ReviewEvent` with the final review on `event.review`. An async
 `/check` call sends `check.completed`, `check.failed`, or `check.cancelled`,
 parsed as `CheckEvent` (`CheckWebhookPayload`) with the final `Check` on
 `event.check` (and `event.findings`). Deduplicate on `event.event_id`: it is the
-same on every retry of one delivery. Fact checks escalated inside a review send
+same on every retry of one delivery. Fact checks inside a review send
 no separate `verification.*` or `check.*` events of their own, and events this
 SDK version does not recognize parse as a plain `WebhookEvent`: ignore them.
 

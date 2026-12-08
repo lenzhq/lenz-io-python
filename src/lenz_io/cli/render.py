@@ -13,7 +13,7 @@ import json
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any, NamedTuple, NoReturn
+from typing import Any, NoReturn
 
 from rich.console import Console
 from rich.markup import escape
@@ -544,30 +544,6 @@ def render_batch_details(out: Output, picks: list[tuple[str, str]], statuses: di
             out.console.print(f"[yellow]{label}[/yellow] — resume: lenz verify --resume {tid}")
 
 
-def _capacity_row(
-    out: Output,
-    label: str,
-    cap: _Projection,
-    cost: int | None = None,
-    *,
-    price_note: str = "",
-) -> None:
-    """One capability's slice of the check pool: usable total + breakdown.
-
-    ``remaining`` is how many of THESE calls the balance still buys (monthly
-    allowance + extra checks, in this capability's unit); the dim tail shows
-    the split — ``used / total quota``, ``+N extra`` when the account holds
-    non-expiring extra checks, and the per-call price when the server states one."""
-    detail = f"{cap.used} / {cap.total} quota"
-    if cap.extra:
-        detail += f" + {cap.extra} extra"
-    if cost:
-        detail += f" · {_count(cost, 'check')} each"
-        if price_note:
-            detail += f" · {price_note}"
-    out.console.print(f"  {label + ':':<9} {cap.remaining} left  [dim]({detail})[/dim]")
-
-
 def _count(n: int, unit: str) -> str:
     """``1 check`` / ``3 checks`` — singular when n == 1."""
     return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
@@ -616,18 +592,19 @@ def render_usage(out: Output, u: Usage) -> None:
     # Falls back to the slug on older servers.
     _plan = u.plan_label or u.plan or "—"
     out.console.print(f"[bold]Lenz usage[/bold]  [dim]({_plan} plan)[/dim]")
-    # The balance leads: one pool of checks funds everything, and the
-    # per-capability rows below are projections of it (wire key stays
-    # `credits`). Servers predating the pool send no `credits` block at all —
-    # then there is no balance to lead with, so skip the headline rather than
-    # print a confident "0 checks left".
+    # The balance leads: one pool of checks funds everything, at 1 action =
+    # 1 check (wire key stays `credits`). Servers predating the pool send no
+    # `credits` block at all — then there is no balance to lead with, so skip
+    # the headline rather than print a confident "0 checks left".
     if _has_credit_pool(u):
-        verifications = _count(_equivalent(u, "verify"), "verification")
-        assessments = _count(_equivalent(u, "assess"), "assessment")
-        equivalents = f"≈ {verifications} · {assessments}"
-        out.console.print(f"  [bold]{_count(u.credits.remaining, 'check')} left[/bold]  [dim]({equivalents})[/dim]")
-        _capacity_row(out, "Verify", _projection(u, "verify"), u.costs.get("verify"))
-        _capacity_row(out, "Assess", _projection(u, "assess"), u.costs.get("assess"))
+        c = u.credits
+        detail = f"{c.used} / {c.total} quota"
+        if c.extra:
+            detail += f" + {c.extra} extra"
+        non_zero_costs = [v for v in u.costs.values() if v]
+        if not non_zero_costs or all(v == 1 for v in non_zero_costs):
+            detail += " · 1 check each"
+        out.console.print(f"  [bold]{_count(c.remaining, 'check')} left[/bold]  [dim]({detail})[/dim]")
     ex = u.extract
     label = f"{'Extract:':<9}"
     if ex.unlimited:
@@ -646,31 +623,6 @@ def _has_credit_pool(u: Usage) -> bool:
     """Did this server report a check pool (wire key ``credits``) at all? (False pre-2026-08-29.)"""
     c = u.credits
     return bool(c.total or c.remaining or c.used or c.extra or u.costs)
-
-
-class _Projection(NamedTuple):
-    """The check pool in one capability's unit (calls it would buy)."""
-
-    used: int
-    total: int
-    remaining: int
-    extra: int
-
-
-#: The price each capability's row is projected at when the price list leaves it out.
-_DEFAULT_COSTS = {"verify": 1, "assess": 1}
-
-
-def _projection(u: Usage, capability: str) -> _Projection:
-    """``u.credits`` divided by the capability's price (``u.costs``)."""
-    cost = u.costs.get(capability) or _DEFAULT_COSTS.get(capability, 1)
-    total, left = u.credits.total // cost, u.credits.remaining // cost
-    return _Projection(max(0, total - left), total, left, u.credits.extra // cost)
-
-
-def _equivalent(u: Usage, capability: str) -> int:
-    """How many ``capability`` calls the remaining balance buys."""
-    return _projection(u, capability).remaining
 
 
 def render_config(out: Output, payload: dict[str, Any]) -> None:

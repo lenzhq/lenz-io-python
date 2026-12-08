@@ -1,9 +1,8 @@
-"""``lenz review`` — review a whole draft in one call: every claim gets an
-initial check, the ones that look wrong or uncertain escalate to full source
-verification, and the issues come back with suggested rewrites.
+"""``lenz review`` — review a whole draft in one call: every claim gets a
+fact check, and the issues come back with suggested rewrites.
 
-Progress is shown by default on a terminal: initial verdicts print as soon as
-they are in, and each row is rewritten when its verification lands. The final
+Progress is shown by default on a terminal: verdicts print as soon as they
+are in, and a row is rewritten when its finding is updated. The final
 result goes to stdout; ``--json`` (or a non-terminal stdout) prints the review
 body instead.
 
@@ -160,8 +159,7 @@ def review(
 ) -> None:
     """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else.
 
-    Costs 1 check per statement checked, plus 1 per checked citation; escalating a statement
-    costs nothing extra.
+    Costs 1 check per statement checked, plus 1 per checked citation.
     """
     _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
     state: CLIState = ctx.obj
