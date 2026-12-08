@@ -37,7 +37,15 @@ from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
 from .render import Output, deprecation_notice
-from .review import _RESULT_LABEL, EXIT_OTHER, _count, _print_link, _print_text
+from .review import (
+    _CITATION_REASON_WORDS as CITATION_FINDING_WORDS,
+    _RESULT_LABEL,
+    _UNCHECKED_CITATION_WORDS as _UNCHECKED_WORDS,
+    EXIT_OTHER,
+    _count,
+    _print_link,
+    _print_text,
+)
 
 _EXIT_BY_OUTCOME = {"clean": 0, "needs_review": 0, "issues_found": 1}
 _URL = re.compile(r"^https?://\S+$", re.IGNORECASE)
@@ -259,31 +267,6 @@ def render_citecheck(out: Output, check: Citecheck) -> None:
     line = more_found_line(check)
     if line:
         out.console.print(f"\n[dim]{escape(line)}[/dim]")
-
-
-#: The issue findings, most serious first, with the words each issue uses for them.
-CITATION_FINDING_WORDS = {
-    "doi_not_found": "DOI not registered",
-    "page_not_found": "page not found",
-    "contradicted": "contradicted",
-    "quote_not_in_source": "quote not in the source",
-    "not_in_source": "not in the source",
-    "partly_supported": "partly supported",
-    "metadata_mismatch": "reference details differ",
-}
-
-#: Why a source could not be checked, when the server sent no hint.
-_UNCHECKED_WORDS = {
-    "no_text": "The page gave no text to read.",
-    "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
-    "login_required": "The page needs a login.",
-    "unsupported_site": "Lenz does not read this site.",
-    "no_statement": "No sentence in the draft rests on this source.",
-    "other_version": "Only a preprint could be read, and its wording may differ from the published paper.",
-    "inconclusive": "The check could not decide from this page.",
-    "ambiguous_reference": "The DOI could not be read off the reference with certainty.",
-    "invalid_url": "This is not a public web address.",
-}
 
 
 def _sources(n: int) -> str:

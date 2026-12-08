@@ -1,4 +1,4 @@
-"""Phase 5 deprecated-API cleanup tests for the `lenz` CLI, README, and examples.
+"""Deprecated-API cleanup tests for the `lenz` CLI, README, and examples.
 
 Verifies:
 1. Stripped-deprecated payloads (no `outcome`, `summary`, `claims`, `is_issue`,
@@ -165,6 +165,8 @@ def test_stripped_deprecated_render_review_and_progress():
     assert "1 more statement was found but not checked. (limit: 25)" in full_text
 
     issues_text = _render_to_str(render_review, model, issues_only=True)
+    assert "The treaty entered into force in 2020." in issues_text
+    assert "No issues." not in issues_text
     assert "Needs review" in issues_text
     assert "Adoption grew quickly in 2024." in issues_text
     assert "GDP rose 2%" not in issues_text
@@ -279,6 +281,121 @@ def test_legacy_cli_subcommands_emit_stderr_deprecation_notice_and_keep_json_std
     assert "lenz check" in res_cite.stderr
 
 
+def test_review_issues_preserves_unchecked_citations_and_citation_reasons():
+    # 1. Review containing only a not_checked citation lists it under "Check these by hand" in --issues.
+    unchecked_only = ReviewFull.model_validate(
+        {
+            "review_id": "rev_unc",
+            "status": "completed",
+            "result": "clean",
+            "credits": {"charged": 0},
+            "findings": [
+                {
+                    "index": 0,
+                    "verifier": "citation",
+                    "status": "completed",
+                    "triage": "not_checked",
+                    "statement": "A paywalled citation.",
+                    "verdict": "Not checked",
+                    "citation": {
+                        "cited": {"url": "https://example.org/paywall"},
+                        "reason": "login_required",
+                        "hint": "Page asks for [bold]login[/bold].",
+                    },
+                }
+            ],
+        }
+    )
+    text_unc = _render_to_str(render_review, unchecked_only, issues_only=True)
+    assert "Check these by hand" in text_unc
+    assert "Page asks for [bold]login[/bold]." in text_unc
+    assert "https://example.org/paywall" in text_unc
+    assert "No issues." not in text_unc
+
+    # 2. Unsupported citation findings without rationale still print actionable reason (DOI / page not found),
+    #    failed citation findings print their link, and Rich markup in statement/rationale is escaped.
+    cit_reasons = ReviewFull.model_validate(
+        {
+            "review_id": "rev_cit",
+            "status": "completed",
+            "result": "issues_found",
+            "credits": {"charged": 2},
+            "findings": [
+                {
+                    "index": 0,
+                    "verifier": "citation",
+                    "status": "completed",
+                    "triage": "fix",
+                    "statement": "Claim with [red]bad[/red] DOI.",
+                    "verdict": "Unsupported",
+                    "citation": {"cited": {"doi": "10.9999/missing"}, "reason": "doi_not_found"},
+                },
+                {
+                    "index": 1,
+                    "verifier": "citation",
+                    "status": "completed",
+                    "triage": "fix",
+                    "statement": "Claim with dead link.",
+                    "verdict": "Unsupported",
+                    "citation": {"cited": {"url": "https://example.org/404"}, "reason": "page_not_found"},
+                },
+                {
+                    "index": 2,
+                    "verifier": "citation",
+                    "status": "failed",
+                    "statement": "Timed-out citation.",
+                    "citation": {"cited": {"url": "https://example.org/slow"}},
+                    "failure": {"code": "timeout", "hint": "Fetch timed out."},
+                },
+            ],
+        }
+    )
+    text_cit = _render_to_str(render_review, cit_reasons, issues_only=True)
+    assert "Claim with [red]bad[/red] DOI." in text_cit
+    assert "DOI not registered." in text_cit
+    assert "Page not found." in text_cit
+    assert "https://example.org/slow" in text_cit
+
+
+def test_review_issues_falls_back_to_flagged_when_triage_omitted():
+    # Pre-triage findings body (triage=None, is_issue=True) still surfaces in --issues and summary.
+    pre_triage = ReviewFull.model_validate(
+        {
+            "review_id": "rev_pre_triage",
+            "status": "completed",
+            "result": "issues_found",
+            "credits": {"charged": 1},
+            "findings": [
+                {
+                    "index": 0,
+                    "verifier": "fact",
+                    "status": "completed",
+                    "is_issue": True,
+                    "statement": "Legacy finding without triage.",
+                    "verdict": "Inaccurate",
+                    "confidence": "high",
+                    "rationale": "Wrong [bold]date[/bold].",
+                }
+            ],
+        }
+    )
+    text = _render_to_str(render_review, pre_triage, issues_only=True)
+    assert "1 completed, 1 issue" in text.splitlines()[0]
+    assert "Legacy finding without triage." in text
+    assert "Wrong [bold]date[/bold]." in text
+    assert "No issues." not in text
+
+
+def test_is_full_review_body_accepts_canonical_and_rejects_malformed():
+    from lenz_io._core import _is_full_review_body
+
+    assert _is_full_review_body({"review_id": "r1", "status": "completed", "findings": []}, "r1") is True
+    assert _is_full_review_body({"review_id": "r1", "status": "completed", "findings": []}, "r2") is False
+    assert _is_full_review_body({"review_id": "r1", "findings": []}, "r1") is False
+    assert _is_full_review_body({"review_id": "r1", "status": "completed"}, "r1") is False
+    assert _is_full_review_body("not a dict", "r1") is False
+
+
 # ── AST Ratchets: CLI deprecated endpoints & properties ─────────────────────
 
 _DEPRECATED_SDK_METHODS = frozenset(
@@ -334,9 +451,11 @@ def _attr_names_in_node(node: ast.AST) -> list[tuple[int, str]]:
 def _client_method_calls(tree: ast.AST) -> list[tuple[int, str]]:
     hits: list[tuple[int, str]] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "client":
-            if node.attr in _DEPRECATED_SDK_METHODS:
-                hits.append((node.lineno, node.attr))
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in _DEPRECATED_SDK_METHODS:
+                hits.append((node.lineno, node.func.attr))
+        elif isinstance(node, ast.Attribute) and node.attr == "verifications":
+            hits.append((node.lineno, node.attr))
     return hits
 
 

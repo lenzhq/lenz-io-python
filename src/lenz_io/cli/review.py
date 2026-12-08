@@ -7,15 +7,14 @@ they are in, and each row is rewritten when its verification lands. The final
 result goes to stdout; ``--json`` (or a non-terminal stdout) prints the review
 body instead.
 
-The exit code is the review's ``outcome``, so a CI step can gate on it and
+The exit code is the review's ``result``, so a CI step can gate on it and
 never read an outage as a clean draft::
 
-    0  clean          every selected claim checked, no issue
-    1  issues_found   at least one claim is False, Mostly False or Mixed (or
-                      has No Public Record), or a source does not say what
-                      the draft says it does
-    2  anything else  incomplete, unchecked, failed, timed out, or an error
-                      (a bad key, no checks left, a bad flag)
+    0  clean          every selected check completed with no issue
+    1  issues /       ``issues_found`` or ``needs_review`` — at least one
+       needs review   finding needs attention before publishing
+    2  anything else  ``incomplete``, ``unchecked``, failed, timed out, or an
+                      error (a bad key, no checks left, a bad flag)
 
 The draft's first 20 sources (its links and DOIs; in a file, keep links as
 markdown links) are checked too, at 1 check per checked citation: their
@@ -504,11 +503,7 @@ def render_progress(review: ReviewFull | None) -> Any:
     table.add_column(justify="right", style="dim")
     table.add_column(min_width=26)
     table.add_column()
-    total = (
-        review.progress.total
-        if review.progress is not None and review.progress.total is not None and review.progress.total > 0
-        else len(review.findings)
-    )
+    total = max(len(review.findings), max(f.index for f in review.findings) + 1)
     for f in review.findings:
         table.add_row(f"[{f.index + 1}/{total}]", _finding_progress_cell(f), Text(_truncate(f.statement or "")))
     if progress_label:
@@ -544,7 +539,7 @@ def _summary_line(review: ReviewFull) -> str:
         parts.append(", ".join(b for b in stat_buckets if b))
     elif review.findings:
         completed = sum(1 for f in review.findings if f.status == "completed")
-        fix = sum(1 for f in review.findings if f.triage == "fix")
+        fix = sum(1 for f in review.findings if f.triage == "fix" or (f.triage is None and f.flagged))
         closer = sum(1 for f in review.findings if f.triage == "review")
         failed = sum(1 for f in review.findings if f.status == "failed")
         stat_buckets = [
@@ -622,6 +617,17 @@ _VERIFIER_LABEL = {
     "logic": "logic",
 }
 
+#: Actionable wording for citation ``reason`` codes when a finding has no rationale.
+_CITATION_REASON_WORDS = {
+    "doi_not_found": "DOI not registered",
+    "page_not_found": "page not found",
+    "contradicted": "contradicted",
+    "quote_not_in_source": "quote not in the source",
+    "not_in_source": "not in the source",
+    "partly_supported": "partly supported",
+    "metadata_mismatch": "reference details differ",
+}
+
 #: Why a citation could not be checked, when the server sent no hint.
 _UNCHECKED_CITATION_WORDS = {
     "no_text": "The page gave no text to read.",
@@ -650,10 +656,10 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
     vlabel = _VERIFIER_LABEL.get(f.verifier, f.verifier)
     out.console.print(f"  {_verdict_text(f.verdict, f.confidence)} [dim]· {escape(vlabel)}[/dim]")
 
-    if f.rationale:
-        _print_text(out, f.rationale)
-
-    if f.citation is not None:
+    if f.citation is None:
+        if f.rationale:
+            _print_text(out, f.rationale)
+    else:
         cited = f.citation.cited
         link = cited.url or (f"doi:{cited.doi}" if cited.doi else None)
         if link:
@@ -675,6 +681,12 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
             reason = f.citation.hint or _UNCHECKED_CITATION_WORDS.get(f.citation.reason or "", "")
             if reason:
                 _print_text(out, reason, style="dim")
+        elif f.rationale:
+            _print_text(out, f"Reviewer's note: {f.rationale}", style="dim")
+        elif f.citation.reason:
+            reason_words = _CITATION_REASON_WORDS.get(f.citation.reason)
+            if reason_words:
+                _print_text(out, reason_words[:1].upper() + reason_words[1:] + ".", style="dim")
 
     if f.suggestion and f.suggestion.rewrite:
         out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
@@ -689,7 +701,7 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
 
 def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
     """The final result on stdout: a summary line, warnings, then one block per finding
-    (or per flagged/failed finding with ``--issues``), plus any unchecked overflow note."""
+    (or per flagged/failed/unchecked finding with ``--issues``), plus any unchecked overflow note."""
     out.console.print(_summary_line(review))
     if review.failure is not None:
         unreadable = review.failure.code == "page_unreadable"
@@ -702,11 +714,14 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
     render_run_warnings(out, review.warnings)
 
     findings = review.findings
-    total = len(findings)
+    total = max(len(findings), max((f.index for f in findings), default=-1) + 1)
     if issues_only:
-        fix_items = [f for f in findings if f.status == "completed" and f.triage == "fix"]
+        fix_items = [
+            f for f in findings if f.status == "completed" and (f.triage == "fix" or (f.triage is None and f.flagged))
+        ]
         review_items = [f for f in findings if f.status == "completed" and f.triage == "review"]
         failed_items = [f for f in findings if f.status == "failed"]
+        unchecked_items = [f for f in findings if f.status == "completed" and f.triage == "not_checked"]
         for f in fix_items:
             out.console.print()
             _render_finding(out, f, total)
@@ -718,7 +733,12 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
             for f in review_items:
                 out.console.print()
                 _render_finding(out, f, total)
-        if not fix_items and not review_items and not failed_items and review.failure is None:
+        if unchecked_items:
+            out.console.print("\n[bold]Check these by hand[/bold] [dim](Lenz could not check them)[/dim]")
+            for f in unchecked_items:
+                out.console.print()
+                _render_finding(out, f, total)
+        if not fix_items and not review_items and not failed_items and not unchecked_items and review.failure is None:
             out.console.print("\n[green]No issues.[/green]")
         _rewrite_note(out, findings)
         _unchecked_note(out, review)
