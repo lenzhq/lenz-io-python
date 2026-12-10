@@ -1438,3 +1438,222 @@ async def test_async_get_review_triage_validation_errors() -> None:
         with pytest.raises(LenzUsageError) as exc_combo:
             await client.get_review("rev_t2", view="issues", triage=["fix"])  # type: ignore[call-overload]
         assert exc_combo.value.param == "triage"
+
+
+@pytest.mark.parametrize(
+    ("verifier", "review_index"),
+    [
+        ("fact", 0),
+        ("fact", 7),
+        ("citation", 3),
+        ("math", 12),
+        ("logic", 4),
+        ("visual", 2),
+    ],
+)
+def test_finding_review_index_parses_for_all_verifiers_and_roundtrips(verifier: str, review_index: int) -> None:
+    """``Finding.review_index`` parses across all five verifiers and preserves priority vs review order."""
+    payload = {
+        "index": 0,
+        "review_index": review_index,
+        "verifier": verifier,
+        "status": "completed",
+        "triage": "fix",
+        "statement": f"Sample {verifier} statement.",
+        "verdict": "Inaccurate" if verifier != "citation" else "Contradicted",
+    }
+    finding = Finding.model_validate(payload)
+    assert finding.index == 0
+    assert finding.review_index == review_index
+    assert finding.verifier == verifier
+    assert finding.model_dump(exclude_none=True)["review_index"] == review_index
+    assert Finding.model_validate(finding.model_dump()).review_index == review_index
+
+
+def test_finding_review_index_optional_null_and_validation() -> None:
+    """Older payloads omitting ``review_index`` (or sending ``null``) parse cleanly as ``None``."""
+    from pydantic import ValidationError
+
+    from lenz_io import UncheckedItem
+
+    absent = Finding.model_validate(_sample_fact_finding_dict())
+    assert absent.review_index is None
+    assert "review_index" not in absent.model_dump(exclude_none=True)
+
+    null_val = Finding.model_validate({**_sample_fact_finding_dict(), "review_index": None})
+    assert null_val.review_index is None
+    assert Finding().review_index is None
+
+    with pytest.raises(ValidationError):
+        Finding.model_validate({"index": 0, "review_index": 2.5})
+
+    # UncheckedItem also cleanly accepts verifier="visual".
+    visual_unchecked = UncheckedItem.model_validate(
+        {"verifier": "visual", "index": 4, "statement": "Figure 5 chart", "positions": []}
+    )
+    assert visual_unchecked.verifier == "visual"
+    assert visual_unchecked.index == 4
+
+
+def test_check_accepts_finding_with_review_index_and_standalone_finding(any_client) -> None:
+    """Passing a checkable ``Finding`` to ``check()`` forwards ``review_index`` with ``review_id``."""
+    from lenz_io import Position, UncheckedItem
+
+    completed_body = {
+        "check_id": "chk_from_finding",
+        "verifier": "fact",
+        "status": "completed",
+        "result": "issues_found",
+        "created_at": "2026-10-12T10:00:00Z",
+        "completed_at": "2026-10-12T10:00:05Z",
+        "language": "en",
+        "poll_after_seconds": None,
+        "credits": {"charged": 2},
+        "findings": [{**_sample_fact_finding_dict(), "review_index": 7}],
+        "failure": None,
+    }
+    fact_finding = Finding.model_validate(
+        {
+            **_sample_fact_finding_dict(),
+            "index": 0,
+            "review_index": 7,
+            "verifier": "fact",
+        }
+    )
+    cit_finding_no_stmt = Finding(
+        index=1,
+        review_index=3,
+        verifier="citation",
+        status="failed",
+        statement=None,
+    )
+    legacy_finding = Finding(
+        index=2,
+        review_index=None,
+        verifier="math",
+        status="failed",
+        statement="10 + 15 = 30.",
+    )
+    standalone_fact = Finding(
+        index=0,
+        review_index=7,
+        verifier="fact",
+        statement="Standalone statement.",
+        positions=[Position(start=0, end=21, text="Standalone statement.")],
+    )
+    standalone_cit_doi = Finding(
+        index=0,
+        review_index=2,
+        verifier="citation",
+        statement="DOI cited statement.",
+        citation=CitationFindingDetail(
+            cited=CitationCited(doi="10.1038/nature12373", quotes=["quoted excerpt"]),
+        ),
+    )
+    standalone_cit_url = Finding(
+        index=1,
+        review_index=4,
+        verifier="citation",
+        statement="URL cited statement.",
+        citation=CitationFindingDetail(
+            cited=CitationCited(url="https://example.org/paper"),
+        ),
+    )
+    standalone_cit_ref_only = Finding(
+        index=2,
+        review_index=5,
+        verifier="citation",
+        statement="Ref-only cited statement.",
+        citation=CitationFindingDetail(
+            cited=CitationCited(reference="Smith (2020)"),
+        ),
+    )
+
+    with respx.mock(base_url="https://lenz.io/api/v1") as mock:
+        post_route = mock.post("/check").respond(200, json=completed_body)
+        with any_client.make(api_key="lenz_" + "a" * 32) as client:
+            res = client.check(
+                items=[fact_finding, cit_finding_no_stmt, legacy_finding],
+                verifier="fact",
+                review_id="rev_parent_1",
+            )
+            assert res.findings[0].review_index == 7
+            sent = json.loads(post_route.calls.last.request.content)
+            assert sent == {
+                "verifier": "fact",
+                "review_id": "rev_parent_1",
+                "items": [
+                    {"statement": "The EU AI Act took effect in March 2024.", "review_index": 7},
+                    {"review_index": 3},
+                    {"statement": "10 + 15 = 30."},
+                ],
+            }
+
+            # Standalone check without review_id omits review_index and keeps positions / citation details.
+            client.check(items=[standalone_fact], verifier="fact")
+            sent_standalone = json.loads(post_route.calls.last.request.content)
+            assert sent_standalone == {
+                "verifier": "fact",
+                "items": [
+                    {
+                        "statement": "Standalone statement.",
+                        "positions": [{"start": 0, "end": 21, "text": "Standalone statement."}],
+                    }
+                ],
+            }
+
+            client.check(
+                items=[standalone_cit_doi, standalone_cit_url, standalone_cit_ref_only],
+                verifier="citation",
+            )
+            sent_cit = json.loads(post_route.calls.last.request.content)
+            assert sent_cit == {
+                "verifier": "citation",
+                "items": [
+                    {"statement": "DOI cited statement.", "doi": "10.1038/nature12373", "quotes": ["quoted excerpt"]},
+                    {"statement": "URL cited statement.", "url": "https://example.org/paper"},
+                    {"statement": "Ref-only cited statement."},
+                ],
+            }
+
+            # Validation errors: visual items with review_id, invalid review_index, blank finding.
+            visual_finding = Finding(index=0, review_index=1, verifier="visual", statement="Chart mismatch.")
+            with pytest.raises(LenzUsageError) as exc_vis_f:
+                client.check(items=[visual_finding], review_id="rev_parent_1")
+            assert exc_vis_f.value.code == "invalid_argument"
+            assert exc_vis_f.value.param == "items[0]"
+
+            visual_unchecked = UncheckedItem(verifier="visual", index=2, statement="Figure 3.")
+            with pytest.raises(LenzUsageError) as exc_vis_u:
+                client.check(items=[visual_unchecked], review_id="rev_parent_1")
+            assert exc_vis_u.value.code == "invalid_argument"
+            assert exc_vis_u.value.param == "items[0]"
+
+            bad_ridx_finding = Finding(index=0, review_index=-1, verifier="fact", statement="Bad index.")
+            with pytest.raises(LenzUsageError) as exc_neg:
+                client.check(items=[bad_ridx_finding], review_id="rev_parent_1")
+            assert exc_neg.value.code == "invalid_argument"
+            assert exc_neg.value.param == "items[0].review_index"
+
+            blank_finding = Finding(index=0, review_index=None, verifier="fact", statement="   ")
+            with pytest.raises(LenzUsageError) as exc_blank:
+                client.check(items=[blank_finding], review_id="rev_parent_1")
+            assert exc_blank.value.code == "blank_item"
+            assert exc_blank.value.param == "items[0]"
+
+
+def test_cli_json_preserves_finding_review_index() -> None:
+    """CLI ``--json`` serialization includes ``review_index`` on ``Finding`` items."""
+    from lenz_io.cli.render import _model_json
+
+    chk = Check.model_validate(
+        {
+            "check_id": "chk_json",
+            "verifier": "fact",
+            "status": "completed",
+            "findings": [{**_sample_fact_finding_dict(), "index": 0, "review_index": 5}],
+        }
+    )
+    dumped = _model_json(chk)
+    assert dumped["findings"][0]["index"] == 0
+    assert dumped["findings"][0]["review_index"] == 5

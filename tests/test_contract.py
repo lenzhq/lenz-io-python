@@ -774,6 +774,7 @@ def test_unified_fact_check_contract():
         "findings": [
             {
                 "index": 0,
+                "review_index": 0,
                 "verifier": "fact",
                 "status": "completed",
                 "is_issue": True,
@@ -805,5 +806,6 @@ def test_unified_fact_check_contract():
     errors = _check(check_payload, Check)
     assert errors == []
     parsed = Check.model_validate(check_payload)
+    assert parsed.findings[0].review_index == 0
     assert parsed.findings[0].fact is not None
     assert parsed.findings[0].fact.url == "https://lenz.io/c/v_12345678"

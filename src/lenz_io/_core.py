@@ -71,6 +71,7 @@ from .models import (
     ExtractedClaims,
     ExtractedStatement,
     FailureBlock,
+    Finding,
     ReviewFull,
     ReviewList,
     ReviewMoreCitation,
@@ -1525,6 +1526,12 @@ def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool =
     if isinstance(item, ReviewMoreCitation):
         return {"review_index": item.index}
     if isinstance(item, UncheckedItem):
+        if has_review_id and item.verifier == "visual":
+            raise LenzUsageError(
+                f"{param}[{index}] is a visual item; visual review_index cannot be passed to check().",
+                code="invalid_argument",
+                param=f"{param}[{index}]",
+            )
         dumped = {"statement": item.statement}
         if has_review_id:
             dumped["review_index"] = item.index
@@ -1533,6 +1540,37 @@ def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool =
         if item.citation is not None:
             dumped["citation"] = item.citation
         if _blank(dumped["statement"]) and dumped.get("review_index") is None:
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, Finding):
+        if has_review_id and item.verifier == "visual":
+            raise LenzUsageError(
+                f"{param}[{index}] is a visual finding; visual review_index cannot be passed to check().",
+                code="invalid_argument",
+                param=f"{param}[{index}]",
+            )
+        dumped = {}
+        if item.statement is not None:
+            dumped["statement"] = item.statement
+        if has_review_id and item.review_index is not None:
+            if isinstance(item.review_index, bool) or not isinstance(item.review_index, int) or item.review_index < 0:
+                raise LenzUsageError(
+                    f"{param}[{index}].review_index must be a non-negative integer (got {item.review_index!r}).",
+                    code="invalid_argument",
+                    param=f"{param}[{index}].review_index",
+                )
+            dumped["review_index"] = item.review_index
+        elif not has_review_id and item.positions:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if not has_review_id and item.citation is not None:
+            cited = item.citation.cited
+            if cited.doi:
+                dumped["doi"] = cited.doi
+            elif cited.url:
+                dumped["url"] = cited.url
+            if cited.quotes:
+                dumped["quotes"] = list(cited.quotes)
+        if _blank(dumped.get("statement")) and dumped.get("review_index") is None:
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return dumped
     if isinstance(item, Mapping):
