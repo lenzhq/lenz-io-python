@@ -147,8 +147,8 @@ _TERMINAL_STATUSES = ("completed", "needs_input", "failed", "cancelled")
 # ceiling stops it stalling a wait well inside its own timeout.
 POLL_HINT_MIN = 1.0
 POLL_HINT_MAX = 30.0
-# ``review_and_wait`` reads the review's own ``poll_after_seconds`` (10 s while
-# assessing, 15 s while verifying). A review takes minutes, so nothing is
+# ``review_and_wait`` reads the review's own ``poll_after_seconds`` while
+# the review is queued or running. A review takes minutes, so nothing is
 # gained by polling faster than this floor, whatever the body says.
 REVIEW_POLL_FLOOR = 5.0
 REVIEW_POLL_DEFAULT = 10.0

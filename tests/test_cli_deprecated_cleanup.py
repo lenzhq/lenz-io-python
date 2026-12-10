@@ -174,7 +174,7 @@ def test_stripped_deprecated_render_review_and_progress():
     in_flight = ReviewFull.model_validate(
         {
             **payload,
-            "status": "verifying",
+            "status": "running",
             "result": None,
             "progress": {"message": "Checking statements…", "completed": 2, "total": 3},
         }

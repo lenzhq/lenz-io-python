@@ -1009,7 +1009,7 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
         {
             "review_id": "rev_psw_1",
             "view": "full",
-            "status": "verifying",
+            "status": "running",
             "outcome": None,
             "created_at": "2026-10-12T10:00:00Z",
             "completed_at": None,
@@ -1169,7 +1169,7 @@ def test_run_progress_stats_and_warnings_models_and_exports() -> None:
     null_review = ReviewFull.model_validate(
         {
             "review_id": "rev_nulls",
-            "status": "verifying",
+            "status": "running",
             "progress": {"message": None, "completed": None, "total": None},
             "stats": {"checked": None, "issues": None, "failed": None, "unchecked": None, "sources": None},
             "warnings": None,
@@ -1747,3 +1747,102 @@ def test_cli_json_preserves_finding_review_index() -> None:
     dumped = _model_json(chk)
     assert dumped["findings"][0]["index"] == 0
     assert dumped["findings"][0]["review_index"] == 5
+
+
+def test_unified_running_status_alias_and_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Canonical 2026-10-11 ``running`` status across Review, Citecheck, and Check."""
+    import asyncio
+    from typing import get_args
+
+    import lenz_io
+    from lenz_io import AsyncLenz, Citecheck, ReviewFull, RunStatus, async_client as async_mod, models
+
+    assert "RunStatus" in lenz_io.__all__
+    assert "RunStatus" in models.__all__
+    assert get_args(RunStatus) == ("queued", "running", "completed", "failed", "cancelled")
+
+    # Check has no ``activity`` field; payloads without it validate cleanly.
+    assert "activity" not in Check.model_fields
+    chk = Check.model_validate({"check_id": "chk_run", "verifier": "fact", "status": "running"})
+    assert chk.status == "running"
+
+    base_url = "https://lenz.io/api/v1"
+    monkeypatch.setattr("lenz_io.client.time.sleep", lambda _s: None)
+    rev_base = {"review_id": "rev_run", "view": "full", "issues": [], "failures": [], "claims": []}
+    queued_rev = {**rev_base, "status": "queued", "poll_after_seconds": 5}
+    running_rev = {
+        **rev_base,
+        "status": "running",
+        "poll_after_seconds": 5,
+        "progress": {"message": "Checking statements…", "completed": 1, "total": 2},
+    }
+    done_rev = {
+        **rev_base,
+        "status": "completed",
+        "result": "clean",
+        "outcome": "clean",
+    }
+    rev_updates: list[str] = []
+    with respx.mock(base_url=base_url) as mock:
+        mock.post("/review").respond(202, json={"review_id": "rev_run", "status": "queued"})
+        mock.get("/reviews/rev_run").mock(
+            side_effect=[
+                respx.MockResponse(200, json=queued_rev),
+                respx.MockResponse(200, json=running_rev),
+                respx.MockResponse(200, json=done_rev),
+            ]
+        )
+        with Lenz(api_key="lenz_test", base_url=base_url) as client:
+            final_rev = client.review_and_wait("Draft.", on_update=lambda rv: rev_updates.append(rv.status))
+    assert isinstance(final_rev, ReviewFull)
+    assert final_rev.status == "completed"
+    assert rev_updates == ["queued", "running", "completed"]
+
+    cc_base = {"citecheck_id": "cc_run", "citations": [], "citation_issues": [], "citation_failures": []}
+    queued_cc = {**cc_base, "status": "queued", "poll_after_seconds": 5}
+    running_cc = {**cc_base, "status": "running", "poll_after_seconds": 5}
+    done_cc = {**cc_base, "status": "completed", "result": "clean", "outcome": "clean"}
+    cc_updates: list[str] = []
+    with respx.mock(base_url=base_url) as mock:
+        mock.post("/citecheck").respond(202, json={"citecheck_id": "cc_run", "status": "queued"})
+        mock.get("/citechecks/cc_run").mock(
+            side_effect=[
+                respx.MockResponse(200, json=queued_cc),
+                respx.MockResponse(200, json=running_cc),
+                respx.MockResponse(200, json=done_cc),
+            ]
+        )
+        with Lenz(api_key="lenz_test", base_url=base_url) as client:
+            final_cc = client.citecheck_and_wait("Draft.", on_update=lambda c: cc_updates.append(c.status))
+    assert isinstance(final_cc, Citecheck)
+    assert final_cc.status == "completed"
+    assert cc_updates == ["queued", "running", "completed"]
+
+    # Async polling accepts ``running`` on both review and citecheck as well.
+    async def _run_async() -> tuple[list[str], list[str]]:
+        a_rev: list[str] = []
+        a_cc: list[str] = []
+
+        async def _no_sleep(_s: float) -> None:
+            return None
+
+        monkeypatch.setattr(async_mod, "_sleep", _no_sleep)
+        with respx.mock(base_url=base_url) as mock:
+            mock.post("/review").respond(202, json={"review_id": "rev_run", "status": "queued"})
+            mock.get("/reviews/rev_run").mock(
+                side_effect=[respx.MockResponse(200, json=running_rev), respx.MockResponse(200, json=done_rev)]
+            )
+            mock.post("/citecheck").respond(202, json={"citecheck_id": "cc_run", "status": "queued"})
+            mock.get("/citechecks/cc_run").mock(
+                side_effect=[respx.MockResponse(200, json=running_cc), respx.MockResponse(200, json=done_cc)]
+            )
+            async with AsyncLenz(api_key="lenz_test", base_url=base_url) as aclient:
+                r = await aclient.review_and_wait("Draft.", on_update=lambda rv: a_rev.append(rv.status))
+                c = await aclient.citecheck_and_wait("Draft.", on_update=lambda cc: a_cc.append(cc.status))
+                assert r.status == "completed"
+                assert c.status == "completed"
+        return a_rev, a_cc
+
+    async_rev_updates, async_cc_updates = asyncio.run(_run_async())
+    assert async_rev_updates == ["running", "completed"]
+    assert async_cc_updates == ["running", "completed"]

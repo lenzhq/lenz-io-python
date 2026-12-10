@@ -297,7 +297,7 @@ class TestNoPollPastTheDeadline:
             (
                 "/review",
                 "/reviews/r1",
-                {"review_id": "r1", "status": "verifying", "issues": [], "failures": [], "claims": []},
+                {"review_id": "r1", "status": "running", "issues": [], "failures": [], "claims": []},
                 lambda c: c.review_and_wait("Draft.", timeout=12),
             ),
             (
@@ -305,7 +305,7 @@ class TestNoPollPastTheDeadline:
                 "/citechecks/c1",
                 {
                     "citecheck_id": "c1",
-                    "status": "checking",
+                    "status": "running",
                     "citations": [],
                     "citation_issues": [],
                     "citation_failures": [],
