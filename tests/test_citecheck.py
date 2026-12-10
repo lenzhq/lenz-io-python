@@ -73,7 +73,7 @@ def no_sleep(any_client: AnyClient) -> list[float]:
 def _running() -> dict:
     """The completed body with its rows set back to waiting."""
     body = json.loads(json.dumps(COMPLETED))
-    body.update(status="checking", outcome=None, completed_at=None, poll_after_seconds=5)
+    body.update(status="running", outcome=None, completed_at=None, poll_after_seconds=5)
     for row in body["citations"]:
         row["result"] = None
         row["check"]["status"] = "running"
@@ -220,7 +220,7 @@ class TestWait:
             )
             check = client.citecheck_and_wait(DRAFT, on_update=lambda c: seen.append(c.status))
         assert check.outcome == "issues_found"
-        assert seen == ["checking", "completed"]
+        assert seen == ["running", "completed"]
         assert no_sleep == [5.0]
 
     @pytest.mark.parametrize("hint, expected", [(12, [12.0]), (7, [7.0]), (None, [10.0])])
@@ -293,7 +293,7 @@ class TestWait:
                 client.citecheck_and_wait(DRAFT, timeout=12)
         err = exc.value
         assert isinstance(err, LenzTimeoutError) and err.citecheck_id == CHECK_ID
-        assert err.partial is not None and err.partial.status == "checking"
+        assert err.partial is not None and err.partial.status == "running"
         assert clock[0] == 12
 
 

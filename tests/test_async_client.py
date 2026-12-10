@@ -613,7 +613,7 @@ async def test_a_batch_cancels_each_item_still_running_once(no_sleep: list[float
             "/review",
             {"review_id": "r1"},
             "/reviews/r1",
-            {"review_id": "r1", "status": "verifying", "issues": [], "failures": [], "claims": []},
+            {"review_id": "r1", "status": "running", "issues": [], "failures": [], "claims": []},
             "/reviews/r1/cancel",
             {"review_id": "r1", "status": "cancelled", "issues": [], "failures": [], "claims": []},
         ),
@@ -623,7 +623,7 @@ async def test_a_batch_cancels_each_item_still_running_once(no_sleep: list[float
             "/citechecks/c1",
             {
                 "citecheck_id": "c1",
-                "status": "checking",
+                "status": "running",
                 "citations": [],
                 "citation_issues": [],
                 "citation_failures": [],
@@ -917,7 +917,7 @@ def _load_example() -> types.ModuleType:
 async def test_the_example_stops_the_review_when_the_caller_disconnects(no_sleep: list[float]) -> None:
     example = _load_example()
     polled = asyncio.Event()
-    running = {"review_id": "r1", "status": "verifying", "issues": [], "failures": [], "claims": []}
+    running = {"review_id": "r1", "status": "running", "issues": [], "failures": [], "claims": []}
     calls = {"n": 0}
 
     async def answer(request: httpx.Request) -> httpx.Response:

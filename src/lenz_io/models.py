@@ -2886,6 +2886,7 @@ CitationVerdict: TypeAlias = Literal[
 ]
 FindingVerdict: TypeAlias = AccuracyVerdict | CitationVerdict | str
 FindingTriage: TypeAlias = Literal["fix", "review", "ok", "not_checked"]
+RunStatus: TypeAlias = Literal["queued", "running", "completed", "failed", "cancelled"]
 RunResult: TypeAlias = Literal["clean", "needs_review", "issues_found", "incomplete", "unchecked"]
 
 
@@ -3133,6 +3134,8 @@ class Check(Result):
 
     check_id: str = ""
     verifier: str = "fact"
+    #: Run lifecycle status: ``"queued"``, ``"running"``, ``"completed"``,
+    #: ``"failed"``, or ``"cancelled"``.
     status: str = "queued"
     #: Five-value run result once terminal: ``"clean"``, ``"needs_review"``,
     #: ``"issues_found"``, ``"incomplete"``, or ``"unchecked"``.
@@ -3228,7 +3231,7 @@ class CitecheckSummary(_Lax):
 class Citecheck(Result):
     """``GET /citechecks/{citecheck_id}``: a citation check as it stands.
 
-    ``status``: ``queued`` → ``checking`` → ``completed``, or ``failed``, or
+    ``status``: ``queued`` → ``running`` → ``completed``, or ``failed``, or
     ``cancelled`` (stopped elsewhere; ``citecheck_and_wait`` raises the failed
     error for it, ``failure_class`` ``cancelled``).
     ``outcome`` is ``None`` until it ends, then ``clean``, ``issues_found``,
@@ -3296,8 +3299,8 @@ class _ReviewHeader(_Lax):
 class ReviewEnvelope(_ReviewHeader):
     """What both views of ``GET /reviews/{review_id}`` carry.
 
-    ``status`` is the lifecycle: ``queued`` → ``assessing`` → ``verifying``
-    → ``completed``, or ``failed``, or ``cancelled`` (stopped elsewhere;
+    ``status`` is the lifecycle: ``queued`` → ``running`` → ``completed``,
+    or ``failed``, or ``cancelled`` (stopped elsewhere;
     ``review_and_wait`` raises the failed error for it, ``failure_class``
     ``cancelled``). ``outcome`` is ``None`` until the review
     ends, then one of ``clean`` (every selected claim checked, no issue),
@@ -3307,8 +3310,8 @@ class ReviewEnvelope(_ReviewHeader):
     On a review that asked for the citation check, a citation issue makes
     ``outcome`` ``issues_found`` too (``issues`` may then be empty: the rows
     are in ``citation_issues``), and a failed citation check makes it
-    ``incomplete``. ``status`` reads ``verifying`` while verifications or
-    citation checks are running.
+    ``incomplete``. ``status`` reads ``running`` while statement checks,
+    verifications, or citation checks are in flight.
 
     ``issues`` and ``failures`` can change until ``completed``.
     ``poll_after_seconds`` is how long to wait before reading again; ``None``
@@ -3461,6 +3464,7 @@ __all__ = [
     "ReviewVerificationCounts",
     "RunProgress",
     "RunResult",
+    "RunStatus",
     "RunWarning",
     "Source",
     "Stats",
