@@ -2985,7 +2985,9 @@ class Finding(_Lax):
     0-based input item index on standalone ``/check`` (``None`` when omitted by
     older servers). For checkable verifiers (``fact``, ``citation``, ``math``,
     and ``logic`` — not ``visual``), ``review_index`` is usable as
-    ``review_index`` in ``check(review_id=..., items=[...])``.
+    ``review_index`` in ``check(review_id=..., items=[...])``; when passing a
+    ``Finding`` with ``review_id``, only pass findings that came from that
+    review (not standalone ``/check`` findings).
     """
 
     index: int = 0
@@ -2994,7 +2996,7 @@ class Finding(_Lax):
     #: ``citation``/``visual``), or 0-based input item index on standalone
     #: ``/check``. Usable as ``review_index`` on ``check(review_id=..., items=[...])``
     #: for checkable verifiers (``fact``, ``citation``, ``math``, ``logic``; not
-    #: ``visual``). ``None`` when omitted.
+    #: ``visual``) when the finding came from that review. ``None`` when omitted.
     review_index: int | None = None
     verifier: str = "fact"
     status: str = "completed"

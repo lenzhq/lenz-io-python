@@ -2298,11 +2298,12 @@ class AsyncLenz:
           documents (500,000 total characters).
         - ``review_id`` (with optional per-item ``review_index``,
           ``UncheckedItem``s from ``review.unchecked``, or checkable
-          ``Finding``s with ``review_index``) runs the check in the context of
-          an existing review and records the findings back onto it;
-          ``context``, ``exclude_sources``, and ``supplied_sources`` are
-          rejected when ``review_id`` is set because the check inherits them
-          from the review.
+          ``Finding``s from that review with ``review_index`` — only pass
+          findings that came from that review, not standalone ``/check``
+          findings) runs the check in the context of an existing review and
+          records the findings back onto it; ``context``, ``exclude_sources``,
+          and ``supplied_sources`` are rejected when ``review_id`` is set
+          because the check inherits them from the review.
 
         Pricing: 1 check per item, whether or not an issue is found (cached
         answers, unchecked citations and failed rows cost 0).
