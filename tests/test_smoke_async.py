@@ -34,9 +34,10 @@ async def client() -> AsyncIterator[AsyncLenz]:
 
 
 async def test_quick_check(client: AsyncLenz) -> None:
-    out = await client.check(
+    out = await client.check_and_wait(
         verifier="fact",
         items=[{"statement": "The Great Wall of China is visible from space with the naked eye."}],
+        timeout=180,
     )
     assert out.findings and out.findings[0].verdict
 
@@ -83,8 +84,8 @@ async def test_a_check_can_be_cancelled(client: AsyncLenz) -> None:
 async def test_cancel_on_abort_stops_the_check(client: AsyncLenz) -> None:
     """A wait cancelled from outside, with ``cancel_on_abort``, stops the check
     on the server (or finds it already ended: the race is allowed)."""
-    with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(
+    try:
+        res = await asyncio.wait_for(
             client.check_and_wait(
                 verifier="fact",
                 items=[{"statement": "The Colosseum is in Rome"}],
@@ -92,3 +93,6 @@ async def test_cancel_on_abort_stops_the_check(client: AsyncLenz) -> None:
             ),
             timeout=2,
         )
+    except asyncio.TimeoutError:
+        return
+    assert res.status in ("completed", "cancelled", "failed")
