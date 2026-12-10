@@ -256,6 +256,7 @@ from .models import (
     ExtractedClaims as ExtractedClaims,
     ExtractedStatement as ExtractedStatement,
     FailureBlock as FailureBlock,
+    Finding as Finding,
     FindingTriage as FindingTriage,
     Progress as Progress,
     Result as Result,
@@ -2186,6 +2187,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
         ]
         | None = None,
         *,
@@ -2196,6 +2198,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
             | str
         ]
         | None = None,
@@ -2207,6 +2210,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",
@@ -2230,12 +2234,12 @@ class Lenz:
 
         Pass items via one of ``items=[...]``, ``statements=[...]``, or
         positional ``statement`` (strings, ``CheckItemInput`` dicts,
-        ``ExtractedStatement``, ``ClaimLocation``, ``ReviewMoreCitation``, or
-        ``UncheckedItem``). Fact checking is adaptive and takes no ``depth``
-        parameter: HTTP ``200`` when settled within the request window, or
-        ``202`` when an async investigation is queued or running (use
-        ``check_and_wait`` to poll ``GET /checks/{check_id}`` automatically, or
-        pass ``wait=False`` to return immediately).
+        ``ExtractedStatement``, ``ClaimLocation``, ``ReviewMoreCitation``,
+        ``UncheckedItem``, or ``Finding``). Fact checking is adaptive and takes
+        no ``depth`` parameter: HTTP ``200`` when settled within the request
+        window, or ``202`` when an async investigation is queued or running
+        (use ``check_and_wait`` to poll ``GET /checks/{check_id}``
+        automatically, or pass ``wait=False`` to return immediately).
 
         Options:
         - ``suggest_rewrite=True`` computes ``suggestion.rewrite`` on findings
@@ -2249,12 +2253,14 @@ class Lenz:
           non-``fact`` verifiers).
         - ``supplied_sources`` passes up to 50 caller-supplied reference
           documents (500,000 total characters).
-        - ``review_id`` (with optional per-item ``review_index`` or
-          ``UncheckedItem``s from ``review.unchecked``) runs the check in the
-          context of an existing review and records the findings back onto it;
-          ``context``, ``exclude_sources``, and ``supplied_sources`` are
-          rejected when ``review_id`` is set because the check inherits them
-          from the review.
+        - ``review_id`` (with optional per-item ``review_index``,
+          ``UncheckedItem``s from ``review.unchecked``, or checkable
+          ``Finding``s from that review with ``review_index`` — only pass
+          findings that came from that review, not standalone ``/check``
+          findings) runs the check in the context of an existing review and
+          records the findings back onto it; ``context``, ``exclude_sources``,
+          and ``supplied_sources`` are rejected when ``review_id`` is set
+          because the check inherits them from the review.
 
         Pricing: 1 check per item, whether or not an issue is found (cached
         answers, unchecked citations and failed rows cost 0).
@@ -2333,6 +2339,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
         ]
         | None = None,
         *,
@@ -2345,6 +2352,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
             | str
         ]
         | None = None,
@@ -2356,6 +2364,7 @@ class Lenz:
             | ClaimLocation
             | ReviewMoreCitation
             | UncheckedItem
+            | Finding
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",

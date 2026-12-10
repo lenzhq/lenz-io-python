@@ -2856,7 +2856,7 @@ class ReviewCitationFailure(_Lax):
 
 
 class UncheckedItem(_Lax):
-    """An unchecked overflow statement or citation from ``review.unchecked``."""
+    """An unchecked overflow statement, citation, or figure from ``review.unchecked``."""
 
     verifier: str = "fact"
     index: int = 0
@@ -2976,9 +2976,28 @@ class CitationFindingDetail(_Lax):
 
 
 class Finding(_Lax):
-    """Unified finding returned in ``review.findings`` and ``check.findings``."""
+    """Unified finding returned in ``review.findings`` and ``check.findings``.
+
+    ``index`` is the 0-based position in the returned ``findings`` list.
+    ``review_index`` is the 0-based index within the parent review for this
+    verifier — statement index for ``fact``, ``math``, and ``logic``, and
+    citation/figure occurrence index for ``citation`` and ``visual`` — or the
+    0-based input item index on standalone ``/check`` (``None`` when omitted by
+    older servers). For checkable verifiers (``fact``, ``citation``, ``math``,
+    and ``logic`` — not ``visual``), ``review_index`` is usable as
+    ``review_index`` in ``check(review_id=..., items=[...])``; when passing a
+    ``Finding`` with ``review_id``, only pass findings that came from that
+    review (not standalone ``/check`` findings).
+    """
 
     index: int = 0
+    #: 0-based index within the parent review for this verifier (statement index
+    #: for ``fact``/``math``/``logic``, citation/figure occurrence index for
+    #: ``citation``/``visual``), or 0-based input item index on standalone
+    #: ``/check``. Usable as ``review_index`` on ``check(review_id=..., items=[...])``
+    #: for checkable verifiers (``fact``, ``citation``, ``math``, ``logic``; not
+    #: ``visual``) when the finding came from that review. ``None`` when omitted.
+    review_index: int | None = None
     verifier: str = "fact"
     status: str = "completed"
     #: Server-classified action bucket: ``"fix"``, ``"review"``, ``"ok"``, or ``"not_checked"``.

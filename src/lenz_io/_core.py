@@ -71,6 +71,7 @@ from .models import (
     ExtractedClaims,
     ExtractedStatement,
     FailureBlock,
+    Finding,
     ReviewFull,
     ReviewList,
     ReviewMoreCitation,
@@ -1501,7 +1502,52 @@ def _citecheck_payload(
     return payload
 
 
-def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool = False) -> dict[str, Any]:
+_STATEMENT_VERIFIERS = frozenset({"fact", "math", "logic"})
+
+
+def _check_item_verifier_compat(
+    item_verifier: str,
+    target_verifier: str,
+    *,
+    has_review_id: bool,
+    param: str,
+    index: int,
+    kind: str,
+) -> None:
+    iv = item_verifier.strip().lower()
+    tv = target_verifier.strip().lower()
+    if iv == "visual":
+        raise LenzUsageError(
+            f"{param}[{index}] is a visual {kind}; /check supports fact, citation, math, and logic only.",
+            code="invalid_argument",
+            param=f"{param}[{index}]",
+        )
+    if not has_review_id:
+        return
+    if iv == "citation" and tv in _STATEMENT_VERIFIERS:
+        raise LenzUsageError(
+            f"{param}[{index}] is a citation {kind} and cannot be checked with verifier={target_verifier!r} "
+            "under review_id (review_index is scoped to statement vs citation index space).",
+            code="invalid_argument",
+            param=f"{param}[{index}]",
+        )
+    if iv in _STATEMENT_VERIFIERS and tv == "citation":
+        raise LenzUsageError(
+            f"{param}[{index}] is a {iv} {kind} and cannot be checked with verifier='citation' "
+            "under review_id (review_index is scoped to statement vs citation index space).",
+            code="invalid_argument",
+            param=f"{param}[{index}]",
+        )
+
+
+def _check_item_body(
+    item: Any,
+    index: int,
+    param: str,
+    *,
+    has_review_id: bool = False,
+    verifier: str = "fact",
+) -> dict[str, Any]:
     if isinstance(item, str):
         if _blank(item):
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
@@ -1525,6 +1571,14 @@ def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool =
     if isinstance(item, ReviewMoreCitation):
         return {"review_index": item.index}
     if isinstance(item, UncheckedItem):
+        _check_item_verifier_compat(
+            item.verifier,
+            verifier,
+            has_review_id=has_review_id,
+            param=param,
+            index=index,
+            kind="item",
+        )
         dumped = {"statement": item.statement}
         if has_review_id:
             dumped["review_index"] = item.index
@@ -1533,6 +1587,43 @@ def _check_item_body(item: Any, index: int, param: str, *, has_review_id: bool =
         if item.citation is not None:
             dumped["citation"] = item.citation
         if _blank(dumped["statement"]) and dumped.get("review_index") is None:
+            raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
+        return dumped
+    if isinstance(item, Finding):
+        _check_item_verifier_compat(
+            item.verifier,
+            verifier,
+            has_review_id=has_review_id,
+            param=param,
+            index=index,
+            kind="finding",
+        )
+        dumped = {}
+        if item.statement is not None:
+            dumped["statement"] = item.statement
+        if has_review_id and item.review_index is not None:
+            if isinstance(item.review_index, bool) or not isinstance(item.review_index, int) or item.review_index < 0:
+                raise LenzUsageError(
+                    f"{param}[{index}].review_index must be a non-negative integer (got {item.review_index!r}).",
+                    code="invalid_argument",
+                    param=f"{param}[{index}].review_index",
+                )
+            dumped["review_index"] = item.review_index
+        elif not has_review_id and item.positions:
+            dumped["positions"] = [p.model_dump() for p in item.positions]
+        if not has_review_id and verifier.strip().lower() == "citation" and item.citation is not None:
+            cited = item.citation.cited
+            # /check citation items accept at most one of doi, url, or cite.
+            if cited.doi and cited.doi.strip():
+                dumped["doi"] = cited.doi
+            elif cited.url and cited.url.strip():
+                dumped["url"] = cited.url
+            elif cited.reference and cited.reference.strip():
+                dumped["cite"] = cited.reference.strip()
+            if cited.quotes:
+                dumped["quotes"] = list(cited.quotes)
+        stmt = dumped.get("statement")
+        if (not isinstance(stmt, str) or _blank(stmt)) and dumped.get("review_index") is None:
             raise LenzUsageError(f"{param}[{index}] is blank.", code="blank_item", param=f"{param}[{index}]")
         return dumped
     if isinstance(item, Mapping):
@@ -1635,7 +1726,13 @@ def _check_payload(
         raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
 
     normalized_items = [
-        _check_item_body(item, idx, param_name, has_review_id=normalized_review_id is not None)
+        _check_item_body(
+            item,
+            idx,
+            param_name,
+            has_review_id=normalized_review_id is not None,
+            verifier=verifier,
+        )
         for idx, item in enumerate(raw_items)
     ]
 
