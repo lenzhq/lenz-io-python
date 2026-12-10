@@ -34,9 +34,10 @@ async def client() -> AsyncIterator[AsyncLenz]:
 
 
 async def test_quick_check(client: AsyncLenz) -> None:
-    out = await client.check(
+    out = await client.check_and_wait(
         verifier="fact",
         items=[{"statement": "The Great Wall of China is visible from space with the naked eye."}],
+        timeout=180,
     )
     assert out.findings and out.findings[0].verdict
 
