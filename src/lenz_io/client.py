@@ -1384,6 +1384,7 @@ class Lenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        context: str | None = None,
         idempotency_key: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
@@ -1399,6 +1400,13 @@ class Lenz:
         (web page, Google Doc, YouTube video, direct ``.pdf`` or ``arxiv.org/pdf/<id>`` URL,
         direct ``.png``/``.jpg``/``.webp`` image URL, or direct ``.mp3``/``.m4a``/``.wav``/``.ogg``/``.webm``
         audio URL).
+
+        ``context`` (optional, 1 to 1,500 characters after trimming): brief
+        surrounding text for disambiguation only (resolving pronouns, omitted
+        subjects, or scope in a selected excerpt; claims are never extracted
+        from it, and it is not evidence — pass full-text reference documents
+        in ``supplied_sources`` instead). Not supported when ``text`` is a URL
+        or on :meth:`review_file`.
 
         ``max_checks`` (0-100, default 30) caps total checks across all
         verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
@@ -1471,6 +1479,7 @@ class Lenz:
             webhook_url=webhook_url,
             visibility=visibility,
             supplied_sources=supplied_sources,
+            context=context,
         )
         job_key = _job_key(idempotency_key, idempotency)
         headers = _key_header(job_key)
@@ -1708,6 +1717,7 @@ class Lenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        context: str | None = None,
         idempotency_key: str | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1747,6 +1757,8 @@ class Lenz:
                 call_kw["max_checks"] = max_checks
             if supplied_sources is not None:
                 call_kw["supplied_sources"] = supplied_sources
+            if context is not None:
+                call_kw["context"] = context
             started = self.review(
                 text,
                 verdicts=verdicts,

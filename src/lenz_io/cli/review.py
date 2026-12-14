@@ -38,6 +38,7 @@ import typer
 from rich.markup import escape
 
 from lenz_io import Lenz
+from lenz_io._core import _is_bare_url
 from lenz_io.errors import LenzError, ReviewFailed, ReviewTimeout
 from lenz_io.models import Finding, ReviewFull, ReviewIssues, RunProgress
 
@@ -156,6 +157,12 @@ def review(
         max=300,
         help="Last PDF page to review (1-indexed, inclusive; PDF files only).",
     ),
+    context: str | None = typer.Option(
+        None,
+        "--context",
+        metavar="TEXT",
+        help="Surrounding text for disambiguation only (1-1,500 chars; text drafts only, not URLs or files).",
+    ),
 ) -> None:
     """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else.
 
@@ -194,6 +201,8 @@ def review(
                 raise CLIError(
                     "Cannot combine --start-page or --end-page with --resume.", code="invalid_usage", exit_code=2
                 )
+            if context is not None:
+                raise CLIError("Cannot combine --context with --resume.", code="invalid_usage", exit_code=2)
             if draft or source_file:
                 raise CLIError("Pass either a draft or --resume, not both.", code="invalid_usage", exit_code=2)
             review_id = resume
@@ -203,6 +212,10 @@ def review(
                     "--start-page must be less than or equal to --end-page.", code="invalid_usage", exit_code=2
                 )
             text, file_path = _resolve_draft_input(draft)
+            if context is not None and file_path is not None:
+                raise CLIError("--context is not supported for file uploads.", code="invalid_usage", exit_code=2)
+            if context is not None and text is not None and _is_bare_url(text):
+                raise CLIError("--context is not supported for URL drafts.", code="invalid_usage", exit_code=2)
             if (start_page is not None or end_page is not None) and (
                 file_path is None or file_path.suffix.lower() != ".pdf"
             ):
@@ -249,6 +262,9 @@ def review(
                 )
             else:
                 assert text is not None
+                review_kw: dict[str, Any] = {}
+                if context is not None:
+                    review_kw["context"] = context
                 started = client.review(
                     text,
                     max_checks=max_checks,
@@ -258,6 +274,7 @@ def review(
                     suggest_edits=suggest_edits,
                     language=(language or "").strip().lower(),
                     supplied_sources=sources,
+                    **review_kw,
                 )
             review_id = started.review_id
             if detach:

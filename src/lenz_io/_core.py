@@ -26,7 +26,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Final, Literal, TypedDict, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from pydantic import ValidationError
@@ -1416,6 +1416,41 @@ def _validate_max_checks(max_checks: int | None) -> int | None:
     return max_checks
 
 
+REVIEW_CONTEXT_MAX = 1_500
+
+
+def _is_bare_url(text: str) -> bool:
+    """True when *text* is a single http(s) URL and nothing else (mirrors the API)."""
+    stripped = text.strip()
+    if not stripped or any(ch.isspace() for ch in stripped):
+        return False
+    if not stripped.lower().startswith(("http://", "https://")):
+        return False
+    try:
+        return bool(urlparse(stripped).hostname)
+    except ValueError:
+        return False
+
+
+def _validate_review_context(context: str | None) -> str | None:
+    if context is None:
+        return None
+    if not isinstance(context, str):
+        raise LenzUsageError(
+            f"context must be a string (got {type(context).__name__}).",
+            code="invalid_argument",
+            param="context",
+        )
+    trimmed = context.strip()
+    if not trimmed or len(trimmed) > REVIEW_CONTEXT_MAX:
+        raise LenzUsageError(
+            f"context must be 1 to {REVIEW_CONTEXT_MAX} characters after trimming.",
+            code="invalid_argument",
+            param="context",
+        )
+    return trimmed
+
+
 def _review_payload(
     *,
     text: str,
@@ -1430,11 +1465,21 @@ def _review_payload(
     visibility: str,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
     max_checks: int | None = None,
+    context: str | None = None,
 ) -> dict[str, Any]:
     if not text or not text.strip():
         raise LenzUsageError(_API_REVIEW_BLANK, code="blank_input", param="text")
     validated_max_checks = _validate_max_checks(max_checks)
+    validated_context = _validate_review_context(context)
+    if validated_context is not None and _is_bare_url(text):
+        raise LenzUsageError(
+            "context is not supported when text is a URL.",
+            code="conflicting_input",
+            param="context",
+        )
     payload: dict[str, Any] = {"text": text}
+    if validated_context is not None:
+        payload["context"] = validated_context
     if validated_max_checks is not None:
         payload["max_checks"] = validated_max_checks
     if language:
