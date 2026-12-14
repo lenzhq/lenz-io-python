@@ -478,6 +478,38 @@ def _supplied_sources_body(
     return out
 
 
+EXCLUDE_SOURCES_MAX = 20
+
+
+def _exclude_sources_body(
+    exclude_sources: Any,
+    *,
+    param: str = "exclude_sources",
+) -> list[str]:
+    if isinstance(exclude_sources, (str, bytes, bytearray)) or not isinstance(exclude_sources, Sequence):
+        raise LenzUsageError(
+            f"{param} must be a list of URLs, DOIs, or domains.",
+            code="invalid_argument",
+            param=param,
+        )
+    out: list[str] = []
+    for idx, item in enumerate(exclude_sources):
+        if not isinstance(item, str):
+            raise LenzUsageError(
+                f"{param}[{idx}] must be a string (got {type(item).__name__}).",
+                code="invalid_argument",
+                param=f"{param}[{idx}]",
+            )
+        out.append(item)
+    if len(out) > EXCLUDE_SOURCES_MAX:
+        raise LenzUsageError(
+            f"{param} accepts at most {EXCLUDE_SOURCES_MAX} entries (got {len(out)}).",
+            code="invalid_argument",
+            param=param,
+        )
+    return out
+
+
 def _batch_item_body(item: Any, index: int = 0) -> Any:
     """The wire shape of one batch item.
 
@@ -1297,8 +1329,24 @@ def _batch_payload(
     return payload
 
 
-def _extract_payload(*, text: str, language: str, focus: str, locate: bool | None) -> dict[str, Any]:
+def _extract_payload(
+    *,
+    text: str,
+    language: str,
+    focus: str,
+    locate: bool | None,
+    context: str | None = None,
+) -> dict[str, Any]:
+    validated_context = _validate_review_context(context)
+    if validated_context is not None and isinstance(text, str) and _is_bare_url(text):
+        raise LenzUsageError(
+            "context is not supported when text is a URL.",
+            code="conflicting_input",
+            param="context",
+        )
     payload: dict[str, Any] = {"text": text}
+    if validated_context is not None:
+        payload["context"] = validated_context
     if language:
         payload["language"] = language
     # No client-side length check on `focus`: the server's 422 is the
@@ -1464,6 +1512,7 @@ def _review_payload(
     webhook_url: str | None,
     visibility: str,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+    exclude_sources: Sequence[str] | None = None,
     max_checks: int | None = None,
     context: str | None = None,
 ) -> dict[str, Any]:
@@ -1490,6 +1539,8 @@ def _review_payload(
         payload["visibility"] = visibility
     if supplied_sources is not None:
         payload["supplied_sources"] = _supplied_sources_body(supplied_sources)
+    if exclude_sources is not None:
+        payload["exclude_sources"] = _exclude_sources_body(exclude_sources)
     escalate: dict[str, Any] = {}
     for name, selector in (("verdicts", verdicts), ("confidence", confidence)):
         if selector is None:
@@ -1835,13 +1886,7 @@ def _check_payload(
     if supplied_sources is not None:
         payload["supplied_sources"] = _supplied_sources_body(supplied_sources)
     if exclude_sources is not None:
-        if isinstance(exclude_sources, (str, bytes)) or not isinstance(exclude_sources, Sequence):
-            raise LenzUsageError(
-                "exclude_sources must be a list of URLs, DOIs, or domains.",
-                code="invalid_argument",
-                param="exclude_sources",
-            )
-        payload["exclude_sources"] = list(exclude_sources)
+        payload["exclude_sources"] = _exclude_sources_body(exclude_sources)
     if language:
         payload["language"] = language
     if visibility:

@@ -702,6 +702,7 @@ class AsyncLenz:
         language: str = "",
         focus: str = "",
         locate: bool | None = None,
+        context: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         idempotency: bool = True,
         idempotency_key: str | None = None,
@@ -712,6 +713,11 @@ class AsyncLenz:
         call that returns at least one statement when not served from cache (0
         when none are found or cached), and capped at 1000 calls/account/day
         (shared across your API keys).
+
+        ``context`` (optional, 1 to 1,500 characters after trimming): brief
+        surrounding text for disambiguation only (resolving pronouns, omitted
+        subjects, or scope in a selected excerpt; claims are never extracted
+        from it). Not supported when ``text`` is a URL or on :meth:`extract_file`.
 
         ``language`` (optional): return extracted statements in the target
         language. Status enums stay English. Leave it out for
@@ -773,6 +779,7 @@ class AsyncLenz:
             language=language,
             focus=focus,
             locate=locate,
+            context=context,
             timeout=timeout,
             idempotency_key=_call_key(idempotency_key, idempotency),
             max_retries=max_retries,
@@ -1383,6 +1390,7 @@ class AsyncLenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         context: str | None = None,
         idempotency_key: str | None = None,
         timeout: float | httpx.Timeout | None = None,
@@ -1406,6 +1414,11 @@ class AsyncLenz:
         from it, and it is not evidence — pass full-text reference documents
         in ``supplied_sources`` instead). Not supported when ``text`` is a URL
         or on :meth:`review_file`.
+
+        ``exclude_sources`` (optional): up to 20 ``http(s)`` URLs, DOIs, or
+        bare domains to exclude from fact-check web-search evidence (citations
+        still inspect the cited page itself). Supported on text drafts, URL
+        drafts, and :meth:`review_file`.
 
         ``max_checks`` (0-100, default 30) caps total checks across all
         verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
@@ -1478,6 +1491,7 @@ class AsyncLenz:
             webhook_url=webhook_url,
             visibility=visibility,
             supplied_sources=supplied_sources,
+            exclude_sources=exclude_sources,
             context=context,
         )
         job_key = _job_key(idempotency_key, idempotency)
@@ -1716,6 +1730,7 @@ class AsyncLenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         context: str | None = None,
         idempotency_key: str | None = None,
         max_retries: int | None = None,
@@ -1772,6 +1787,8 @@ class AsyncLenz:
                 call_kw["max_checks"] = max_checks
             if supplied_sources is not None:
                 call_kw["supplied_sources"] = supplied_sources
+            if exclude_sources is not None:
+                call_kw["exclude_sources"] = exclude_sources
             if context is not None:
                 call_kw["context"] = context
             started = await self.review(
@@ -1837,6 +1854,7 @@ class AsyncLenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         escalate: ReviewEscalateInput | dict[str, Any] | None = None,
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
@@ -1858,6 +1876,10 @@ class AsyncLenz:
         to a specific page range of a PDF while retaining opening context and
         cited trailing bibliography entries within the 50,000-character limit.
 
+        ``exclude_sources`` (optional): up to 20 ``http(s)`` URLs, DOIs, or
+        bare domains to exclude from fact-check web-search evidence (citations
+        still inspect the cited page itself).
+
         Returns a ``ReviewStarted`` receipt with a ``review_id``.
         """
         options = _call_options(timeout, max_retries, extra_headers, "review_file()")
@@ -1873,6 +1895,7 @@ class AsyncLenz:
             webhook_url=webhook_url,
             visibility=visibility,
             supplied_sources=supplied_sources,
+            exclude_sources=exclude_sources,
             escalate=escalate,
             verdicts=verdicts,
             confidence=confidence,
@@ -1920,6 +1943,7 @@ class AsyncLenz:
         webhook_url: str | None = None,
         visibility: str = "private",
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+        exclude_sources: Sequence[str] | None = None,
         escalate: ReviewEscalateInput | dict[str, Any] | None = None,
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
@@ -1946,6 +1970,8 @@ class AsyncLenz:
             call_kw: dict[str, Any] = {}
             if max_checks is not None:
                 call_kw["max_checks"] = max_checks
+            if exclude_sources is not None:
+                call_kw["exclude_sources"] = exclude_sources
             started = await self.review_file(
                 file,
                 filename=filename,
@@ -2942,13 +2968,14 @@ class AsyncLenz:
         language: str = "",
         focus: str = "",
         locate: bool | None = None,
+        context: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         idempotency_key: str | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ExtractedClaims:
         options = _call_options(timeout, max_retries, extra_headers, "extract()")
-        payload = _extract_payload(text=text, language=language, focus=focus, locate=locate)
+        payload = _extract_payload(text=text, language=language, focus=focus, locate=locate, context=context)
         headers = _key_header(idempotency_key)
         with _carrying_key(idempotency_key, unreadable=True):
             body = await self._request(

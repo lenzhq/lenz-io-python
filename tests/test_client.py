@@ -300,6 +300,86 @@ class TestVerify:
             client.extract(text="A document.")
         assert "locate" not in json.loads(route.calls.last.request.content)
 
+    def test_extract_context_trimmed_and_omitted_when_none(self, client):
+        import json
+
+        with respx.mock(base_url=DEFAULT_BASE) as r:
+            route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+            client.extract(text="She won in 2024.", context="  Preceding paragraph about Ada.  ")
+            client.extract(text="She won in 2024.", context=None)
+            client.extract(text="She won in 2024.")
+            client.extract(text="See https://example.com for details.", context="Prose with URL")
+        bodies = [json.loads(c.request.content) for c in route.calls]
+        assert bodies[0]["context"] == "Preceding paragraph about Ada."
+        assert "context" not in bodies[1]
+        assert "context" not in bodies[2]
+        assert bodies[3]["context"] == "Prose with URL"
+
+    def test_extract_context_unicode_code_point_boundary(self, client):
+        import json
+
+        from lenz_io import LenzUsageError
+
+        emoji_1500 = "\U0001f525" * 1500
+        padded_1500 = f"  {'a' * 1500}  "
+        with respx.mock(base_url=DEFAULT_BASE) as r:
+            route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+            client.extract(text="Excerpt.", context=emoji_1500)
+            client.extract(text="Excerpt.", context=padded_1500)
+        assert json.loads(route.calls[0].request.content)["context"] == emoji_1500
+        assert json.loads(route.calls[1].request.content)["context"] == "a" * 1500
+
+        with respx.mock(base_url=DEFAULT_BASE, assert_all_called=False) as r:
+            route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+            for over in ("\U0001f525" * 1501, "a" * 1501):
+                with pytest.raises(LenzUsageError) as exc_info:
+                    client.extract(text="Excerpt.", context=over)
+                assert exc_info.value.code == "invalid_argument"
+                assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    @pytest.mark.parametrize("bad_context", ["", "   \t\n ", 123, True, ["bg"]])
+    def test_extract_context_validation_errors_before_network(self, client, bad_context):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=DEFAULT_BASE, assert_all_called=False) as r:
+            route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+            with pytest.raises(LenzUsageError) as exc_info:
+                client.extract(text="Excerpt.", context=bad_context)
+            assert exc_info.value.code == "invalid_argument"
+            assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    @pytest.mark.parametrize(
+        "url_input",
+        [
+            "https://example.com/article",
+            "  http://example.com/page  ",
+            "HTTPS://example.com",
+            "HTTP://Example.COM/page",
+        ],
+    )
+    def test_extract_context_rejected_for_bare_url_before_network(self, client, url_input):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=DEFAULT_BASE, assert_all_called=False) as r:
+            route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+            with pytest.raises(LenzUsageError) as exc_info:
+                client.extract(text=url_input, context="Surrounding text")
+            assert exc_info.value.code == "conflicting_input"
+            assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    def test_extract_file_does_not_accept_context(self, client):
+        import inspect
+
+        from lenz_io import AsyncLenz
+
+        for cls in (Lenz, AsyncLenz):
+            assert "context" not in inspect.signature(cls.extract_file).parameters
+        with pytest.raises(TypeError):
+            client.extract_file(b"%PDF-1.4 fake", filename="draft.pdf", context="bg")  # type: ignore[call-arg]
+
     @pytest.mark.parametrize(
         "body",
         [

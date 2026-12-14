@@ -1552,3 +1552,100 @@ def test_context_flag_invalid_value_exits_2_before_network(draft, bad_context):
         result = _invoke("review", draft, "--context", bad_context)
     assert result.exit_code == 2
     assert route_post.call_count == 0
+
+
+# ── --exclude-sources ────────────────────────────────────────────────────────
+
+
+def test_exclude_sources_flag_repeatable_on_text_draft(draft):
+    clean = _load("review_completed.json")
+    clean["outcome"] = "clean"
+    clean["issues"] = []
+    with respx.mock(base_url=BASE) as r:
+        route_post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+        r.get("/reviews/442b6aa9").respond(200, json=clean)
+        result = _invoke(
+            "review",
+            draft,
+            "--exclude-sources",
+            "example.com",
+            "--exclude-sources",
+            "10.1000/xyz",
+            "--json",
+        )
+    assert result.exit_code == 0, result.output
+    body = json.loads(route_post.calls.last.request.content)
+    assert body["exclude_sources"] == ["example.com", "10.1000/xyz"]
+
+
+def test_exclude_sources_omitted_when_flag_not_passed(draft):
+    clean = _load("review_completed.json")
+    clean["outcome"] = "clean"
+    clean["issues"] = []
+    with respx.mock(base_url=BASE) as r:
+        route_post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+        r.get("/reviews/442b6aa9").respond(200, json=clean)
+        result = _invoke("review", draft, "--json")
+    assert result.exit_code == 0, result.output
+    body = json.loads(route_post.calls.last.request.content)
+    assert "exclude_sources" not in body
+
+
+def test_exclude_sources_flag_works_on_url_draft():
+    clean = _load("review_completed.json")
+    clean["outcome"] = "clean"
+    clean["issues"] = []
+    with respx.mock(base_url=BASE) as r:
+        route_post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+        r.get("/reviews/442b6aa9").respond(200, json=clean)
+        result = _invoke(
+            "review",
+            "https://example.com/article",
+            "--exclude-sources",
+            "mirror.example.com",
+            "--json",
+        )
+    assert result.exit_code == 0, result.output
+    body = json.loads(route_post.calls.last.request.content)
+    assert body["exclude_sources"] == ["mirror.example.com"]
+
+
+def test_exclude_sources_flag_works_on_file_upload(tmp_path):
+    docx_file = tmp_path / "report.docx"
+    docx_file.write_bytes(b"PK\x03\x04fake docx")
+    clean = _load("review_completed.json")
+    clean["outcome"] = "clean"
+    clean["issues"] = []
+    with respx.mock(base_url=BASE) as r:
+        route_post = r.post("/review/file").respond(202, json=_load("review_accepted.json"))
+        r.get("/reviews/442b6aa9").respond(200, json=clean)
+        result = _invoke(
+            "review",
+            str(docx_file),
+            "--exclude-sources",
+            "example.com",
+            "--exclude-sources",
+            "https://blog.example.com/post",
+            "--json",
+        )
+    assert result.exit_code == 0, result.output
+    content = route_post.calls.last.request.content
+    assert b'name="exclude_sources"' in content
+    assert b'["example.com", "https://blog.example.com/post"]' in content
+
+
+def test_exclude_sources_flag_rejected_with_resume():
+    result = _invoke("review", "--resume", "442b6aa9", "--exclude-sources", "example.com")
+    assert result.exit_code == 2
+    assert "Cannot combine --exclude-sources with --resume" in result.output
+
+
+def test_exclude_sources_flag_over_20_exits_2_before_network(draft):
+    args = ["review", draft]
+    for i in range(21):
+        args.extend(["--exclude-sources", f"s{i}.example.com"])
+    with respx.mock(base_url=BASE, assert_all_called=False) as r:
+        route_post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+        result = _invoke(*args)
+    assert result.exit_code == 2
+    assert route_post.call_count == 0

@@ -135,6 +135,12 @@ def review(
         metavar="[META:]PATH",
         help="Supplied source document to verify against. Repeatable.",
     ),
+    exclude_sources: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--exclude-sources",
+        metavar="URL|DOI|DOMAIN",
+        help="Leave this source out of fact-check web research (up to 20). Repeatable.",
+    ),
     export_path: str | None = typer.Option(
         None,
         "--export",
@@ -203,6 +209,8 @@ def review(
                 )
             if context is not None:
                 raise CLIError("Cannot combine --context with --resume.", code="invalid_usage", exit_code=2)
+            if exclude_sources:
+                raise CLIError("Cannot combine --exclude-sources with --resume.", code="invalid_usage", exit_code=2)
             if draft or source_file:
                 raise CLIError("Pass either a draft or --resume, not both.", code="invalid_usage", exit_code=2)
             review_id = resume
@@ -248,6 +256,9 @@ def review(
                 out.err.print(f"[dim]{escape(opening_line(max_assessments, citations))}[/dim]")
             suggest_edits = bool(export_path)
             if file_path is not None:
+                review_file_kw: dict[str, Any] = {}
+                if exclude_sources:
+                    review_file_kw["exclude_sources"] = list(exclude_sources)
                 started = client.review_file(
                     file_path,
                     max_checks=max_checks,
@@ -259,12 +270,15 @@ def review(
                     supplied_sources=sources,
                     start_page=start_page,
                     end_page=end_page,
+                    **review_file_kw,
                 )
             else:
                 assert text is not None
                 review_kw: dict[str, Any] = {}
                 if context is not None:
                     review_kw["context"] = context
+                if exclude_sources:
+                    review_kw["exclude_sources"] = list(exclude_sources)
                 started = client.review(
                     text,
                     max_checks=max_checks,

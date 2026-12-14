@@ -95,9 +95,12 @@ class FakeClient:
         if name in self._raises:
             raise self._raises[name]
 
-    def extract(self, *, text, language="", focus="", locate=None):
+    def extract(self, *, text, language="", focus="", locate=None, context=None):
         self._maybe_raise("extract")
-        self.extract_calls.append({"text": text, "language": language, "focus": focus, "locate": locate})
+        call = {"text": text, "language": language, "focus": focus, "locate": locate}
+        if context is not None:
+            call["context"] = context
+        self.extract_calls.append(call)
         return self._extract
 
     def extract_file(
@@ -605,6 +608,72 @@ def test_extract_long_literal_text_ending_in_pdf_stays_text(monkeypatch):
     assert len(fake.extract_calls) == 1
     assert fake.extract_calls[0]["text"] == long_text
     assert fake.extract_file_calls == []
+
+
+def test_extract_context_flag_passes_through_and_omits_when_unset(monkeypatch):
+    monkeypatch.setenv("LENZ_API_KEY", "k")
+    fake = FakeClient(extract_result=ExtractedClaims(identified_claims=["c"]))
+    _patch_client(monkeypatch, fake)
+
+    res_with = runner.invoke(app, ["--json", "extract", "She won in 2024.", "--context", "  About Ada.  "])
+    assert res_with.exit_code == 0, res_with.output
+    assert fake.extract_calls[-1]["context"] == "  About Ada.  "
+
+    res_without = runner.invoke(app, ["--json", "extract", "She won in 2024."])
+    assert res_without.exit_code == 0, res_without.output
+    assert "context" not in fake.extract_calls[-1]
+
+
+def test_extract_context_flag_trims_and_sends_over_wire(monkeypatch):
+    import respx
+
+    from lenz_io import Lenz
+
+    monkeypatch.setenv("LENZ_API_KEY", "lenz_test_key")
+    monkeypatch.setattr(_run, "build_client", lambda **kw: Lenz(api_key="lenz_test_key"))
+    with respx.mock(base_url="https://lenz.io/api/v1") as r:
+        route = r.post("/extract").respond(200, json={"status": "ready", "claim": "Ada won in 2024."})
+        result = runner.invoke(app, ["--json", "extract", "She won in 2024.", "--context", "  About Ada.  "])
+    assert result.exit_code == 0, result.output
+    body = json.loads(route.calls.last.request.content)
+    assert body["context"] == "About Ada."
+
+
+def test_extract_context_flag_rejected_for_binary_file_and_bare_url(monkeypatch, tmp_path):
+    pdf = tmp_path / "report.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    monkeypatch.setenv("LENZ_API_KEY", "k")
+    fake = FakeClient(extract_result=ExtractedClaims(identified_claims=["c"]))
+    _patch_client(monkeypatch, fake)
+
+    res_file = runner.invoke(app, ["--json", "extract", str(pdf), "--context", "Background"])
+    assert res_file.exit_code == 2
+    assert json.loads(res_file.stdout)["error"]["code"] == "invalid_usage"
+    assert "--context is not supported for file uploads" in res_file.stdout
+    assert fake.extract_file_calls == []
+
+    for url in ("https://example.com/article", "HTTPS://example.com/article"):
+        res_url = runner.invoke(app, ["--json", "extract", url, "--context", "Background"])
+        assert res_url.exit_code == 2
+        assert json.loads(res_url.stdout)["error"]["code"] == "invalid_usage"
+        assert "--context is not supported for URL inputs" in res_url.stdout
+    assert fake.extract_calls == []
+
+
+@pytest.mark.parametrize("bad_context", ["", "   ", "x" * 1501])
+def test_extract_context_flag_invalid_value_fails_before_network(monkeypatch, bad_context):
+    import respx
+
+    from lenz_io import Lenz
+
+    monkeypatch.setenv("LENZ_API_KEY", "lenz_test_key")
+    monkeypatch.setattr(_run, "build_client", lambda **kw: Lenz(api_key="lenz_test_key"))
+    with respx.mock(base_url="https://lenz.io/api/v1", assert_all_called=False) as r:
+        route = r.post("/extract").respond(200, json={"status": "ready", "claim": "A."})
+        result = runner.invoke(app, ["--json", "extract", "She won in 2024.", "--context", bad_context])
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == "invalid_usage"
+    assert route.call_count == 0
 
 
 def _render_pretty(extracted):

@@ -678,6 +678,16 @@ def test_check_input_validation() -> None:
     assert exc_info4.value.code == "invalid_argument"
     assert exc_info4.value.param == "exclude_sources"
 
+    with pytest.raises(LenzUsageError) as exc_info5:
+        client.check("stmt", exclude_sources=["acme.com", 42])  # type: ignore[list-item]
+    assert exc_info5.value.code == "invalid_argument"
+    assert exc_info5.value.param == "exclude_sources[1]"
+
+    with pytest.raises(LenzUsageError) as exc_info6:
+        client.check("stmt", exclude_sources=[f"s{i}.example.com" for i in range(21)])
+    assert exc_info6.value.code == "invalid_argument"
+    assert exc_info6.value.param == "exclude_sources"
+
 
 def test_check_with_review_id_and_review_index(any_client) -> None:
     completed_body = {
