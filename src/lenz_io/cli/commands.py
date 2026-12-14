@@ -13,7 +13,8 @@ from urllib.parse import urlsplit, urlunsplit
 import typer
 
 from lenz_io import Lenz
-from lenz_io.errors import LenzError, LenzVerificationNotReadyError
+from lenz_io._core import _is_bare_url, _validate_review_context
+from lenz_io.errors import LenzError, LenzUsageError, LenzVerificationNotReadyError
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .config import ENV_API_KEY, clear_api_key, config_path, mask_key, save_api_key
@@ -93,6 +94,12 @@ def extract(
         max=300,
         help="Last PDF page to extract claims from (1-indexed, inclusive; PDF files only).",
     ),
+    context: Optional[str] = typer.Option(  # noqa: UP045
+        None,
+        "--context",
+        metavar="TEXT",
+        help="Surrounding text for disambiguation only (1-1,500 chars; text inputs only, not URLs or files).",
+    ),
 ) -> None:
     """Pull verifiable claims out of text or document files. Needs a key; 1 check per call that returns
     claims (0 when none are found or the result is cached), up to 1000 calls a day."""
@@ -103,6 +110,8 @@ def extract(
         if start_page is not None and end_page is not None and start_page > end_page:
             raise CLIError("--start-page must be less than or equal to --end-page.", code="invalid_usage", exit_code=2)
         if _is_existing_binary_file(text):
+            if context is not None:
+                raise CLIError("--context is not supported for file uploads.", code="invalid_usage", exit_code=2)
             assert text is not None
             path = Path(text)
             if (start_page is not None or end_page is not None) and path.suffix.lower() != ".pdf":
@@ -140,8 +149,23 @@ def extract(
             )
 
         payload = read_text_arg(text)
+        if context is not None and _is_bare_url(payload):
+            raise CLIError("--context is not supported for URL inputs.", code="invalid_usage", exit_code=2)
+        extract_kw: dict[str, Any] = {}
+        if context is not None:
+            try:
+                _validate_review_context(context)
+            except LenzUsageError as exc:
+                raise CLIError(str(exc), code="invalid_usage", exit_code=2) from None
+            extract_kw["context"] = context
         with out.working("Extracting claims…"):
-            result = client.extract(text=payload, language=(language or "").strip().lower(), focus=focus, locate=locate)
+            result = client.extract(
+                text=payload,
+                language=(language or "").strip().lower(),
+                focus=focus,
+                locate=locate,
+                **extract_kw,
+            )
         render_extract(out, result)
 
     execute(state, needs_key=True, work=work)

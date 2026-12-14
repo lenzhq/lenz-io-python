@@ -247,6 +247,187 @@ class TestSubmit:
         with pytest.raises(ValueError):
             client.review("   ")
 
+    def test_context_is_trimmed_and_sent_or_omitted_when_none(self, client):
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            client.review("She won in 2024.", context="  Marie Curie biography excerpt.  ")
+            client.review("She won in 2024.", context=None)
+            client.review("See https://example.com for details.", context="Context for prose with URL")
+            client.review("https://[::1", context="Context for malformed URL")
+            client.review("https://user@", context="Context for userinfo-only URL")
+            client.review("http://:80", context="Context for port-only URL")
+        bodies = [json.loads(c.request.content) for c in route.calls]
+        assert bodies[0]["context"] == "Marie Curie biography excerpt."
+        assert "context" not in bodies[1]
+        assert bodies[2]["context"] == "Context for prose with URL"
+        assert bodies[3]["context"] == "Context for malformed URL"
+        assert bodies[4]["context"] == "Context for userinfo-only URL"
+        assert bodies[5]["context"] == "Context for port-only URL"
+
+    def test_context_unicode_code_point_boundary(self, client):
+        from lenz_io import LenzUsageError
+
+        emoji_1500 = "\U0001f525" * 1500
+        padded_1500 = f"  {'a' * 1500}  "
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            client.review("Draft text.", context=emoji_1500)
+            client.review("Draft text.", context=padded_1500)
+        assert json.loads(route.calls[0].request.content)["context"] == emoji_1500
+        assert json.loads(route.calls[1].request.content)["context"] == "a" * 1500
+
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            for over in ("\U0001f525" * 1501, "a" * 1501):
+                with pytest.raises(LenzUsageError) as exc_info:
+                    client.review("Draft text.", context=over)
+                assert exc_info.value.code == "invalid_argument"
+                assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    @pytest.mark.parametrize("bad_context", ["", "   \t\n ", 123, True, ["bg"]])
+    def test_context_validation_errors_before_network(self, client, bad_context):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            with pytest.raises(LenzUsageError) as exc_info:
+                client.review("Draft text.", context=bad_context)
+            assert exc_info.value.code == "invalid_argument"
+            assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    @pytest.mark.parametrize(
+        "url_draft",
+        [
+            "https://example.com/article",
+            "  http://example.com/page  ",
+            "HTTPS://example.com",
+            "HTTP://Example.COM/page",
+        ],
+    )
+    def test_context_rejected_for_bare_url_before_network(self, client, url_draft):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            with pytest.raises(LenzUsageError) as exc_info:
+                client.review(url_draft, context="Surrounding text")
+            assert exc_info.value.code == "conflicting_input"
+            assert exc_info.value.param == "context"
+            assert route.call_count == 0
+
+    def test_review_and_wait_forwards_context_only_when_provided(self, client, no_sleep):
+        completed = _load("review_completed.json")
+        with respx.mock(base_url=BASE) as r:
+            post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            result = client.review_and_wait("She won in 2024.", context="  Preceding paragraph.  ")
+        assert result.review_id == completed["review_id"]
+        assert json.loads(post.calls.last.request.content)["context"] == "Preceding paragraph."
+
+    @pytest.mark.sync_only
+    def test_review_and_wait_omits_context_kwarg_for_legacy_subclass_overrides(self, no_sleep):
+        seen_kwargs: dict[str, Any] = {}
+
+        class LegacySubclass(Lenz):
+            def review(self, text: str, **kwargs: Any) -> ReviewStarted:
+                seen_kwargs.clear()
+                seen_kwargs.update(kwargs)
+                return ReviewStarted.model_validate(_load("review_accepted.json"))
+
+        completed = _load("review_completed.json")
+        with respx.mock(base_url=BASE) as r:
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            with LegacySubclass(api_key="lenz_test_abc123") as sub:
+                sub.review_and_wait("Draft text.")
+        assert "context" not in seen_kwargs
+
+    def test_review_file_does_not_accept_context(self, client):
+        import inspect
+
+        from lenz_io import AsyncLenz
+
+        for cls in (Lenz, AsyncLenz):
+            assert "context" not in inspect.signature(cls.review_file).parameters
+            assert "context" not in inspect.signature(cls.review_file_and_wait).parameters
+        with pytest.raises(TypeError):
+            client.review_file(b"%PDF-1.4 fake", filename="draft.pdf", context="bg")  # type: ignore[call-arg]
+
+    def test_exclude_sources_sent_when_provided_and_omitted_when_none(self, client):
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            client.review(
+                "Draft text.",
+                exclude_sources=["example.com", "https://blog.example.com/post", "10.1000/xyz"],
+            )
+            client.review("Draft text.", exclude_sources=[])
+            client.review("Draft text.", exclude_sources=None)
+            client.review("Draft text.")
+            client.review("https://example.com/article", exclude_sources=["mirror.example.com"])
+            client.review("Draft text.", exclude_sources=[f"s{i}.example.com" for i in range(20)])
+        bodies = [json.loads(c.request.content) for c in route.calls]
+        assert bodies[0]["exclude_sources"] == ["example.com", "https://blog.example.com/post", "10.1000/xyz"]
+        assert bodies[1]["exclude_sources"] == []
+        assert "exclude_sources" not in bodies[2]
+        assert "exclude_sources" not in bodies[3]
+        assert bodies[4]["exclude_sources"] == ["mirror.example.com"]
+        assert len(bodies[5]["exclude_sources"]) == 20
+
+    @pytest.mark.parametrize("bad_sources", ["acme.com", b"acme.com", 123, {"a": "b"}])
+    def test_exclude_sources_rejects_non_sequence_before_network(self, client, bad_sources):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            with pytest.raises(LenzUsageError) as exc_info:
+                client.review("Draft text.", exclude_sources=bad_sources)
+            assert exc_info.value.code == "invalid_argument"
+            assert exc_info.value.param == "exclude_sources"
+            assert route.call_count == 0
+
+    def test_exclude_sources_rejects_non_string_element_and_over_20_before_network(self, client):
+        from lenz_io import LenzUsageError
+
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            route = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            with pytest.raises(LenzUsageError) as exc_item:
+                client.review("Draft text.", exclude_sources=["ok.com", 42])  # type: ignore[list-item]
+            assert exc_item.value.code == "invalid_argument"
+            assert exc_item.value.param == "exclude_sources[1]"
+
+            with pytest.raises(LenzUsageError) as exc_len:
+                client.review("Draft text.", exclude_sources=[f"s{i}.example.com" for i in range(21)])
+            assert exc_len.value.code == "invalid_argument"
+            assert exc_len.value.param == "exclude_sources"
+            assert route.call_count == 0
+
+    def test_review_and_wait_forwards_exclude_sources(self, client, no_sleep):
+        completed = _load("review_completed.json")
+        with respx.mock(base_url=BASE) as r:
+            post = r.post("/review").respond(202, json=_load("review_accepted.json"))
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            result = client.review_and_wait("Draft text.", exclude_sources=["acme.com", "10.1000/xyz"])
+        assert result.review_id == completed["review_id"]
+        assert json.loads(post.calls.last.request.content)["exclude_sources"] == ["acme.com", "10.1000/xyz"]
+
+    @pytest.mark.sync_only
+    def test_review_and_wait_omits_exclude_sources_kwarg_for_legacy_subclass_overrides(self, no_sleep):
+        seen_kwargs: dict[str, Any] = {}
+
+        class LegacySubclass(Lenz):
+            def review(self, text: str, **kwargs: Any) -> ReviewStarted:
+                seen_kwargs.clear()
+                seen_kwargs.update(kwargs)
+                return ReviewStarted.model_validate(_load("review_accepted.json"))
+
+        completed = _load("review_completed.json")
+        with respx.mock(base_url=BASE) as r:
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            with LegacySubclass(api_key="lenz_test_abc123") as sub:
+                sub.review_and_wait("Draft text.")
+        assert "exclude_sources" not in seen_kwargs
+
 
 # ── errors ──────────────────────────────────────────────────────────────────
 
@@ -1389,6 +1570,83 @@ class TestReviewFileAndExport:
             assert b'name="supplied_sources"' in content
             assert b'"text": "Source text"' in content
             assert b'"title": "Doc Title"' in content
+
+    def test_review_file_exclude_sources(self, client, tmp_path: Path):
+        import io
+
+        from lenz_io.errors import LenzUsageError
+
+        file_path = tmp_path / "doc.docx"
+        file_path.write_bytes(b"PK\x03\x04fake docx")
+
+        with respx.mock(base_url="https://lenz.io/api/v1") as respx_mock:
+            route = respx_mock.post("/review/file").respond(
+                202,
+                json={"status": "queued", "review_id": "rev_ex_123"},
+            )
+            client.review_file(
+                file_path,
+                exclude_sources=["example.com", "10.1000/xyz"],
+            )
+            client.review_file(file_path)
+            assert route.call_count == 2
+            content_with = route.calls[0].request.content
+            assert b'name="exclude_sources"' in content_with
+            assert b'["example.com", "10.1000/xyz"]' in content_with
+            content_without = route.calls[1].request.content
+            assert b'name="exclude_sources"' not in content_without
+
+        with respx.mock(base_url="https://lenz.io/api/v1", assert_all_called=False) as respx_mock:
+            route = respx_mock.post("/review/file").respond(202, json={"status": "queued", "review_id": "rev_x"})
+            with pytest.raises(LenzUsageError) as exc_str:
+                client.review_file(file_path, exclude_sources="example.com")  # type: ignore[arg-type]
+            assert exc_str.value.code == "invalid_argument"
+            assert exc_str.value.param == "exclude_sources"
+            with pytest.raises(LenzUsageError) as exc_len:
+                client.review_file(file_path, exclude_sources=[f"s{i}.com" for i in range(21)])
+            assert exc_len.value.code == "invalid_argument"
+            assert exc_len.value.param == "exclude_sources"
+
+            stream = io.BytesIO(b"PK\x03\x04fake docx")
+            with pytest.raises(LenzUsageError) as exc_stream:
+                client.review_file(stream, filename="doc.docx", exclude_sources=["ok.com", 42])  # type: ignore[list-item]
+            assert exc_stream.value.code == "invalid_argument"
+            assert exc_stream.value.param == "exclude_sources[1]"
+            assert stream.tell() == 0
+            assert route.call_count == 0
+
+    def test_review_file_and_wait_forwards_exclude_sources(self, client, no_sleep, tmp_path: Path):
+        file_path = tmp_path / "doc.docx"
+        file_path.write_bytes(b"PK\x03\x04fake docx")
+        completed = _load("review_completed.json")
+
+        with respx.mock(base_url=BASE) as r:
+            post = r.post("/review/file").respond(202, json=_load("review_accepted.json"))
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            res = client.review_file_and_wait(file_path, exclude_sources=["acme.com"])
+        assert res.review_id == completed["review_id"]
+        content = post.calls.last.request.content
+        assert b'name="exclude_sources"' in content
+        assert b'["acme.com"]' in content
+
+    @pytest.mark.sync_only
+    def test_review_file_and_wait_omits_exclude_sources_kwarg_for_legacy_subclass(self, no_sleep, tmp_path: Path):
+        file_path = tmp_path / "doc.docx"
+        file_path.write_bytes(b"PK\x03\x04fake docx")
+        seen_kwargs: dict[str, Any] = {}
+
+        class LegacySubclass(Lenz):
+            def review_file(self, file: Any, **kwargs: Any) -> ReviewStarted:
+                seen_kwargs.clear()
+                seen_kwargs.update(kwargs)
+                return ReviewStarted.model_validate(_load("review_accepted.json"))
+
+        completed = _load("review_completed.json")
+        with respx.mock(base_url=BASE) as r:
+            r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+            with LegacySubclass(api_key="lenz_test_abc123") as sub:
+                sub.review_file_and_wait(file_path)
+        assert "exclude_sources" not in seen_kwargs
 
     def test_review_file_preserves_idempotency_key_on_error(self, client, tmp_path: Path):
         file_path = tmp_path / "doc.docx"

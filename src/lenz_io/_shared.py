@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from ._core import _supplied_sources_body, _validate_max_checks
+from ._core import _exclude_sources_body, _supplied_sources_body, _validate_max_checks
 from .errors import LenzUsageError
 from .models import (
     FileInput as FileInput,
@@ -69,6 +69,16 @@ def _serialize_supplied_sources(
     if sources is None:
         return None
     raw_list = _supplied_sources_body(sources, param="supplied_sources")
+    return json.dumps(raw_list)
+
+
+def _serialize_exclude_sources(
+    exclude_sources: Sequence[str] | None,
+) -> str | None:
+    """Serialize exclude_sources to a JSON string for multipart form data."""
+    if exclude_sources is None:
+        return None
+    raw_list = _exclude_sources_body(exclude_sources, param="exclude_sources")
     return json.dumps(raw_list)
 
 
@@ -260,6 +270,7 @@ def _prepare_review_file_multipart(
     webhook_url: str | None = None,
     visibility: str = "private",
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
+    exclude_sources: Sequence[str] | None = None,
     escalate: ReviewEscalateInput | dict[str, Any] | None = None,
     verdicts: list[str] | None = None,
     confidence: list[str] | None = None,
@@ -274,6 +285,7 @@ def _prepare_review_file_multipart(
     """
     validated_max_checks = _validate_max_checks(max_checks)
     _validate_page_range_numbers(start_page, end_page)
+    exclude_sources_json = _serialize_exclude_sources(exclude_sources)
     resolved_filename, file_bytes, resolved_content_type = _read_upload_file(
         file, filename=filename, content_type=content_type, action="review"
     )
@@ -283,7 +295,8 @@ def _prepare_review_file_multipart(
     }
 
     # Allowed top-level form fields on the server: language, visibility, webhook_url, escalate, supplied_sources,
-    # max_checks, start_page, end_page. max_assessments, max_citations, and suggest_edits belong inside escalate JSON.
+    # exclude_sources, max_checks, start_page, end_page. max_assessments, max_citations, and suggest_edits belong
+    # inside escalate JSON.
     data: dict[str, str] = {}
     if validated_max_checks is not None:
         data["max_checks"] = str(validated_max_checks)
@@ -314,6 +327,9 @@ def _prepare_review_file_multipart(
     sources_json = _serialize_supplied_sources(supplied_sources)
     if sources_json is not None:
         data["supplied_sources"] = sources_json
+
+    if exclude_sources_json is not None:
+        data["exclude_sources"] = exclude_sources_json
 
     return files, data
 

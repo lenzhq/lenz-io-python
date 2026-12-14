@@ -1064,3 +1064,37 @@ async def test_a_task_cancelled_before_it_ever_runs_never_enters_wait() -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
     assert server.requests == []
+
+
+async def test_async_review_file_and_wait_forwards_exclude_sources(no_sleep: list[float], tmp_path: Path) -> None:
+    import respx
+
+    file_path = tmp_path / "draft.docx"
+    file_path.write_bytes(b"PK\x03\x04fake docx")
+    completed = _load("review_completed.json")
+    with respx.mock(base_url=BASE) as r:
+        post = r.post("/review/file").respond(202, json=_load("review_accepted.json"))
+        r.get(f"/reviews/{completed['review_id']}").respond(200, json=completed)
+        async with AsyncLenz(api_key=KEY) as client:
+            res = await client.review_file_and_wait(
+                file_path,
+                exclude_sources=["example.com", "10.1000/xyz"],
+            )
+    assert res.review_id == completed["review_id"]
+    content = post.calls.last.request.content
+    assert b'name="exclude_sources"' in content
+    assert b'["example.com", "10.1000/xyz"]' in content
+
+
+async def test_async_extract_sends_trimmed_context() -> None:
+    import respx
+
+    with respx.mock(base_url=BASE) as r:
+        post = r.post("/extract").respond(200, json={"status": "ready", "claim": "Ada won in 2024."})
+        async with AsyncLenz(api_key=KEY) as client:
+            out = await client.extract(text="She won in 2024.", context="  Preceding paragraph about Ada.  ")
+    assert out.claim == "Ada won in 2024."
+    assert json.loads(post.calls.last.request.content) == {
+        "text": "She won in 2024.",
+        "context": "Preceding paragraph about Ada.",
+    }
