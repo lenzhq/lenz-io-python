@@ -440,8 +440,9 @@ def test_review_sends_max_checks_and_boundary_values(any_client, value: int) -> 
     assert started.review_id == "rev_1"
     sent = json.loads(route.calls.last.request.content)
     assert sent["max_checks"] == value
+    assert sent["suggest_edits"] is True
     assert sent["escalate"]["max_citations"] == 8
-    assert sent["escalate"]["suggest_edits"] is True
+    assert "suggest_edits" not in sent["escalate"]
 
 
 @pytest.mark.parametrize("value", [0, 75, 100])

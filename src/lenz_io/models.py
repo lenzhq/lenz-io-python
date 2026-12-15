@@ -926,6 +926,38 @@ class Certificate(Result):
     verifier_url: str = ""
 
 
+CertificateStatus: TypeAlias = Literal["covered", "pending_timestamp", "withdrawn"]
+
+
+class CertificateSummary(_Lax):
+    """Summary of one Covered Verification warranty certificate from ``GET /certificates``."""
+
+    certificate_id: str = ""
+    certificate_url: str = ""
+    status: str = ""
+    statement: str = ""
+    verdict: str = ""
+    as_of: str = ""
+    issued_at: str = ""
+    timestamped_at: str | None = None
+    withdrawn_at: str | None = None
+    review_id: str | None = None
+    check_id: str | None = None
+    currency: str = ""
+    cap: int = 0
+    aggregate: int = 0
+    terms_version: str = ""
+
+
+class CertificateListPage(Result):
+    """One page of warranty certificates from ``GET /certificates``."""
+
+    items: list[CertificateSummary] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+
+
 class Verification(_Lax):
     """Full verification report — returned by ``verify_and_wait``,
     ``verifications.get``, the ``/verify/status/{task_id}`` polling
@@ -3166,6 +3198,32 @@ class Check(Result):
 CheckResult = Check
 
 
+class CheckSummary(_Lax):
+    """Summary of one check returned by ``GET /checks``."""
+
+    check_id: str = ""
+    verifier: str = "fact"
+    status: str = ""
+    result: str | None = None
+    review_id: str | None = None
+    created_at: str = ""
+    completed_at: str | None = None
+    language: str = "en"
+    stats: Stats | None = None
+    credits: ReviewCredits = Field(default_factory=ReviewCredits)
+    failure: Failure | None = None
+    purged: bool = False
+
+
+class CheckListPage(Result):
+    """One page of checks from ``GET /checks``."""
+
+    items: list[CheckSummary] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+
+
 # ── /citecheck ──────────────────────────────────────────────────────────
 #
 # ``POST /citecheck`` checks the citations of a draft, or statement-source
@@ -3396,9 +3454,15 @@ __all__ = [
     "BatchAccepted",
     "BatchItemResult",
     "CandidateClaim",
+    "Certificate",
+    "CertificateListPage",
+    "CertificateStatus",
+    "CertificateSummary",
     "Check",
     "CheckItemInput",
+    "CheckListPage",
     "CheckResult",
+    "CheckSummary",
     "CitationCited",
     "CitationFindingDetail",
     "CitationRegistry",

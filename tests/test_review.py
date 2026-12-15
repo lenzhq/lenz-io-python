@@ -1276,10 +1276,13 @@ class TestSuggestedEdits:
         assert body == {"text": "draft", "visibility": "private"}
         assert self._body(client, suggest_edits=False) == body
 
-    def test_asked_is_sent_inside_escalate(self, client):
-        assert self._body(client, suggest_edits=True)["escalate"] == {"suggest_edits": True}
+    def test_asked_is_sent_at_top_level(self, client):
+        only_edits = self._body(client, suggest_edits=True)
+        assert only_edits["suggest_edits"] is True
+        assert "escalate" not in only_edits
         both = self._body(client, suggest_edits=True, max_verifications=2)
-        assert both["escalate"] == {"max_verifications": 2, "suggest_edits": True}
+        assert both["suggest_edits"] is True
+        assert both["escalate"] == {"max_verifications": 2}
 
     def test_the_block_parses_on_the_claim_row_and_its_issue(self):
         from lenz_io import SuggestedEdit, SuggestedEdits
@@ -1360,7 +1363,8 @@ class TestReviewFileAndExport:
             assert b'name="escalate"' in content
             assert b'"max_assessments": 10' in content
             assert b'"max_citations": 5' in content
-            assert b'"suggest_edits": true' in content
+            assert b'name="suggest_edits"\r\n\r\ntrue' in content
+            assert b'"suggest_edits":' not in content
             assert b'"verdicts": ["False"]' in content
             assert b'name="max_assessments"' not in content
 

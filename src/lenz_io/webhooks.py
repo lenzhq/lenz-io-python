@@ -344,6 +344,44 @@ class CertificateTimestamped(WebhookEvent):
 
     coverage: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def certificate_id(self) -> str | None:
+        """Top-level ``certificate_id``, falling back to ``coverage["certificate_id"]``."""
+        val = self.raw.get("certificate_id")
+        if isinstance(val, str) and val:
+            return val
+        cov_val = self.coverage.get("certificate_id") if isinstance(self.coverage, dict) else None
+        return cov_val if isinstance(cov_val, str) and cov_val else None
+
+    @property
+    def check_id(self) -> str | None:
+        """Originating ``/check`` id when the certificate came from a check run; ``None`` otherwise."""
+        val = self.raw.get("check_id")
+        return val if isinstance(val, str) and val else None
+
+    @property
+    def review_id(self) -> str | None:
+        """Originating ``/review`` id when the certificate came from a review run; ``None`` otherwise."""
+        val = self.raw.get("review_id")
+        return val if isinstance(val, str) and val else None
+
+
+@dataclass
+class CertificateWithdrawn(WebhookEvent):
+    """``event=certificate.withdrawn`` — a warranted verdict was withdrawn.
+
+    Cover ends for subsequent publication behind this certificate; reliance that
+    already happened before withdrawal notice remains governed by the warranty
+    terms. Carries ``coverage`` (with ``status`` ``"uncovered"`` and ``reasons``
+    containing ``"withdrawn"``), top-level ``certificate_id``, and originating
+    ``review_id`` / ``check_id`` when applicable.
+    """
+
+    coverage: dict[str, Any] = field(default_factory=dict)
+    certificate_id: str | None = None
+    check_id: str | None = None
+    review_id: str | None = None
+
 
 @dataclass
 class ReviewEvent(WebhookEvent):
@@ -554,6 +592,8 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             hint=str(needs_input.get("hint") or "") if isinstance(needs_input, dict) else "",
         )
     if event == "certificate.timestamped":
+        raw_cov = payload.get("coverage")
+        cov: dict[str, Any] = raw_cov if isinstance(raw_cov, dict) else {}
         return CertificateTimestamped(
             event=event,
             task_id=task_id,
@@ -563,7 +603,34 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             batch_id=batch_id,
             status=status,
             raw=raw,
-            coverage=payload.get("coverage") or {},
+            coverage=cov,
+        )
+    if event == "certificate.withdrawn":
+        raw_cov = payload.get("coverage")
+        cov = raw_cov if isinstance(raw_cov, dict) else {}
+        raw_cert_id = payload.get("certificate_id")
+        cov_cert_id = cov.get("certificate_id")
+        if isinstance(raw_cert_id, str) and raw_cert_id:
+            cert_id: str | None = raw_cert_id
+        elif isinstance(cov_cert_id, str) and cov_cert_id:
+            cert_id = cov_cert_id
+        else:
+            cert_id = None
+        raw_check_id = payload.get("check_id")
+        raw_review_id = payload.get("review_id")
+        return CertificateWithdrawn(
+            event=event,
+            task_id=task_id,
+            attempt=attempt,
+            delivered_at=delivered_at,
+            verification_id=verification_id,
+            batch_id=batch_id,
+            status=status,
+            raw=raw,
+            coverage=cov,
+            certificate_id=cert_id,
+            check_id=raw_check_id if isinstance(raw_check_id, str) and raw_check_id else None,
+            review_id=raw_review_id if isinstance(raw_review_id, str) and raw_review_id else None,
         )
     if event in ("review.completed", "review.failed", "review.cancelled"):
         body = payload.get("review")
@@ -779,6 +846,8 @@ class LenzWebhooks:
 
 __all__ = [
     "SIGNATURE_HEADER",
+    "CertificateTimestamped",
+    "CertificateWithdrawn",
     "CheckEvent",
     "CheckWebhookPayload",
     "CitecheckEvent",

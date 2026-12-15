@@ -32,12 +32,12 @@
       "max_assessments": 5,
       "max_citations": 3,
       "max_verifications": 2,
-      "suggest_edits": true,
       "verdicts": [
         "False"
       ]
     },
     "language": "de",
+    "suggest_edits": true,
     "text": "The Eiffel Tower is in Berlin. See https://example.org/eiffel.",
     "visibility": "unlisted"
   },

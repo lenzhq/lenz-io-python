@@ -7877,7 +7877,7 @@
   "requests": [
    {
     "at": 0.0,
-    "body": "{\"text\":\"Draft text.\",\"visibility\":\"private\",\"escalate\":{\"verdicts\":[\"False\"],\"max_citations\":3,\"suggest_edits\":true}}",
+    "body": "{\"text\":\"Draft text.\",\"suggest_edits\":true,\"visibility\":\"private\",\"escalate\":{\"verdicts\":[\"False\"],\"max_citations\":3}}",
     "headers": [
      [
       "Host",
