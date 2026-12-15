@@ -712,6 +712,24 @@ def _optional_iso_datetime(value: str | datetime | None, param: str) -> str | No
     return _optional_query_str(value, param)
 
 
+def _list_reviews_params(
+    *,
+    page: int,
+    page_size: int | None,
+    status: str | None = None,
+    created_after: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Query parameters for ``GET /reviews``."""
+    params = _verifications_params(page, _check_page_size(page_size))
+    val = _optional_query_str(status, "status")
+    if val is not None:
+        params["status"] = val
+    after = _optional_iso_datetime(created_after, "created_after")
+    if after is not None:
+        params["created_after"] = after
+    return params
+
+
 def _list_checks_params(
     *,
     page: int,
@@ -1881,7 +1899,8 @@ def _check_payload(
     items: Sequence[Any] | None = None,
     statements: Sequence[Any] | None = None,
     verifier: str = "fact",
-    suggest_rewrite: bool = False,
+    suggest_edits: bool | None = None,
+    suggest_rewrite: bool | None = None,
     context: str | None = None,
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
     exclude_sources: Sequence[str] | None = None,
@@ -1891,6 +1910,26 @@ def _check_payload(
     webhook_url: str | None = None,
     wait: bool | None = None,
 ) -> dict[str, Any]:
+    if suggest_edits is not None and not isinstance(suggest_edits, bool):
+        raise LenzUsageError(
+            f"suggest_edits must be a bool (got {type(suggest_edits).__name__}).",
+            code="invalid_argument",
+            param="suggest_edits",
+        )
+    if suggest_rewrite is not None and not isinstance(suggest_rewrite, bool):
+        raise LenzUsageError(
+            f"suggest_rewrite must be a bool (got {type(suggest_rewrite).__name__}).",
+            code="invalid_argument",
+            param="suggest_rewrite",
+        )
+    if suggest_edits is not None and suggest_rewrite is not None and suggest_edits != suggest_rewrite:
+        raise LenzUsageError(
+            "suggest_edits and suggest_rewrite disagree; omit suggest_rewrite.",
+            code="conflicting_input",
+            param="suggest_rewrite",
+        )
+    resolved_suggest_edits: bool | None = suggest_edits if suggest_edits is not None else suggest_rewrite
+
     normalized_review_id: str | None = None
     if review_id is not None:
         if not isinstance(review_id, str) or not review_id.strip() or len(review_id.strip()) > 64:
@@ -2000,8 +2039,8 @@ def _check_payload(
     }
     if normalized_review_id is not None:
         payload["review_id"] = normalized_review_id
-    if suggest_rewrite:
-        payload["suggest_rewrite"] = True
+    if resolved_suggest_edits is not None:
+        payload["suggest_edits"] = resolved_suggest_edits
     if context is not None:
         payload["context"] = context
     if supplied_sources is not None:

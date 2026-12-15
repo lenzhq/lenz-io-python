@@ -1,13 +1,12 @@
-"""Verify several claims in parallel and wait for all of them.
+"""Check up to 20 statements in one call with ``check_and_wait``.
 
 Run:
     export LENZ_API_KEY=lenz_...
     python examples/core/verify_batch.py
 
-`verify_batch_and_wait` fans out up to 20 claims in one call, polls every
-one to completion, and returns a `BatchItemResult` per claim — in input
-order. It never raises because one claim failed: inspect each item's
-`status` ("completed" | "needs_input" | "failed" | "timeout").
+``check_and_wait`` checks 1 to 20 statements in a single call, handles both
+immediate (HTTP 200) and escalated async (HTTP 202) runs transparently, and
+returns unified ``findings[]`` with per-item status and failure details.
 """
 
 from __future__ import annotations
@@ -20,25 +19,25 @@ from lenz_io import Lenz
 def main() -> None:
     client = Lenz(api_key=os.environ.get("LENZ_API_KEY"))
 
-    results = client.verify_batch_and_wait(
-        claims=[
-            {"text": "Sharks don't get cancer"},
-            {"text": "The Eiffel Tower is 330m tall"},
-            {"text": "Humans only use 10% of their brains"},
+    checked = client.check_and_wait(
+        items=[
+            "Sharks don't get cancer.",
+            "The Eiffel Tower is 330m tall.",
+            "Humans only use 10% of their brains.",
         ],
+        verifier="fact",
+        suggest_edits=True,
         timeout=180,
     )
 
-    for r in results:
-        if r.status == "completed" and r.verification is not None:
-            print(f"[completed] {r.claim} → {r.verification.verdict} ({r.verification.lenz_score})")
-        elif r.status == "failed":
-            detail = r.status_detail
-            reason = detail.failure.detail if detail and detail.failure else "unknown"
-            print(f"[failed]    {r.claim} → {reason}")
+    for f in checked.findings:
+        if f.status == "completed":
+            print(f"[{f.triage}] {f.statement} -> {f.verdict} (confidence={f.confidence})")
+            if f.suggestion and f.suggestion.rewrite:
+                print(f"  Suggested rewrite: {f.suggestion.rewrite}")
         else:
-            # needs_input (resolve with client.select) or timeout (poll later)
-            print(f"[{r.status}] {r.claim}")
+            reason = f.failure.detail if f.failure and f.failure.detail else "unknown"
+            print(f"[failed] {f.statement} -> {reason}")
 
 
 if __name__ == "__main__":

@@ -182,7 +182,7 @@ read it with `client.get_review(review_id)`, only the issues with
 `client.get_review(review_id, view="issues")`, or poll it with
 `client.wait_for_review(review_id)`.
 
-To list previous reviews, `client.list_reviews(page=1, page_size=20)` returns one page (`ReviewList`), while `client.iter_reviews(page_size=100)` walks every review on your account, page after page, newest first:
+To list previous reviews, `client.list_reviews(page=1, page_size=20, status=..., created_after=...)` returns one page (`ReviewList`), while `client.iter_reviews(page_size=100, status=..., created_after=...)` walks matching reviews on your account, page after page, newest first:
 
 ```python
 for item in client.iter_reviews(page_size=100):
@@ -248,7 +248,7 @@ fact = client.check_and_wait(
     verifier="fact",
     context="Regulation (EU) 2024/1689 (EU AI Act)",  # <= 1,000 chars on fact (scope, not evidence)
     exclude_sources=["ourblog.example.com"],  # <= 20 URLs, DOIs, or bare domains
-    suggest_rewrite=True,
+    suggest_edits=True,
 )
 
 # Citation verifier on structured statement + URL / DOI / legal cite items:
@@ -386,7 +386,7 @@ statements = [s.statement for s in extracted.statements]
 checked = client.check_and_wait(
     items=statements[:20],
     verifier="fact",
-    suggest_rewrite=True,
+    suggest_edits=True,
 )
 for f in checked.findings:
     if f.status == "failed":
@@ -408,10 +408,11 @@ evaluated comes back with `status == "failed"`, `failure.code` (see
 [One failure vocabulary](#one-failure-vocabulary)), `failure.retryable`, and
 `failure.hint`, and is not charged.
 
-When `suggest_rewrite=True`, findings where the evidence establishes a
-correction carry `suggestion.rewrite` at no extra check. Suggested rewrites are
-not re-verified themselves — review them or run them through `check` before
-publishing.
+When `suggest_edits=True`, findings where the evidence establishes a
+correction carry `suggestion.rewrite` (plus `suggestion.edits` when linked to a
+review) at no extra check (not emitted for `verifier="citation"`). Suggested
+edits are not re-verified themselves — review them or run them through `check`
+before publishing.
 
 Fact checks are cached per account for **24 hours** by default (**1 hour** for
 time-sensitive statements). Cache hits within your own account return
@@ -460,75 +461,63 @@ for production async flows.
 
 ## What you get on the client
 
-- **`client.review(text=..., max_checks=30, suggest_edits=False, ...)`** / **`client.review_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Review a draft or public URL across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), returning `findings[]` and `unchecked[]`. Manage reviews with **`get_review`**, **`wait_for_review`**, **`list_reviews`**, **`iter_reviews`**, **`export_review(review_id, format="docx" | "pdf")`**, **`cancel_review`**, and **`delete_review`**.
+- **`client.review(text=..., max_checks=30, verifiers=..., suggest_edits=False, ...)`** / **`client.review_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Review a draft or public URL across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), or a subset via `verifiers=`, returning `findings[]` and `unchecked[]`. Manage reviews with **`get_review`**, **`wait_for_review`**, **`list_reviews`** (filterable by `status` and `created_after`), **`iter_reviews`**, **`export_review(review_id, format="docx" | "pdf")`**, **`cancel_review`**, and **`delete_review`**.
 - **`client.review_file(file=..., ...)`** / **`client.review_file_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Upload `.docx`, `.pdf` (optional 1-indexed `start_page` / `end_page`), images (`.png`, `.jpg`, `.jpeg`, `.webp`), or audio recordings (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) from a path, `pathlib.Path`, binary reader, or `bytes`.
 - **`client.extract(text=...)`** / **`client.extract_file(file=...)`** → `ExtractedClaims` (`out.statements`). 1 check per uncached call returning at least one statement (`0` when empty or cached; capped at 1,000 calls/account/day). Add `focus=` to narrow the list — see [Steering extract](#steering-extract) — and `locate=True` to keep only statements traced back to your text with `positions`. `extract_file` accepts the same document, image, and audio formats (plus PDF `start_page` / `end_page`). Each attempt waits up to 150s by default.
-- **`client.check(items=[...], verifier="fact", ...)`** / **`client.check_and_wait(...)`** → `Check`. Run `fact`, `citation`, `math`, or `logic` on 1 to 20 items (`context=`, `exclude_sources=`, `supplied_sources=`, `suggest_rewrite=`, `review_id=` + `items[].review_index`), returning unified `findings[]`. Poll or stop async checks with **`get_check(check_id)`** and **`cancel_check(check_id)`**.
+- **`client.check(items=[...], verifier="fact", ...)`** / **`client.check_and_wait(...)`** → `Check`. Run `fact`, `citation`, `math`, or `logic` on 1 to 20 items (`context=`, `exclude_sources=`, `supplied_sources=`, `suggest_edits=`, `review_id=` + `items[].review_index`), returning unified `findings[]`. List, poll, stop, or delete checks with **`list_checks`**, **`get_check(check_id)`**, **`cancel_check(check_id)`**, and **`delete_check(check_id)`**.
+- **`client.list_certificates(...)`** / **`client.get_certificate(certificate_id)`** → `CertificateListPage` / `Certificate`. List and download Covered Verification warranty certificates held by your account.
 - **`client.usage()`** → `Usage`: the account's check balance (`usage.credits.remaining`, wire key `credits`), the per-capability price list (`usage.costs` — `1` check per action), per-capability projections, the daily `extract` counter, and `has_webhook_secret`.
 - **Legacy single-capability methods (deprecated, still supported):** **`client.assess(...)`** → `AssessResponse` (1 to 20 claims, sync); **`client.verify(...)`** / **`client.verify_and_wait(...)`** / **`client.wait(...)`** → `TaskAccepted` / `Verification`; **`client.verify_batch(...)`** / **`client.verify_batch_and_wait(...)`** → `BatchAccepted` / `list[BatchItemResult]`; **`client.verifications.{list,iter,get,delete,get_certificate}(...)`** (all API records are private to your account or team); **`client.citecheck(...)`** / **`client.citecheck_and_wait(...)`** / **`get_citecheck`** / **`cancel_citecheck`**.
 
 ## Polling without webhooks
 
-`verify()` returns immediately with a `task_id`; the pipeline runs async (~90s
-for a cold claim). You don't need webhooks to get the result — poll for it.
-
-The one-liner is `verify_and_wait()`. If you already hold a `task_id` (or want to
-submit and wait separately), use `wait()`:
+`check(..., wait=False)` and `review(...)` return immediately with an id
+(`check_id` or `review_id`). You do not need webhooks to get the result — poll
+with `get_check` / `wait_for_review`, or use `check_and_wait` /
+`review_and_wait`:
 
 ```python
-task = client.verify(claim="Sharks don't get cancer")  # async, returns a task_id
-verification = client.wait(task)  # blocks until it lands
-print(verification.verdict, verification.lenz_score)
+import time
+
+started = client.check(items=["Sharks don't get cancer."], verifier="fact", wait=False)
+current = started
+while current.status in ("queued", "running"):
+    time.sleep(max(5, current.poll_after_seconds or 5))
+    current = client.get_check(started.check_id)
+
+if current.status == "completed" and current.findings:
+    print(current.findings[0].verdict, current.findings[0].confidence)
+else:
+    print(current.status, current.failure.code if current.failure else "")
 ```
 
-To run several claims in parallel, submit a batch and wait on all of them.
-`verify_batch_and_wait` returns one `BatchItemResult` per claim, in input order,
-and never raises on a single claim failing — inspect each item's `status`:
+To check up to 20 statements in one call and wait for all of them, pass
+`items=[...]` to `check_and_wait` (or use `on_update=` to stream progress as
+polls arrive):
 
 ```python
-results = client.verify_batch_and_wait(
-    claims=[
-        {"text": "Sharks don't get cancer"},
-        {"text": "The Eiffel Tower is 330m tall"},
-    ]
+checked = client.check_and_wait(
+    items=[
+        "Sharks don't get cancer.",
+        "The Eiffel Tower is 330m tall.",
+    ],
+    verifier="fact",
+    on_update=lambda c: print(c.status, c.progress.message if c.progress else ""),
 )
-for r in results:
-    if r.status == "completed":
-        print(r.claim, "→", r.verification.verdict)
+for f in checked.findings:
+    if f.status == "completed":
+        print(f.statement, "->", f.verdict)
     else:
-        print(r.claim, "→", r.status)  # needs_input | failed | timeout
+        print(f.statement, "-> failed:", f.failure.code if f.failure else "unknown")
 ```
 
-A `failed` item with `status_detail is None` is a verification its account's
-retention period has removed (HTTP 410, see [Retention](#retention)), a task
-id nothing was found under (404) or an answer in another API version; every
-other failure carries a `status_detail`. A 401 / 403 on a poll (the key
-itself refused) raises from the whole call.
-
-A verify takes ~90 seconds, so show your users where it is. `on_progress` fires
-once per poll while the run is going — it takes the `task_id` as well, because
-the batch helper round-robins several ids in one loop:
-
-```python
-client.verify_and_wait(
-    claim="Sharks don't get cancer",
-    on_progress=lambda task_id, p: print(f"{p.step} — step {p.index} of {p.total}"),
-)
-# framing — step 1 of 4
-# research — step 2 of 4
-# ...
-```
-
-`p.step` is one of `starting` / `framing` / `research` /
-`adjudication` / `conclusion`. `p.index` is stage **position**, not elapsed
-work — the stages are uneven, so a bar driven by it sits on `research` for
-roughly half the run. An exception raised inside your callback never breaks
-the poll.
+For a full document review, submit with `client.review(draft)` and poll later
+with `client.wait_for_review(started.review_id)` (or `client.get_review(started.review_id)`
+for a single non-blocking poll).
 
 Prefer **webhooks** for production async flows (no long-lived HTTP connection);
 prefer **polling** for scripts, notebooks, and request/response handlers where
-blocking is fine. If you want full control over the loop, call `get_status(task_id)`
-yourself — it's a single non-blocking poll.
+blocking is fine.
 
 ## Response shape — the unified vocabulary
 
@@ -580,41 +569,28 @@ Exported `Literal` aliases cover both surfaces: `FindingVerdict`, `AccuracyVerdi
 
 ### "No Public Record"
 
-A check that finds no public record that would show the claim
-**completes** with `verdict == "No Public Record"`, no score and a
-`confidence`; it is not a failure, so `verify_and_wait` returns it instead of
-raising. Branch on it with `Verification.is_no_public_record`, and use
-`Verification.has_score` before reading the score (both are on the items of
-`verifications.list()` too):
+A fact check that finds no public record settling the statement **completes**
+with `verdict == "No Public Record"` and a `confidence` (`triage == "review"`).
+It is not a failure, so `check_and_wait` and `review_and_wait` return it instead
+of raising:
 
 ```python
-v = client.verify_and_wait(claim="The company opened a second office in Lisbon last spring.")
-if v.is_no_public_record:
-    print("Nothing public to check this against:", v.executive_summary)
-elif v.has_score:
-    print(v.verdict, v.lenz_score)
+checked = client.check_and_wait(
+    items=["The company opened a second office in Lisbon last spring."],
+    verifier="fact",
+)
+f = checked.findings[0]
+if f.verdict == "No Public Record":
+    print("Nothing public to check this against:", f.rationale)
+else:
+    print(f.verdict, f.confidence)
 ```
 
-The `lenz` CLI prints it in a neutral colour with no `/10`.
-
-The legacy `assess` method can return it too: an `assess` row with
-`verdict == "No Public Record"`, `status == "completed"` and a
-`confidence` of `"medium"` or `"low"` (an `assess` row never says `"high"` here;
-`"low"` is the cue to check it with `client.check()`). It has no score and
-`suggested_rewrite` is `None`. Branch on `row.verdict`:
-
-```python
-for row in client.assess(claims=claims).claims:
-    if row.verdict == "No Public Record":
-        print("No public record found that would show:", row.claim)
-```
-
-In a review, a fact finding that ends `No Public Record` is an issue
-(`is_issue` is true and its `triage` is `"review"`). A
-fact check whose reviewers did not reach an answer is not a
-`No Public Record` row: it is a failed row, free, with `failure.code`
-`"upstream_unavailable"`, `retryable` true and the detail "The reviewers did
-not reach an answer.".
+A fact check whose reviewers did not reach an answer is not a `No Public Record`
+finding: it is a failed finding, free, with `failure.code == "upstream_unavailable"`
+and `failure.retryable == True`. (On legacy `Verification` objects,
+`Verification.is_no_public_record` and `Verification.has_score` reflect the
+same state.)
 
 ### Field names: the current names, and the deprecated 2.x ones
 
@@ -660,11 +636,11 @@ default or rewritten value is in it, whatever `legacy_aliases` is. Nested
 results hold their own part of the body:
 
 ```python
-out = client.assess(claims=["A.", "B."])
-out.raw  # {"claims": [...], "more_claims": [...], ...} as sent
-out.claims[0].raw  # that row's object
-status = client.get_status(task_id)
-status.result.raw if status.result else None  # the verification's object
+out = client.check_and_wait(items=["A.", "B."], verifier="fact")
+out.raw  # {"check_id": ..., "findings": [...], ...} as sent
+out.findings[0].raw  # that finding's object
+checked = client.get_check(out.check_id)
+checked.raw  # the polled check object
 ```
 
 Covered: every result a call returns and every model nested in one
@@ -715,14 +691,15 @@ def log_answer(result: Result) -> None:
     print(result.http_status, result.headers.get("x-request-id"))
 
 
-log_answer(client.assess("Water boils at 100 C at sea level."))
-log_answer(client.verify("The Eiffel Tower is in Paris."))
+log_answer(client.check(items=["Water boils at 100 C at sea level."], verifier="fact"))
+log_answer(client.review("The Eiffel Tower is in Paris."))
 ```
 
-The calls are annotated with these subclasses: `Check`, `ReviewStarted`,
-`ReviewFull`, `ReviewIssues`, `ReviewList`, `ReviewExport`, `ExtractedClaims`,
+The calls are annotated with these subclasses: `Check`, `CheckListPage`,
+`ReviewStarted`, `ReviewFull`, `ReviewIssues`, `ReviewList`, `ReviewExport`,
+`ExtractedClaims`, `CertificateListPage`, `Certificate`, `Usage`, and legacy
 `AssessResponse`, `TaskStatus`, `BatchAccepted`, `CancelResult`,
-`CitecheckStarted`, `Citecheck`, `Usage`, `VerificationList`, and `Certificate`. Two
+`CitecheckStarted`, `Citecheck`, and `VerificationList`. Two
 models are also nested in other results, so the calls returning them at the
 top level return a subclass of their own: `verify` returns a
 `TaskAcceptedResult` (a `TaskAccepted`) and `verifications.get` a
@@ -741,27 +718,29 @@ last poll's (`review_and_wait`, `citecheck_and_wait`); `verify_and_wait`
 returns the poll's nested `result`, a plain `Verification` with `None`. Like
 `raw`, they are not part of `model_dump()` or `--json`.
 
-### A suggested rewrite (`suggested_rewrite`)
+### Suggested edits and rewrites (`suggestion`)
 
-A verification can carry `suggested_rewrite`: a suggested rewrite of its
-`claim` that the verification's findings support, to use in place of the
-original sentence.
+Pass `suggest_edits=True` on `review`, `review_file`, or `check` to populate
+`finding.suggestion` (`rewrite`, plus character-offset `edits` on document
+reviews and review-linked checks) whenever the evidence establishes a
+correction (not emitted for `verifier="citation"`):
 
 ```python
-v = client.verifications.get("a1b2c3d4")
-
-if v.suggested_rewrite is not None:
-    print(v.suggested_rewrite)  # the rewritten sentence
+checked = client.check_and_wait(
+    items=["The Eiffel Tower is in Berlin."],
+    verifier="fact",
+    suggest_edits=True,
+)
+f = checked.findings[0]
+if f.suggestion and f.suggestion.rewrite is not None:
+    print(f.suggestion.rewrite)  # the rewritten sentence
 ```
 
 - **It has not been verified itself.** Before using it, review it or run it
-  through `client.verify(...)`.
-- **`None` for a true claim**, when no correction is established, and on
-  verifications that predate the field.
-- On every verification, single or listed: `verifications.get`,
-  `verifications.list`, `verify_and_wait`, `wait`, a completed
-  `get_status`, and the `result` of a `verification.completed` webhook.
-  `assess` rows carry their own with `suggest_rewrite=True`.
+  through `client.check_and_wait(...)`.
+- **`None` for an accurate statement**, or when no correction is established.
+- Legacy `Verification` objects expose `v.suggested_rewrite`; legacy `assess`
+  rows accept `suggest_rewrite=True`.
 
 ### The warranty (`coverage`)
 
@@ -792,9 +771,10 @@ else:
     print(cov.reasons)  # e.g. ["plan"] or ["verdict"]
 ```
 
-On a standalone `Verification`, fetch the signed certificate JSON via
-`client.verifications.get_certificate(v.verification_id)` (or
-`client.get_certificate(v.verification_id)`).
+Download the signed certificate JSON by ID via
+`client.get_certificate(cov.certificate_id)` or list all certificates held by
+your account via `client.list_certificates()` (legacy verifications also
+support `client.verifications.get_certificate(v.verification_id)`).
 
 Four things worth getting right:
 
@@ -816,20 +796,19 @@ Four things worth getting right:
 
 ### Retention
 
-By default a verification stays available for as long as the account exists.
+By default reviews and checks stay available for as long as the account exists.
 An account on Pro or Scale can set a retention period on the
-[API credentials page](https://lenz.io/api-credentials). Once a verification
-is older than that period, reading it raises `LenzGoneError` (HTTP 410,
-`code == "purged"`, with `purged_at`), and `wait()` raises it at once instead
-of polling to its deadline. It also disappears from `verifications.list()`.
-A certificate issued for it stays available from
-`verifications.get_certificate()`.
+[API credentials page](https://lenz.io/api-credentials). Once a record is older
+than that period, reading it raises `LenzGoneError` (HTTP 410,
+`code == "purged"`, with `purged_at`). Any warranty certificate issued for it
+stays available from `client.get_certificate(certificate_id)` and
+`client.list_certificates()`.
 
 ```python
 from lenz_io import LenzGoneError
 
 try:
-    v = client.verifications.get("a1b2c3d4")
+    review = client.get_review("a1b2c3d4")
 except LenzGoneError as exc:
     print(exc.purged_at)  # "2026-10-25T10:00:00+00:00"
 ```
@@ -837,73 +816,18 @@ except LenzGoneError as exc:
 ### Webhooks
 
 ```python
-from lenz_io import LenzWebhooks, VerificationCompleted, VerificationFailed, VerificationNeedsInput
+from lenz_io import (
+    CertificateTimestamped,
+    CertificateWithdrawn,
+    CheckEvent,
+    LenzWebhooks,
+    ReviewEvent,
+)
 
 webhooks = LenzWebhooks(secret="whsec_...")
 
 # In your web handler:
 event = webhooks.parse(raw_body=request.body, headers=request.headers)
-if isinstance(event, VerificationCompleted):
-    # event.verification is the verification as client.get_status returns it
-    # (a TaskStatus); the verdict is under .result, a typed Verification.
-    v = event.verification.result if event.verification else None
-    if v is not None:
-        print(v.verification_id, v.verdict, v.lenz_score, v.confidence)
-elif isinstance(event, VerificationNeedsInput):
-    options = [c.claim for c in event.claims]  # pick, then client.select(event.task_id, claims=[...])
-elif isinstance(event, VerificationFailed):
-    # failure.code is WHAT stopped it; failure_class is WHY (closed set) and
-    # retryable tells you what to do about it.
-    if event.failure and event.failure.retryable:
-        resubmit_later(event.task_id)  # transient provider outage
-    else:
-        log_permanent_failure(event.task_id, event.failure.code if event.failure else "")
-```
-
-`.verification` (since 3.0) is built from either payload shape, and is `None`
-only when a payload cannot be read as one. The flat `event.result` dict (and
-`error`, `failure_class`, `retryable` on a failed event) are kept with their
-2.x values; prefer `.verification` and `.failure`.
-
-If you're on Python 3.10+ a `match` statement reads even cleaner — events are
-plain dataclasses, so structural pattern matching works.
-
-**If you rely on the warranty, publish on `CertificateTimestamped`, not on
-`VerificationCompleted`.** Cover requires the certificate's qualified
-timestamp to precede what you publish or send, so a pipeline keyed on
-`completed` races the anchor and can put the statement out before cover
-exists:
-
-```python
-from lenz_io import CertificateTimestamped
-
-if isinstance(event, CertificateTimestamped):
-    # The timestamp landed; cover is in force. Safe to publish now.
-    publish(event.verification_id, certificate=event.coverage["certificate_url"])
-```
-
-It carries `coverage` instead of `result` — it reports a timestamp landing,
-not a verdict being produced.
-
-A task cancelled elsewhere (the Workbench Stop button, another process) sends
-`review.cancelled`, `check.cancelled`, `verification.cancelled` (parsed as
-`VerificationCancelled`, where `event.verification.status` is `"cancelled"`), or
-`citecheck.cancelled`. These are sent for work submitted with the API version
-this SDK uses; a cancellation of work submitted by an older client keeps
-arriving as the `*.failed` event with `failure_class` `cancelled`.
-
-A review sends `review.completed`, `review.failed`, or `review.cancelled`,
-parsed as `ReviewEvent` with the final review on `event.review`. An async
-`/check` call sends `check.completed`, `check.failed`, or `check.cancelled`,
-parsed as `CheckEvent` (`CheckWebhookPayload`) with the final `Check` on
-`event.check` (and `event.findings`). Deduplicate on `event.event_id`: it is the
-same on every retry of one delivery. Fact checks inside a review send
-no separate `verification.*` or `check.*` events of their own, and events this
-SDK version does not recognize parse as a plain `WebhookEvent`: ignore them.
-
-```python
-from lenz_io import CheckEvent, ReviewEvent
-
 if isinstance(event, ReviewEvent) and event.review and not already_seen(event.event_id):
     for f in event.review.findings:
         if f.triage in ("fix", "review"):
@@ -912,7 +836,35 @@ elif isinstance(event, CheckEvent) and event.check and not already_seen(event.ev
     for f in event.check.findings:
         if f.triage in ("fix", "review"):
             flag(f.statement, f.verdict, f.suggestion.rewrite if f.suggestion else None)
+elif isinstance(event, CertificateTimestamped):
+    # The qualified timestamp landed; cover is in force. Safe to publish now.
+    publish(event.certificate_id, certificate=event.coverage.get("certificate_url"))
+elif isinstance(event, CertificateWithdrawn):
+    # A warranted verdict was withdrawn; cover ends for subsequent publication.
+    handle_withdrawal(event.certificate_id)
 ```
+
+If you're on Python 3.10+ a `match` statement reads even cleaner — events are
+plain dataclasses, so structural pattern matching works.
+
+**If you rely on the warranty, publish on `CertificateTimestamped`, not on
+`review.completed` or `check.completed`.** Cover requires the certificate's
+qualified timestamp to precede what you publish or send, so a pipeline keyed on
+`completed` races the anchor and can put the statement out before cover exists.
+`CertificateTimestamped` and `CertificateWithdrawn` carry `coverage` instead of
+a review or check body, plus `event.certificate_id`, `event.review_id`, and
+`event.check_id`.
+
+A review sends `review.completed`, `review.failed`, or `review.cancelled`,
+parsed as `ReviewEvent` with the final review on `event.review`. An async
+`/check` call sends `check.completed`, `check.failed`, or `check.cancelled`,
+parsed as `CheckEvent` (`CheckWebhookPayload`) with the final `Check` on
+`event.check`. Deduplicate on `event.event_id`: it is the same on every retry
+of one delivery. Fact checks inside a review send no separate `check.*` events
+of their own, and events this SDK version does not recognize parse as a plain
+`WebhookEvent`: ignore them. (Legacy `VerificationCompleted`,
+`VerificationFailed`, `VerificationCancelled`, `VerificationNeedsInput`, and
+`CitecheckEvent` remain supported for existing integrations.)
 
 `parse_webhook(body)` parses a body whose signature you have already checked
 (or one you stored) into the same events.
@@ -947,7 +899,7 @@ For backwards compatibility, JSON wire fields retain their `credits` key names
 ```python
 u = client.usage()
 print(u.credits.remaining, "checks")  # the balance — the authoritative number (wire key `credits`)
-print(u.costs["verify"], "check per verification")  # 1
+print(u.costs["fact"], "check per fact check")  # 1
 print(u.credits.extra, "non-expiring checks")  # signup grants + top-ups
 ```
 
@@ -1084,11 +1036,11 @@ instead of running it again. A plain new call sends a new key, and can run
 from lenz_io import LenzError
 
 try:
-    client.assess(claim="...")
+    client.check(items=["..."], verifier="fact")
 except LenzError as exc:
     if exc.retryable:
         # Later, the same request with the same key:
-        # client.assess(claim="...", idempotency_key=exc.idempotency_key)
+        # client.check(items=["..."], verifier="fact", idempotency_key=exc.idempotency_key)
         schedule_retry_in(getattr(exc, "retry_after", None) or 30)
     else:
         raise
@@ -1158,10 +1110,10 @@ API's 422 answers them (a `LenzValidationError`).
 from lenz_io import LenzUsageError
 
 try:
-    client.assess(claims=rows)
+    client.check(items=rows, verifier="fact")
 except LenzUsageError as exc:
     if exc.code == "blank_item":
-        print(f"{exc.param} is empty")  # claims[2] is empty
+        print(f"{exc.param} is empty")  # items[2] is empty
 ```
 
 Three authentication errors, all `LenzAuthError`s (so an
@@ -1319,7 +1271,7 @@ request a second time.
 from lenz_io import LenzApiVersionError
 
 try:
-    client.assess("The Earth is round.")
+    client.check(items=["The Earth is round."], verifier="fact")
 except LenzApiVersionError as exc:
     print(exc.served_version)  # "2026-05-13"
     print(exc.expected_version)  # "2026-10-11"
@@ -1344,35 +1296,33 @@ as an open string). A verification cancelled elsewhere
 catching `LenzAuthError` to handle an empty balance, that branch stops firing;
 add a `LenzQuotaExceededError` handler.
 
-## Resuming a verification
+## Resuming a check or review
 
-If a `verify_and_wait` call exceeds its `timeout` (default 300s) or your
-process dies mid-poll, the pipeline keeps running. The exception carries the
-`task_id`:
+If a `check_and_wait` or `review_and_wait` call exceeds its `timeout` (default
+600s) or your process dies mid-poll, the run keeps going server-side. The
+timeout exception carries its handle (`check_id` or `review_id`):
 
 ```python
-from lenz_io import LenzTimeoutError
+from lenz_io import CheckTimeout
 
 try:
-    client.verify_and_wait(claim="...", timeout=30)
-except LenzTimeoutError as exc:
-    print("resume later via:", exc.task_id)
+    client.check_and_wait(items=["..."], verifier="fact", timeout=30)
+except CheckTimeout as exc:
+    print("resume later via:", exc.check_id)
 
-# Later (different process / restart) — block on the same task_id:
-verification = client.wait("tsk_abc123")
-print(verification.verdict, verification.lenz_score)
+# Later (different process / restart) — do a single non-blocking poll:
+checked = client.get_check("chk_abc123")
+if checked.status == "completed":
+    print(checked.result, checked.findings[0].verdict)
 
-# ...or do a single non-blocking poll yourself:
-status = client.get_status("tsk_abc123")
-if status.status == "completed":
-    print(status.result.verdict, status.result.lenz_score)
+# For a review, wait_for_review resumes polling until terminal:
+review = client.wait_for_review("rev_abc123")
 ```
 
 ## Stopping a run
 
-A review, a check, a verification, or a citation check that is still running
-can be stopped. Each has its own method, and each answers 200 whatever the
-state of the run, so losing a race is not an error:
+A review or check that is still running can be stopped; each answers 200
+whatever the state of the run, so losing a race is not an error:
 
 ```python
 review = client.cancel_review("d6b2bd72")  # the full view, like get_review
@@ -1380,15 +1330,6 @@ print(review.status, review.credits.charged)  # "cancelled", checks charged so f
 
 checked = client.cancel_check("chk_8f1a2c")  # like get_check
 print(checked.status, checked.credits.charged if checked.credits else None)
-
-result = client.cancel("tsk_abc123")  # legacy verification -> CancelResult
-if result.cancelled:
-    print("stopped:", result.status)  # "cancelled"
-else:
-    print("already ended:", result.status)  # "completed" or "failed"
-
-cite = client.cancel_citecheck("12bbbf65")  # like get_citecheck
-print(cite.status, cite.credits.charged)
 ```
 
 - `cancel_review(review_id)` stops the review and every check running inside it.
@@ -1612,21 +1553,9 @@ checked = client.check_and_wait(
 )
 ```
 
-On `assess` with a `claims` list, one language is chosen for the whole request: the
-one most items are written in, otherwise English. For a list that mixes languages,
-name the code you want instead.
-
-Per-item override on `verify_batch`:
-
-```python
-batch = client.verify_batch(
-    claims=[
-        {"claim": "Coffee causes cancer."},  # en (batch default)
-        {"claim": "El café causa cáncer.", "language": "es"},  # overrides
-    ],
-    language="en",
-)
-```
+On `check` with multiple items, one language is chosen for the whole request
+when `language="auto"` is passed: the one most items are written in, otherwise
+English. For a list that mixes languages, pass a concrete code instead.
 
 ## Using Lenz from async code
 
@@ -1741,8 +1670,9 @@ where it is used, never at import time. asyncio only; trio is not supported. In 
 `http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))` to answer every
 request yourself.
 
-For a long check you do not need to wait for, `verify(..., webhook_url=...)` returns at once
-and Lenz posts the result to you when it is done (see [Webhooks](#webhooks)).
+For a long check or review you do not need to wait for, pass `webhook_url=...`
+to `check(..., wait=False, webhook_url=...)` or `review(..., webhook_url=...)`
+and Lenz posts the result when it is done (see [Webhooks](#webhooks)).
 
 On lenz-io 3.0 and earlier (no `AsyncLenz`), run the sync client in a worker thread
 (`await asyncio.to_thread(client.assess, claim=claim)`); cancelling such a task does not stop
@@ -1879,9 +1809,9 @@ built.
 Every method takes three keyword-only request options, for that call only:
 
 ```python
-client.assess(claim="...", timeout=20)  # one HTTP attempt, in seconds
+client.check(items=["..."], verifier="fact", timeout=20)  # one HTTP attempt, in seconds
 client.usage(max_retries=0)  # no retries for this call
-client.verify("...", extra_headers={"X-Trace-Id": trace})  # added to the request
+client.review("...", extra_headers={"X-Trace-Id": trace})  # added to the request
 ```
 
 - `timeout`: one HTTP attempt, a number of seconds greater than 0 or an
@@ -1941,7 +1871,7 @@ or per job, and the client it was made from does not change:
 
 ```python
 fast = client.with_options(timeout=10, max_retries=0)
-fast.assess(claim="...")
+fast.check(items=["..."], verifier="fact")
 
 for job in jobs:
     scoped = client.with_options(extra_headers={"X-Job-Id": job.id})
@@ -1967,7 +1897,7 @@ shared = Lenz(api_key="")  # one pool for the process, no key of its own
 
 def handle(request):
     user = shared.with_options(api_key=request.user_token)
-    return user.assess(claim=request.text)
+    return user.check_and_wait(items=[request.text], verifier="fact")
 ```
 
 Any string is sent as given. An empty or whitespace-only key, or `None`, gives
@@ -1997,9 +1927,9 @@ lenz = Lenz(
 
 
 def handle(user, text):
-    client = lenz.with_options(api_key=user.lenz_token)  # no short timeout: assess can take 100 s
+    client = lenz.with_options(api_key=user.lenz_token)
     try:
-        out = client.assess(claim=text)
+        out = client.check_and_wait(items=[text], verifier="fact")
     except LenzError as exc:
         return {"error": exc.code, "status": exc.status_code, "body": exc.body}
     return out.raw  # the API's JSON object, as received
