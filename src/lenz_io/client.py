@@ -2329,9 +2329,11 @@ class Lenz:
         Options:
         - ``suggest_edits=True`` populates ``suggestion`` (``rewrite``, plus
           minimal ``edits`` when linked to a review) on findings where the
-          evidence establishes a correction, at no extra check.
-          ``suggest_rewrite`` is a **deprecated** alias for ``suggest_edits``
-          (passing both with conflicting values raises ``ValueError``).
+          evidence establishes a correction, at no extra check (not emitted for
+          ``verifier="citation"``; pass ``suggest_edits=False`` explicitly to
+          opt out on ``review_id``-linked checks). ``suggest_rewrite`` is a
+          **deprecated** alias for ``suggest_edits`` (passing both with
+          conflicting values raises ``ValueError``).
         - ``context`` supplies up to 1,000 characters of entity/scope
           disambiguation on ``verifier="fact"`` (not treated as evidence) or up
           to 10,000 characters of surrounding text on ``math`` and ``logic``

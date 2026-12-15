@@ -1928,7 +1928,7 @@ def _check_payload(
             code="conflicting_input",
             param="suggest_rewrite",
         )
-    effective_suggest_edits = suggest_edits if suggest_edits is not None else bool(suggest_rewrite)
+    resolved_suggest_edits: bool | None = suggest_edits if suggest_edits is not None else suggest_rewrite
 
     normalized_review_id: str | None = None
     if review_id is not None:
@@ -2039,8 +2039,8 @@ def _check_payload(
     }
     if normalized_review_id is not None:
         payload["review_id"] = normalized_review_id
-    if effective_suggest_edits:
-        payload["suggest_edits"] = True
+    if resolved_suggest_edits is not None:
+        payload["suggest_edits"] = resolved_suggest_edits
     if context is not None:
         payload["context"] = context
     if supplied_sources is not None:

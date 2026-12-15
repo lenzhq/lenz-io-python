@@ -410,8 +410,9 @@ evaluated comes back with `status == "failed"`, `failure.code` (see
 
 When `suggest_edits=True`, findings where the evidence establishes a
 correction carry `suggestion.rewrite` (plus `suggestion.edits` when linked to a
-review) at no extra check. Suggested edits are not re-verified themselves —
-review them or run them through `check` before publishing.
+review) at no extra check (not emitted for `verifier="citation"`). Suggested
+edits are not re-verified themselves — review them or run them through `check`
+before publishing.
 
 Fact checks are cached per account for **24 hours** by default (**1 hour** for
 time-sensitive statements). Cache hits within your own account return
@@ -484,7 +485,10 @@ while current.status in ("queued", "running"):
     time.sleep(max(5, current.poll_after_seconds or 5))
     current = client.get_check(started.check_id)
 
-print(current.findings[0].verdict, current.findings[0].confidence)
+if current.status == "completed" and current.findings:
+    print(current.findings[0].verdict, current.findings[0].confidence)
+else:
+    print(current.status, current.failure.code if current.failure else "")
 ```
 
 To check up to 20 statements in one call and wait for all of them, pass
@@ -632,7 +636,7 @@ default or rewritten value is in it, whatever `legacy_aliases` is. Nested
 results hold their own part of the body:
 
 ```python
-out = client.check(items=["A.", "B."], verifier="fact")
+out = client.check_and_wait(items=["A.", "B."], verifier="fact")
 out.raw  # {"check_id": ..., "findings": [...], ...} as sent
 out.findings[0].raw  # that finding's object
 checked = client.get_check(out.check_id)
@@ -719,7 +723,7 @@ returns the poll's nested `result`, a plain `Verification` with `None`. Like
 Pass `suggest_edits=True` on `review`, `review_file`, or `check` to populate
 `finding.suggestion` (`rewrite`, plus character-offset `edits` on document
 reviews and review-linked checks) whenever the evidence establishes a
-correction:
+correction (not emitted for `verifier="citation"`):
 
 ```python
 checked = client.check_and_wait(
@@ -1671,7 +1675,7 @@ to `check(..., wait=False, webhook_url=...)` or `review(..., webhook_url=...)`
 and Lenz posts the result when it is done (see [Webhooks](#webhooks)).
 
 On lenz-io 3.0 and earlier (no `AsyncLenz`), run the sync client in a worker thread
-(`await asyncio.to_thread(client.check, items=[statement], verifier="fact")`); cancelling such a task does not stop
+(`await asyncio.to_thread(client.assess, claim=claim)`); cancelling such a task does not stop
 the call.
 
 ## Configuration
@@ -1893,7 +1897,7 @@ shared = Lenz(api_key="")  # one pool for the process, no key of its own
 
 def handle(request):
     user = shared.with_options(api_key=request.user_token)
-    return user.check(items=[request.text], verifier="fact")
+    return user.check_and_wait(items=[request.text], verifier="fact")
 ```
 
 Any string is sent as given. An empty or whitespace-only key, or `None`, gives
@@ -1925,7 +1929,7 @@ lenz = Lenz(
 def handle(user, text):
     client = lenz.with_options(api_key=user.lenz_token)
     try:
-        out = client.check(items=[text], verifier="fact")
+        out = client.check_and_wait(items=[text], verifier="fact")
     except LenzError as exc:
         return {"error": exc.code, "status": exc.status_code, "body": exc.body}
     return out.raw  # the API's JSON object, as received

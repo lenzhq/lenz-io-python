@@ -38,6 +38,11 @@ def main() -> None:
         current = client.get_check(started.check_id)
         print(f"  status={current.status}")
 
+    if current.status != "completed":
+        code = current.failure.code if current.failure else current.status
+        print(f"Check ended with status={current.status} ({code})")
+        return
+
     print(f"Result: {current.result}")
     for f in current.findings:
         print(f"  [{f.verifier}] {f.verdict} (confidence={f.confidence}): {f.statement}")

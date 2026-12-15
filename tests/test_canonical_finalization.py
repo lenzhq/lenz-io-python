@@ -1076,11 +1076,22 @@ class TestCheckSuggestEditsAndListReviewsFilters:
             assert body3["suggest_edits"] is True
             assert "suggest_rewrite" not in body3
 
-            # False / omitted send neither
+            # Explicit False is preserved on the wire (e.g. opting out on review_id-linked checks)
             client.check("A.", suggest_edits=False, suggest_rewrite=False, idempotency_key="k4")
             body4 = json.loads(route.calls.last.request.content)
-            assert "suggest_edits" not in body4
+            assert body4["suggest_edits"] is False
             assert "suggest_rewrite" not in body4
+
+            client.check("A.", review_id="rev_1", suggest_edits=False, idempotency_key="k5")
+            body5 = json.loads(route.calls.last.request.content)
+            assert body5["review_id"] == "rev_1"
+            assert body5["suggest_edits"] is False
+
+            # Omitted (None) omits the key so review_id checks inherit parent review policy
+            client.check("A.", review_id="rev_1", idempotency_key="k6")
+            body6 = json.loads(route.calls.last.request.content)
+            assert "suggest_edits" not in body6
+            assert "suggest_rewrite" not in body6
 
     def test_check_and_wait_forwards_suggest_edits_and_alias(self, client: Any) -> None:
         done = {"check_id": "chk_sew", "verifier": "fact", "status": "completed", "result": "clean", "findings": []}
@@ -1106,9 +1117,12 @@ class TestCheckSuggestEditsAndListReviewsFilters:
                 client.check("A.", suggest_edits=se, suggest_rewrite=sr)
             assert isinstance(exc.value, LenzUsageError)
             assert exc.value.code == "conflicting_input"
+            assert exc.value.param == "suggest_rewrite"
             with pytest.raises(ValueError) as exc_wait:
                 client.check_and_wait("A.", suggest_edits=se, suggest_rewrite=sr)
             assert isinstance(exc_wait.value, LenzUsageError)
+            assert exc_wait.value.code == "conflicting_input"
+            assert exc_wait.value.param == "suggest_rewrite"
             assert not r.calls
 
     @pytest.mark.parametrize(
@@ -1121,6 +1135,9 @@ class TestCheckSuggestEditsAndListReviewsFilters:
         with pytest.raises(LenzUsageError) as exc:
             client.check("A.", **kwargs)
         assert exc.value.param == param
+        with pytest.raises(LenzUsageError) as exc_wait:
+            client.check_and_wait("A.", **kwargs)
+        assert exc_wait.value.param == param
 
     def test_list_reviews_status_and_created_after_filters(self, client: Any) -> None:
         dt = datetime(2026, 12, 10, 9, 30, 0, tzinfo=timezone.utc)
@@ -1149,21 +1166,43 @@ class TestCheckSuggestEditsAndListReviewsFilters:
             client.list_reviews(**kwargs)
         assert exc.value.param == param
 
-    def test_iter_reviews_forwards_status_and_created_after(self, client: Any) -> None:
+    def test_iter_reviews_forwards_status_and_created_after_across_pages_and_validates_eagerly(
+        self, client: Any
+    ) -> None:
+        with pytest.raises(LenzUsageError) as exc:
+            client.iter_reviews(status="")
+        assert exc.value.param == "status"
+
         with respx.mock(base_url=BASE) as r:
-            route = r.get("/reviews").respond(
-                200,
-                json={
-                    "items": [{"review_id": "rev_f1", "status": "completed", "result": "clean"}],
-                    "total": 1,
-                    "page": 1,
-                    "page_size": 20,
-                },
+            route = r.get("/reviews").mock(
+                side_effect=[
+                    respx.MockResponse(
+                        200,
+                        json={
+                            "items": [{"review_id": "rev_f1", "status": "completed", "result": "clean"}],
+                            "total": 2,
+                            "page": 1,
+                            "page_size": 1,
+                        },
+                    ),
+                    respx.MockResponse(
+                        200,
+                        json={
+                            "items": [{"review_id": "rev_f2", "status": "completed", "result": "clean"}],
+                            "total": 2,
+                            "page": 2,
+                            "page_size": 1,
+                        },
+                    ),
+                ]
             )
-            items = list(client.iter_reviews(status="completed", created_after="2026-12-01T00:00:00Z"))
-        assert [i.review_id for i in items] == ["rev_f1"]
-        assert dict(route.calls.last.request.url.params) == {
-            "page": "1",
-            "status": "completed",
-            "created_after": "2026-12-01T00:00:00Z",
-        }
+            items = list(client.iter_reviews(page_size=1, status="completed", created_after="2026-12-01T00:00:00Z"))
+        assert [i.review_id for i in items] == ["rev_f1", "rev_f2"]
+        assert route.call_count == 2
+        for page_num, call in enumerate(route.calls, start=1):
+            assert dict(call.request.url.params) == {
+                "page": str(page_num),
+                "page_size": "1",
+                "status": "completed",
+                "created_after": "2026-12-01T00:00:00Z",
+            }
