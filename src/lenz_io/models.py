@@ -926,6 +926,68 @@ class Certificate(Result):
     verifier_url: str = ""
 
 
+def _none_to_str(value: Any) -> Any:
+    return "" if value is None else value
+
+
+def _none_to_int(value: Any) -> Any:
+    return 0 if value is None else value
+
+
+def _none_to_list(value: Any) -> Any:
+    return [] if value is None else value
+
+
+def _none_to_bool(value: Any) -> Any:
+    return False if value is None else value
+
+
+CertificateStatus: TypeAlias = Literal["covered", "pending_timestamp", "withdrawn"]
+
+
+class CertificateSummary(_Lax):
+    """Summary of one Covered Verification warranty certificate from ``GET /certificates``."""
+
+    _null_str = field_validator(
+        "certificate_id",
+        "certificate_url",
+        "status",
+        "statement",
+        "verdict",
+        "as_of",
+        "issued_at",
+        "currency",
+        "terms_version",
+        mode="before",
+    )(_none_to_str)
+    _null_int = field_validator("cap", "aggregate", mode="before")(_none_to_int)
+
+    certificate_id: str = ""
+    certificate_url: str = ""
+    status: str = ""
+    statement: str = ""
+    verdict: str = ""
+    as_of: str = ""
+    issued_at: str = ""
+    timestamped_at: str | None = None
+    withdrawn_at: str | None = None
+    review_id: str | None = None
+    check_id: str | None = None
+    currency: str = ""
+    cap: int = 0
+    aggregate: int = 0
+    terms_version: str = ""
+
+
+class CertificateListPage(Result):
+    """One page of warranty certificates from ``GET /certificates``."""
+
+    items: list[CertificateSummary] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
+
+
 class Verification(_Lax):
     """Full verification report — returned by ``verify_and_wait``,
     ``verifications.get``, the ``/verify/status/{task_id}`` polling
@@ -3029,18 +3091,6 @@ class Finding(_Lax):
 ReviewFinding = Finding
 
 
-def _none_to_str(value: Any) -> Any:
-    return "" if value is None else value
-
-
-def _none_to_int(value: Any) -> Any:
-    return 0 if value is None else value
-
-
-def _none_to_list(value: Any) -> Any:
-    return [] if value is None else value
-
-
 class RunProgress(_Lax):
     """Live progress snapshot on an in-flight ``Review`` or ``Check``.
 
@@ -3164,6 +3214,47 @@ class Check(Result):
 
 
 CheckResult = Check
+
+
+class CheckSummary(_Lax):
+    """Summary of one check returned by ``GET /checks``."""
+
+    _null_str = field_validator("check_id", "verifier", "status", "created_at", "language", mode="before")(_none_to_str)
+    _null_purged = field_validator("purged", mode="before")(_none_to_bool)
+
+    @field_validator("credits", mode="before")
+    @classmethod
+    def _null_credits(cls, value: Any) -> Any:
+        return ReviewCredits() if value is None else value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_result(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "result" not in data and "outcome" in data:
+            return {**data, "result": data["outcome"]}
+        return data
+
+    check_id: str = ""
+    verifier: str = "fact"
+    status: str = ""
+    result: str | None = None
+    review_id: str | None = None
+    created_at: str = ""
+    completed_at: str | None = None
+    language: str = "en"
+    stats: Stats | None = None
+    credits: ReviewCredits = Field(default_factory=ReviewCredits)
+    failure: Failure | None = None
+    purged: bool = False
+
+
+class CheckListPage(Result):
+    """One page of checks from ``GET /checks``."""
+
+    items: list[CheckSummary] = Field(default_factory=list)
+    total: int = 0
+    page: int = 1
+    page_size: int = 20
 
 
 # ── /citecheck ──────────────────────────────────────────────────────────
@@ -3396,9 +3487,15 @@ __all__ = [
     "BatchAccepted",
     "BatchItemResult",
     "CandidateClaim",
+    "Certificate",
+    "CertificateListPage",
+    "CertificateStatus",
+    "CertificateSummary",
     "Check",
     "CheckItemInput",
+    "CheckListPage",
     "CheckResult",
+    "CheckSummary",
     "CitationCited",
     "CitationFindingDetail",
     "CitationRegistry",

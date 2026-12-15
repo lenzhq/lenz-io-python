@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, Literal, TypedDict, TypeVar
 from urllib.parse import quote, urlparse
 
@@ -680,6 +681,90 @@ def _verifications_params(page: int, page_size: int | None) -> dict[str, Any]:
     params: dict[str, Any] = {"page": page}
     if page_size is not None:
         params["page_size"] = page_size
+    return params
+
+
+def _check_page(page: int) -> int:
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+        raise LenzUsageError(
+            f"page must be a whole number >= 1 (got page={page!r}).",
+            code="invalid_page",
+            param="page",
+        )
+    return page
+
+
+def _optional_query_str(value: str | None, param: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise LenzUsageError(
+            f"{param} must be a non-empty string (got {value!r}).",
+            code="invalid_argument",
+            param=param,
+        )
+    return value.strip()
+
+
+def _optional_iso_datetime(value: str | datetime | None, param: str) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return _optional_query_str(value, param)
+
+
+def _list_checks_params(
+    *,
+    page: int,
+    page_size: int | None,
+    verifier: str | None = None,
+    review_id: str | None = None,
+    status: str | None = None,
+    created_after: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Query parameters for ``GET /checks``."""
+    params: dict[str, Any] = {"page": _check_page(page)}
+    checked_size = _check_page_size(page_size)
+    if checked_size is not None:
+        params["page_size"] = checked_size
+    for name, raw in (
+        ("verifier", verifier),
+        ("review_id", review_id),
+        ("status", status),
+    ):
+        val = _optional_query_str(raw, name)
+        if val is not None:
+            params[name] = val
+    after = _optional_iso_datetime(created_after, "created_after")
+    if after is not None:
+        params["created_after"] = after
+    return params
+
+
+def _list_certificates_params(
+    *,
+    page: int,
+    page_size: int | None,
+    status: str | None = None,
+    review_id: str | None = None,
+    check_id: str | None = None,
+    created_after: str | datetime | None = None,
+) -> dict[str, Any]:
+    """Query parameters for ``GET /certificates``."""
+    params: dict[str, Any] = {"page": _check_page(page)}
+    checked_size = _check_page_size(page_size)
+    if checked_size is not None:
+        params["page_size"] = checked_size
+    for name, raw in (
+        ("status", status),
+        ("review_id", review_id),
+        ("check_id", check_id),
+    ):
+        val = _optional_query_str(raw, name)
+        if val is not None:
+            params[name] = val
+    after = _optional_iso_datetime(created_after, "created_after")
+    if after is not None:
+        params["created_after"] = after
     return params
 
 
@@ -1499,6 +1584,39 @@ def _validate_review_context(context: str | None) -> str | None:
     return trimmed
 
 
+_VALID_VERIFIERS: tuple[str, ...] = ("fact", "citation", "math", "visual", "logic")
+
+
+def _validate_verifiers(verifiers: Sequence[str] | None) -> list[str] | None:
+    if verifiers is None:
+        return None
+    if isinstance(verifiers, (str, bytes)) or not isinstance(verifiers, Sequence):
+        raise LenzUsageError(
+            "verifiers must be a non-empty sequence of 'fact', 'citation', 'math', 'visual', or 'logic'.",
+            code="invalid_argument",
+            param="verifiers",
+        )
+    if not verifiers:
+        raise LenzUsageError(
+            "verifiers must include at least one verifier.",
+            code="empty_list",
+            param="verifiers",
+        )
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in verifiers:
+        if not isinstance(item, str) or item not in _VALID_VERIFIERS:
+            raise LenzUsageError(
+                f"verifiers values must be one of {_VALID_VERIFIERS} (got {item!r}).",
+                code="invalid_argument",
+                param="verifiers",
+            )
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
 def _review_payload(
     *,
     text: str,
@@ -1514,11 +1632,13 @@ def _review_payload(
     supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
     exclude_sources: Sequence[str] | None = None,
     max_checks: int | None = None,
+    verifiers: Sequence[str] | None = None,
     context: str | None = None,
 ) -> dict[str, Any]:
     if not text or not text.strip():
         raise LenzUsageError(_API_REVIEW_BLANK, code="blank_input", param="text")
     validated_max_checks = _validate_max_checks(max_checks)
+    validated_verifiers = _validate_verifiers(verifiers)
     validated_context = _validate_review_context(context)
     if validated_context is not None and _is_bare_url(text):
         raise LenzUsageError(
@@ -1531,6 +1651,10 @@ def _review_payload(
         payload["context"] = validated_context
     if validated_max_checks is not None:
         payload["max_checks"] = validated_max_checks
+    if validated_verifiers is not None:
+        payload["verifiers"] = validated_verifiers
+    if suggest_edits:
+        payload["suggest_edits"] = True
     if language:
         payload["language"] = language
     if webhook_url is not None:
@@ -1560,9 +1684,6 @@ def _review_payload(
     # the body (and its idempotency hash) is what it is without the option.
     if max_citations:
         escalate["max_citations"] = max_citations
-    # Sent only when asked, for the same reason.
-    if suggest_edits:
-        escalate["suggest_edits"] = True
     if escalate:
         payload["escalate"] = escalate
     return payload

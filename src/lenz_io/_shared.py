@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
-from ._core import _exclude_sources_body, _supplied_sources_body, _validate_max_checks
+from ._core import _exclude_sources_body, _supplied_sources_body, _validate_max_checks, _validate_verifiers
 from .errors import LenzUsageError
 from .models import (
     FileInput as FileInput,
@@ -29,9 +29,8 @@ def _serialize_escalate(
     depth: str | None = None,
     max_assessments: int | None = None,
     max_citations: int | None = None,
-    suggest_edits: bool | None = None,
 ) -> str | None:
-    """Build JSON string for escalate parameter in multipart review request."""
+    """Build JSON string for deprecated escalate parameter in multipart review request."""
     _ = depth  # Deprecated silent no-op retained for 4.x compatibility; never sent on the wire.
     data: dict[str, Any] = {}
     if escalate is not None:
@@ -43,6 +42,7 @@ def _serialize_escalate(
             )
         data.update(escalate)
         data.pop("depth", None)
+        data.pop("suggest_edits", None)
 
     if verdicts is not None:
         data["verdicts"] = verdicts
@@ -54,12 +54,20 @@ def _serialize_escalate(
         data["max_assessments"] = max_assessments
     if max_citations is not None:
         data["max_citations"] = max_citations
-    if suggest_edits is not None:
-        data["suggest_edits"] = bool(suggest_edits)
 
     if not data:
         return None
     return json.dumps(data)
+
+
+def _serialize_verifiers(
+    verifiers: Sequence[str] | None,
+) -> str | None:
+    """Serialize verifiers to a JSON array string for multipart form data."""
+    validated = _validate_verifiers(verifiers)
+    if validated is None:
+        return None
+    return json.dumps(validated)
 
 
 def _serialize_supplied_sources(
@@ -263,6 +271,7 @@ def _prepare_review_file_multipart(
     filename: str | None = None,
     content_type: str | None = None,
     max_checks: int | None = None,
+    verifiers: Sequence[str] | None = None,
     max_assessments: int | None = None,
     max_citations: int | None = None,
     suggest_edits: bool | None = None,
@@ -284,6 +293,7 @@ def _prepare_review_file_multipart(
     Accepts Word (.docx), PDF (.pdf), image (.png, .jpg, .webp), and audio (.mp3, .m4a, .wav, .ogg, .webm) files.
     """
     validated_max_checks = _validate_max_checks(max_checks)
+    verifiers_json = _serialize_verifiers(verifiers)
     _validate_page_range_numbers(start_page, end_page)
     exclude_sources_json = _serialize_exclude_sources(exclude_sources)
     resolved_filename, file_bytes, resolved_content_type = _read_upload_file(
@@ -295,11 +305,23 @@ def _prepare_review_file_multipart(
     }
 
     # Allowed top-level form fields on the server: language, visibility, webhook_url, escalate, supplied_sources,
-    # exclude_sources, max_checks, start_page, end_page. max_assessments, max_citations, and suggest_edits belong
-    # inside escalate JSON.
+    # exclude_sources, max_checks, verifiers, suggest_edits, start_page, end_page. Deprecated escalation knobs
+    # (verdicts, confidence, max_assessments, max_verifications, max_citations) remain inside escalate JSON only
+    # when explicitly passed; any legacy ``escalate["suggest_edits"]`` is promoted to top-level (with the explicit
+    # ``suggest_edits`` keyword taking precedence).
+    effective_suggest_edits: bool | None = suggest_edits
+    if effective_suggest_edits is None and isinstance(escalate, dict):
+        nested_se = escalate.get("suggest_edits")
+        if nested_se is not None:
+            effective_suggest_edits = bool(nested_se)
+
     data: dict[str, str] = {}
     if validated_max_checks is not None:
         data["max_checks"] = str(validated_max_checks)
+    if verifiers_json is not None:
+        data["verifiers"] = verifiers_json
+    if effective_suggest_edits is not None:
+        data["suggest_edits"] = "true" if effective_suggest_edits else "false"
     if language:
         data["language"] = language
     if webhook_url is not None:
@@ -319,7 +341,6 @@ def _prepare_review_file_multipart(
         depth=depth,
         max_assessments=max_assessments,
         max_citations=max_citations,
-        suggest_edits=suggest_edits,
     )
     if escalate_json is not None:
         data["escalate"] = escalate_json

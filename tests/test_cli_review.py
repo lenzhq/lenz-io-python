@@ -1207,10 +1207,11 @@ def test_review_export_download_option(tmp_path):
         assert res.exit_code == 1
         assert out_docx.exists()
         assert out_docx.read_bytes() == b"PK\x03\x04annotated docx downloaded"
-        # Verify suggest_edits=True was included in escalate JSON in multipart payload
+        # Verify suggest_edits=True was sent as a top-level multipart form field (not inside escalate)
         assert post.called
         content = post.calls.last.request.content
-        assert b'"suggest_edits": true' in content or b'"suggest_edits":true' in content
+        assert b'name="suggest_edits"\r\n\r\ntrue' in content
+        assert b'"suggest_edits":' not in content
 
 
 def test_review_export_with_detach_fails(tmp_path):

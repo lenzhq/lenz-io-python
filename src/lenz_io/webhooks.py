@@ -327,7 +327,35 @@ class VerificationNeedsInput(WebhookEvent):
 
 
 @dataclass
-class CertificateTimestamped(WebhookEvent):
+class _CertificateEvent(WebhookEvent):
+    """Shared base for ``certificate.timestamped`` and ``certificate.withdrawn``."""
+
+    coverage: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def certificate_id(self) -> str | None:
+        """Top-level ``certificate_id``, falling back to ``coverage["certificate_id"]``."""
+        val = self.raw.get("certificate_id")
+        if isinstance(val, str) and val:
+            return val
+        cov_val = self.coverage.get("certificate_id") if isinstance(self.coverage, dict) else None
+        return cov_val if isinstance(cov_val, str) and cov_val else None
+
+    @property
+    def check_id(self) -> str | None:
+        """Originating ``/check`` id when the certificate came from a check run; ``None`` otherwise."""
+        val = self.raw.get("check_id")
+        return val if isinstance(val, str) and val else None
+
+    @property
+    def review_id(self) -> str | None:
+        """Originating ``/review`` id when the certificate came from a review run; ``None`` otherwise."""
+        val = self.raw.get("review_id")
+        return val if isinstance(val, str) and val else None
+
+
+@dataclass
+class CertificateTimestamped(_CertificateEvent):
     """``event=certificate.timestamped`` — the qualified timestamp landed.
 
     **This is the event to publish on, not ``verification.completed``.** The
@@ -342,7 +370,17 @@ class CertificateTimestamped(WebhookEvent):
     on this event and reading it will not give you the verification.
     """
 
-    coverage: dict[str, Any] = field(default_factory=dict)
+
+@dataclass
+class CertificateWithdrawn(_CertificateEvent):
+    """``event=certificate.withdrawn`` — a warranted verdict was withdrawn.
+
+    Cover ends for subsequent publication behind this certificate; reliance that
+    already happened before withdrawal notice remains governed by the warranty
+    terms. Carries ``coverage`` (with ``status`` ``"uncovered"`` and ``reasons``
+    containing ``"withdrawn"``), top-level ``certificate_id``, and originating
+    ``review_id`` / ``check_id`` when applicable.
+    """
 
 
 @dataclass
@@ -553,8 +591,11 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             needs_input=needs_input,
             hint=str(needs_input.get("hint") or "") if isinstance(needs_input, dict) else "",
         )
-    if event == "certificate.timestamped":
-        return CertificateTimestamped(
+    if event in ("certificate.timestamped", "certificate.withdrawn"):
+        raw_cov = payload.get("coverage")
+        cov: dict[str, Any] = raw_cov if isinstance(raw_cov, dict) else {}
+        cls = CertificateTimestamped if event == "certificate.timestamped" else CertificateWithdrawn
+        return cls(
             event=event,
             task_id=task_id,
             attempt=attempt,
@@ -563,7 +604,7 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             batch_id=batch_id,
             status=status,
             raw=raw,
-            coverage=payload.get("coverage") or {},
+            coverage=cov,
         )
     if event in ("review.completed", "review.failed", "review.cancelled"):
         body = payload.get("review")
@@ -779,6 +820,8 @@ class LenzWebhooks:
 
 __all__ = [
     "SIGNATURE_HEADER",
+    "CertificateTimestamped",
+    "CertificateWithdrawn",
     "CheckEvent",
     "CheckWebhookPayload",
     "CitecheckEvent",

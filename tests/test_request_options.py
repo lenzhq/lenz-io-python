@@ -153,8 +153,12 @@ PARITY: dict[str, tuple[str, str]] = {
     "get_citecheck": ("getCitecheck", "call"),
     "cancel_citecheck": ("cancelCitecheck", "call"),
     "check": ("check", "call"),
+    "list_checks": ("listChecks", "call"),
     "get_check": ("getCheck", "call"),
     "cancel_check": ("cancelCheck", "call"),
+    "delete_check": ("deleteCheck", "call"),
+    "list_certificates": ("listCertificates", "call"),
+    "get_certificate": ("getCertificate", "call"),
     "usage": ("usage", "call"),
     "wait": ("wait", "wait"),
     "wait_for_review": ("waitForReview", "wait"),
@@ -389,6 +393,22 @@ CALLS: dict[str, tuple[Run, Answers]] = {
     "list_reviews": (
         lambda c, o: c.list_reviews(page=1, **o),
         {("GET", "/reviews"): [S503, REV_PAGE_1]},
+    ),
+    "list_checks": (
+        lambda c, o: c.list_checks(page=1, **o),
+        {("GET", "/checks"): [S503, (200, {"items": [], "total": 0, "page": 1, "page_size": 20})]},
+    ),
+    "delete_check": (
+        lambda c, o: c.delete_check(CID, **o),
+        {("DELETE", f"/checks/{CID}"): [S503, (200, {"ok": True})]},
+    ),
+    "list_certificates": (
+        lambda c, o: c.list_certificates(page=1, **o),
+        {("GET", "/certificates"): [S503, (200, {"items": [], "total": 0, "page": 1, "page_size": 20})]},
+    ),
+    "get_certificate": (
+        lambda c, o: c.get_certificate("cert_1", **o),
+        {("GET", "/certificates/cert_1"): [S503, CERT]},
     ),
     "iter_reviews": (
         lambda c, o: list(c.iter_reviews(**o)),

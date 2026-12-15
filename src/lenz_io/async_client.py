@@ -54,6 +54,7 @@ import inspect
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Literal, TypeVar, overload
 
 import httpx
@@ -111,6 +112,8 @@ from ._core import (
     _is_full_review_body,
     _job_key,
     _key_header,
+    _list_certificates_params,
+    _list_checks_params,
     _names_the_job,
     _no_key,
     _not_sendable,
@@ -155,8 +158,10 @@ from .models import (
     BatchItemResult,
     CancelResult,
     Certificate,
+    CertificateListPage,
     Check,
     CheckItemInput,
+    CheckListPage,
     Citecheck,
     CitecheckStarted,
     ClaimLocation,
@@ -1381,6 +1386,7 @@ class AsyncLenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_checks: int | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
         depth: str | None = None,
@@ -1425,6 +1431,10 @@ class AsyncLenz:
         and ``visual`` on :meth:`review_file`), returning ``findings`` and
         listing anything beyond the budget in ``unchecked`` (pass those items
         with ``review_id`` to :meth:`check` to verify them later).
+
+        ``verifiers`` (optional): non-empty subset of ``"fact"``,
+        ``"citation"``, ``"math"``, ``"visual"``, and ``"logic"`` to run.
+        Omit to run all verifiers.
 
         The granular escalation and per-verifier knobs — ``escalate``,
         ``verdicts``, ``confidence``, ``max_assessments``,
@@ -1483,6 +1493,7 @@ class AsyncLenz:
             verdicts=verdicts,
             confidence=confidence,
             max_checks=max_checks,
+            verifiers=verifiers,
             max_assessments=max_assessments,
             max_verifications=max_verifications,
             max_citations=max_citations,
@@ -1721,6 +1732,7 @@ class AsyncLenz:
         verdicts: list[str] | None = None,
         confidence: list[str] | None = None,
         max_checks: int | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
         max_assessments: int | None = None,
         max_verifications: int | None = None,
         depth: str | None = None,
@@ -1785,6 +1797,8 @@ class AsyncLenz:
             call_kw: dict[str, Any] = {}
             if max_checks is not None:
                 call_kw["max_checks"] = max_checks
+            if verifiers is not None:
+                call_kw["verifiers"] = verifiers
             if supplied_sources is not None:
                 call_kw["supplied_sources"] = supplied_sources
             if exclude_sources is not None:
@@ -1847,6 +1861,7 @@ class AsyncLenz:
         filename: str | None = None,
         content_type: str | None = None,
         max_checks: int | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
         max_assessments: int | None = None,
         max_citations: int | None = None,
         suggest_edits: bool | None = None,
@@ -1880,6 +1895,10 @@ class AsyncLenz:
         bare domains to exclude from fact-check web-search evidence (citations
         still inspect the cited page itself).
 
+        ``verifiers`` (optional): non-empty subset of ``"fact"``,
+        ``"citation"``, ``"math"``, ``"visual"``, and ``"logic"`` to run.
+        Omit to run all verifiers.
+
         Returns a ``ReviewStarted`` receipt with a ``review_id``.
         """
         options = _call_options(timeout, max_retries, extra_headers, "review_file()")
@@ -1888,6 +1907,7 @@ class AsyncLenz:
             filename=filename,
             content_type=content_type,
             max_checks=max_checks,
+            verifiers=verifiers,
             max_assessments=max_assessments,
             max_citations=max_citations,
             suggest_edits=suggest_edits,
@@ -1936,6 +1956,7 @@ class AsyncLenz:
         timeout: float = 600.0,
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
         max_checks: int | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
         max_assessments: int | None = None,
         max_citations: int | None = None,
         suggest_edits: bool | None = None,
@@ -1970,6 +1991,8 @@ class AsyncLenz:
             call_kw: dict[str, Any] = {}
             if max_checks is not None:
                 call_kw["max_checks"] = max_checks
+            if verifiers is not None:
+                call_kw["verifiers"] = verifiers
             if exclude_sources is not None:
                 call_kw["exclude_sources"] = exclude_sources
             started = await self.review_file(
@@ -2379,6 +2402,43 @@ class AsyncLenz:
         with _carrying_key(job_key, unreadable=True):
             return Check.model_validate(body, context=self._results)
 
+    async def list_checks(
+        self,
+        *,
+        page: int = 1,
+        page_size: int | None = 20,
+        verifier: str | None = None,
+        review_id: str | None = None,
+        status: str | None = None,
+        created_after: str | datetime | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> CheckListPage:
+        """List checks on your account, newest first (``GET /checks``).
+
+        Filter optionally by ``verifier`` (``"fact"``, ``"citation"``,
+        ``"math"``, ``"logic"``), parent ``review_id``, ``status``
+        (``"queued"``, ``"running"``, ``"completed"``, ``"failed"``,
+        ``"cancelled"``), or ISO-8601 ``created_after`` (string or
+        :class:`datetime.datetime`). ``page_size`` must be between 1 and 100
+        (default 20; pass ``None`` to omit and use the server default).
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "list_checks()")
+        params = _list_checks_params(
+            page=page,
+            page_size=page_size,
+            verifier=verifier,
+            review_id=review_id,
+            status=status,
+            created_after=created_after,
+        )
+        body = await self._request("GET", "/checks", params=params, options=options)
+        return CheckListPage.model_validate(body, context=self._results)
+
     async def get_check(
         self,
         check_id: str,
@@ -2410,6 +2470,92 @@ class AsyncLenz:
         if not _is_check_body(body, check_id):
             raise _unexpected_answer("POST", path, body)
         return Check.model_validate(body, context=self._results)
+
+    async def delete_check(
+        self,
+        check_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> bool:
+        """Delete an owned check (``DELETE /checks/{check_id}``).
+
+        Idempotent: returns ``True`` when the check is deleted or already
+        absent (``200`` or ``404``).
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "delete_check()")
+        cid = _segment(check_id, "delete_check() needs a check_id.", "check_id")
+        await self._recovering(_already_deleted, "DELETE", f"/checks/{cid}", options=options)
+        return True
+
+    async def list_certificates(
+        self,
+        *,
+        page: int = 1,
+        page_size: int | None = 20,
+        status: str | None = None,
+        review_id: str | None = None,
+        check_id: str | None = None,
+        created_after: str | datetime | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> CertificateListPage:
+        """List Covered Verification warranty certificates held by your
+        account, newest first (``GET /certificates``).
+
+        Filter optionally by ``status`` (``"covered"``,
+        ``"pending_timestamp"``, ``"withdrawn"``), ``review_id``, ``check_id``,
+        or ISO-8601 ``created_after`` (string or :class:`datetime.datetime`).
+        ``page_size`` must be between 1 and 100 (default 20; pass ``None`` to
+        omit and use the server default).
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "list_certificates()")
+        params = _list_certificates_params(
+            page=page,
+            page_size=page_size,
+            status=status,
+            review_id=review_id,
+            check_id=check_id,
+            created_after=created_after,
+        )
+        body = await self._request("GET", "/certificates", params=params, options=options)
+        return CertificateListPage.model_validate(body, context=self._results)
+
+    async def get_certificate(
+        self,
+        certificate_id: str,
+        *,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+    ) -> Certificate:
+        """Download a Covered Verification warranty certificate by ID
+        (``GET /certificates/{certificate_id}``).
+
+        The returned :class:`Certificate` is byte-identical to the public
+        ``/certificate/<certificate_id>.json`` document (access the exact JSON
+        dict on ``cert.raw``) and verifies offline with the published
+        open-source checker. Serves issued, pending-timestamp, withdrawn,
+        purged-parent, and rotated certificates held by your account.
+
+        Raises :class:`LenzNotFoundError` (HTTP 404) when no certificate with
+        ``certificate_id`` is held by your account.
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "get_certificate()")
+        cid = _segment(certificate_id, "get_certificate() needs a certificate_id.", "certificate_id")
+        body = await self._request("GET", f"/certificates/{cid}", options=options)
+        return Certificate.model_validate(body, context=self._results)
 
     async def check_and_wait(
         self,

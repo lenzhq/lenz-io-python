@@ -314,6 +314,7 @@ _REVIEW_CASES: list[tuple[str, dict[str, Any], list[tuple[str, Any]]]] = [
         },
         [
             ("text", "Draft."),
+            ("suggest_edits", True),
             ("language", "nl"),
             ("webhook_url", "https://example.com/hook"),
             ("visibility", "unlisted"),
@@ -325,7 +326,6 @@ _REVIEW_CASES: list[tuple[str, dict[str, Any], list[tuple[str, Any]]]] = [
                     ("max_assessments", 5),
                     ("max_verifications", 2),
                     ("max_citations", 3),
-                    ("suggest_edits", True),
                 ],
             ),
         ],
