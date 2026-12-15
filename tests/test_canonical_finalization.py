@@ -144,6 +144,32 @@ class TestTopLevelSuggestEdits:
         assert "suggest_edits" not in fields
         assert "escalate" not in fields
 
+    def test_review_file_promotes_legacy_escalate_suggest_edits_and_honors_explicit_override(self, client: Any) -> None:
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review/file").respond(202, json={"review_id": "rev_fse_legacy", "status": "queued"})
+            client.review_file(
+                b"%PDF-1.4 fake",
+                filename="draft.pdf",
+                escalate={"suggest_edits": True},
+                idempotency_key="kf_leg1",
+            )
+        fields = _multipart_fields(route.calls.last.request.content)
+        assert fields["suggest_edits"] == "true"
+        assert "escalate" not in fields
+
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review/file").respond(202, json={"review_id": "rev_fse_override", "status": "queued"})
+            client.review_file(
+                b"%PDF-1.4 fake",
+                filename="draft.pdf",
+                escalate={"suggest_edits": True, "verdicts": ["False"]},
+                suggest_edits=False,
+                idempotency_key="kf_leg2",
+            )
+        fields = _multipart_fields(route.calls.last.request.content)
+        assert fields["suggest_edits"] == "false"
+        assert json.loads(fields["escalate"]) == {"verdicts": ["False"]}
+
     def test_review_file_and_wait_sends_suggest_edits_top_level(self, client: Any) -> None:
         done = {
             "review_id": "rev_fsew",
@@ -330,6 +356,16 @@ class TestChecksHistoryAndDelete:
             "created_after": "2026-12-01T00:00:00Z",
         }
 
+    def test_list_checks_omits_page_size_when_none_and_accepts_datetime(self, client: Any) -> None:
+        dt = datetime(2026, 12, 1, 12, 30, 0, tzinfo=timezone.utc)
+        with respx.mock(base_url=BASE) as r:
+            route = r.get("/checks").respond(200, json={"items": [], "total": 0, "page": 1, "page_size": 20})
+            client.list_checks(page_size=None, created_after=dt)
+        assert dict(route.calls.last.request.url.params) == {
+            "page": "1",
+            "created_after": "2026-12-01T12:30:00+00:00",
+        }
+
     @pytest.mark.parametrize(
         ("kwargs", "param"),
         [
@@ -351,10 +387,19 @@ class TestChecksHistoryAndDelete:
 
     def test_delete_check_200_and_404_idempotent(self, client: Any) -> None:
         with respx.mock(base_url=BASE) as r:
-            r.delete("/checks/chk_1").respond(200, json={"ok": True})
-            r.delete("/checks/chk_gone").respond(404, json={"detail": "Check not found."})
+            r_ok = r.delete("/checks/chk_1").respond(200, json={"ok": True})
+            r_gone_no_hdr = r.delete("/checks/chk_gone").respond(404, json={"detail": "Check not found."})
+            r_gone_canonical = r.delete("/checks/chk_gone_v").respond(
+                404,
+                json={"detail": "Check not found."},
+                headers={"X-Lenz-API-Version": "2026-10-11"},
+            )
             assert client.delete_check("chk_1") is True
             assert client.delete_check("chk_gone") is True
+            assert client.delete_check("chk_gone_v") is True
+        assert r_ok.call_count == 1 and r_ok.calls.last.request.content == b""
+        assert r_gone_no_hdr.call_count == 1
+        assert r_gone_canonical.call_count == 1
 
     def test_delete_check_404_wrong_api_version_still_raises(self, client: Any) -> None:
         with respx.mock(base_url=BASE) as r:
@@ -438,6 +483,16 @@ class TestCertificatesMethods:
             "review_id": "rev_1",
             "check_id": "chk_2",
             "created_after": "2026-12-01T00:00:00Z",
+        }
+
+    def test_list_certificates_omits_page_size_when_none_and_accepts_datetime(self, client: Any) -> None:
+        dt = datetime(2026, 12, 5, 8, 0, 0, tzinfo=timezone.utc)
+        with respx.mock(base_url=BASE) as r:
+            route = r.get("/certificates").respond(200, json={"items": [], "total": 0, "page": 1, "page_size": 20})
+            client.list_certificates(page_size=None, created_after=dt)
+        assert dict(route.calls.last.request.url.params) == {
+            "page": "1",
+            "created_after": "2026-12-05T08:00:00+00:00",
         }
 
     @pytest.mark.parametrize(
@@ -936,3 +991,60 @@ class TestCanonicalPayloadResilience:
             out = client.usage()
         assert out.tier == "pro"
         assert out.cost_options == {}
+
+    def test_list_checks_and_certificates_tolerate_purged_and_null_fields(self, client: Any) -> None:
+        checks_payload = {
+            "items": [
+                {
+                    "check_id": "chk_purged",
+                    "verifier": None,
+                    "status": "completed",
+                    "outcome": "clean",
+                    "created_at": None,
+                    "language": None,
+                    "credits": None,
+                    "purged": True,
+                }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 20,
+        }
+        certs_payload = {
+            "items": [
+                {
+                    "certificate_id": "cert_purged",
+                    "certificate_url": "https://lenz.io/certificate/cert_purged",
+                    "status": "withdrawn",
+                    "statement": None,
+                    "verdict": None,
+                    "as_of": None,
+                    "issued_at": None,
+                    "withdrawn_at": "2026-12-15T11:00:00Z",
+                    "currency": None,
+                    "cap": None,
+                    "aggregate": None,
+                    "terms_version": None,
+                }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 20,
+        }
+        with respx.mock(base_url=BASE) as r:
+            r.get("/checks").respond(200, json=checks_payload)
+            r.get("/certificates").respond(200, json=certs_payload)
+            r.get("/certificates/cert_purged").respond(
+                200,
+                json={"certificate_id": "cert_purged", "leaf": "b" * 64, "withdrawn_at": "2026-12-15T11:00:00Z"},
+            )
+            checks_page = client.list_checks()
+            certs_page = client.list_certificates()
+            cert_doc = client.get_certificate("cert_purged")
+        assert checks_page.items[0].result == "clean"
+        assert checks_page.items[0].credits.charged == 0
+        assert checks_page.items[0].purged is True
+        assert certs_page.items[0].statement == ""
+        assert certs_page.items[0].cap == 0
+        assert certs_page.items[0].withdrawn_at == "2026-12-15T11:00:00Z"
+        assert cert_doc.withdrawn_at == "2026-12-15T11:00:00Z"

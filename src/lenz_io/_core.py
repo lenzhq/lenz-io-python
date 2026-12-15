@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, Literal, TypedDict, TypeVar
 from urllib.parse import quote, urlparse
 
@@ -705,55 +706,65 @@ def _optional_query_str(value: str | None, param: str) -> str | None:
     return value.strip()
 
 
+def _optional_iso_datetime(value: str | datetime | None, param: str) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return _optional_query_str(value, param)
+
+
 def _list_checks_params(
     *,
     page: int,
-    page_size: int,
+    page_size: int | None,
     verifier: str | None = None,
     review_id: str | None = None,
     status: str | None = None,
-    created_after: str | None = None,
+    created_after: str | datetime | None = None,
 ) -> dict[str, Any]:
     """Query parameters for ``GET /checks``."""
-    params: dict[str, Any] = {
-        "page": _check_page(page),
-        "page_size": _check_page_size(page_size),
-    }
+    params: dict[str, Any] = {"page": _check_page(page)}
+    checked_size = _check_page_size(page_size)
+    if checked_size is not None:
+        params["page_size"] = checked_size
     for name, raw in (
         ("verifier", verifier),
         ("review_id", review_id),
         ("status", status),
-        ("created_after", created_after),
     ):
         val = _optional_query_str(raw, name)
         if val is not None:
             params[name] = val
+    after = _optional_iso_datetime(created_after, "created_after")
+    if after is not None:
+        params["created_after"] = after
     return params
 
 
 def _list_certificates_params(
     *,
     page: int,
-    page_size: int,
+    page_size: int | None,
     status: str | None = None,
     review_id: str | None = None,
     check_id: str | None = None,
-    created_after: str | None = None,
+    created_after: str | datetime | None = None,
 ) -> dict[str, Any]:
     """Query parameters for ``GET /certificates``."""
-    params: dict[str, Any] = {
-        "page": _check_page(page),
-        "page_size": _check_page_size(page_size),
-    }
+    params: dict[str, Any] = {"page": _check_page(page)}
+    checked_size = _check_page_size(page_size)
+    if checked_size is not None:
+        params["page_size"] = checked_size
     for name, raw in (
         ("status", status),
         ("review_id", review_id),
         ("check_id", check_id),
-        ("created_after", created_after),
     ):
         val = _optional_query_str(raw, name)
         if val is not None:
             params[name] = val
+    after = _optional_iso_datetime(created_after, "created_after")
+    if after is not None:
+        params["created_after"] = after
     return params
 
 

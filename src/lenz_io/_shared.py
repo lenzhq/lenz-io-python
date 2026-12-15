@@ -42,6 +42,7 @@ def _serialize_escalate(
             )
         data.update(escalate)
         data.pop("depth", None)
+        data.pop("suggest_edits", None)
 
     if verdicts is not None:
         data["verdicts"] = verdicts
@@ -306,14 +307,21 @@ def _prepare_review_file_multipart(
     # Allowed top-level form fields on the server: language, visibility, webhook_url, escalate, supplied_sources,
     # exclude_sources, max_checks, verifiers, suggest_edits, start_page, end_page. Deprecated escalation knobs
     # (verdicts, confidence, max_assessments, max_verifications, max_citations) remain inside escalate JSON only
-    # when explicitly passed.
+    # when explicitly passed; any legacy ``escalate["suggest_edits"]`` is promoted to top-level (with the explicit
+    # ``suggest_edits`` keyword taking precedence).
+    effective_suggest_edits: bool | None = suggest_edits
+    if effective_suggest_edits is None and isinstance(escalate, dict):
+        nested_se = escalate.get("suggest_edits")
+        if nested_se is not None:
+            effective_suggest_edits = bool(nested_se)
+
     data: dict[str, str] = {}
     if validated_max_checks is not None:
         data["max_checks"] = str(validated_max_checks)
     if verifiers_json is not None:
         data["verifiers"] = verifiers_json
-    if suggest_edits is not None:
-        data["suggest_edits"] = "true" if suggest_edits else "false"
+    if effective_suggest_edits is not None:
+        data["suggest_edits"] = "true" if effective_suggest_edits else "false"
     if language:
         data["language"] = language
     if webhook_url is not None:

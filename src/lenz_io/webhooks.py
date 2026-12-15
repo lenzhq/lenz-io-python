@@ -327,20 +327,8 @@ class VerificationNeedsInput(WebhookEvent):
 
 
 @dataclass
-class CertificateTimestamped(WebhookEvent):
-    """``event=certificate.timestamped`` — the qualified timestamp landed.
-
-    **This is the event to publish on, not ``verification.completed``.** The
-    warranty requires the certificate's timestamp to PRECEDE what you publish
-    or send, so a pipeline that publishes on `completed` races the anchor and
-    can put the statement out before cover exists. `completed` says a verdict
-    was produced; this says the qualified timestamp is in hand and cover is in
-    force.
-
-    Carries ``coverage`` INSTEAD of ``result``: the event reports that a
-    timestamp landed, not that a verdict was produced, so ``result`` is null
-    on this event and reading it will not give you the verification.
-    """
+class _CertificateEvent(WebhookEvent):
+    """Shared base for ``certificate.timestamped`` and ``certificate.withdrawn``."""
 
     coverage: dict[str, Any] = field(default_factory=dict)
 
@@ -367,7 +355,24 @@ class CertificateTimestamped(WebhookEvent):
 
 
 @dataclass
-class CertificateWithdrawn(WebhookEvent):
+class CertificateTimestamped(_CertificateEvent):
+    """``event=certificate.timestamped`` — the qualified timestamp landed.
+
+    **This is the event to publish on, not ``verification.completed``.** The
+    warranty requires the certificate's timestamp to PRECEDE what you publish
+    or send, so a pipeline that publishes on `completed` races the anchor and
+    can put the statement out before cover exists. `completed` says a verdict
+    was produced; this says the qualified timestamp is in hand and cover is in
+    force.
+
+    Carries ``coverage`` INSTEAD of ``result``: the event reports that a
+    timestamp landed, not that a verdict was produced, so ``result`` is null
+    on this event and reading it will not give you the verification.
+    """
+
+
+@dataclass
+class CertificateWithdrawn(_CertificateEvent):
     """``event=certificate.withdrawn`` — a warranted verdict was withdrawn.
 
     Cover ends for subsequent publication behind this certificate; reliance that
@@ -376,11 +381,6 @@ class CertificateWithdrawn(WebhookEvent):
     containing ``"withdrawn"``), top-level ``certificate_id``, and originating
     ``review_id`` / ``check_id`` when applicable.
     """
-
-    coverage: dict[str, Any] = field(default_factory=dict)
-    certificate_id: str | None = None
-    check_id: str | None = None
-    review_id: str | None = None
 
 
 @dataclass
@@ -591,10 +591,11 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             needs_input=needs_input,
             hint=str(needs_input.get("hint") or "") if isinstance(needs_input, dict) else "",
         )
-    if event == "certificate.timestamped":
+    if event in ("certificate.timestamped", "certificate.withdrawn"):
         raw_cov = payload.get("coverage")
         cov: dict[str, Any] = raw_cov if isinstance(raw_cov, dict) else {}
-        return CertificateTimestamped(
+        cls = CertificateTimestamped if event == "certificate.timestamped" else CertificateWithdrawn
+        return cls(
             event=event,
             task_id=task_id,
             attempt=attempt,
@@ -604,33 +605,6 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             status=status,
             raw=raw,
             coverage=cov,
-        )
-    if event == "certificate.withdrawn":
-        raw_cov = payload.get("coverage")
-        cov = raw_cov if isinstance(raw_cov, dict) else {}
-        raw_cert_id = payload.get("certificate_id")
-        cov_cert_id = cov.get("certificate_id")
-        if isinstance(raw_cert_id, str) and raw_cert_id:
-            cert_id: str | None = raw_cert_id
-        elif isinstance(cov_cert_id, str) and cov_cert_id:
-            cert_id = cov_cert_id
-        else:
-            cert_id = None
-        raw_check_id = payload.get("check_id")
-        raw_review_id = payload.get("review_id")
-        return CertificateWithdrawn(
-            event=event,
-            task_id=task_id,
-            attempt=attempt,
-            delivered_at=delivered_at,
-            verification_id=verification_id,
-            batch_id=batch_id,
-            status=status,
-            raw=raw,
-            coverage=cov,
-            certificate_id=cert_id,
-            check_id=raw_check_id if isinstance(raw_check_id, str) and raw_check_id else None,
-            review_id=raw_review_id if isinstance(raw_review_id, str) and raw_review_id else None,
         )
     if event in ("review.completed", "review.failed", "review.cancelled"):
         body = payload.get("review")

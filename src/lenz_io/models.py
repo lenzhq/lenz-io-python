@@ -926,11 +926,41 @@ class Certificate(Result):
     verifier_url: str = ""
 
 
+def _none_to_str(value: Any) -> Any:
+    return "" if value is None else value
+
+
+def _none_to_int(value: Any) -> Any:
+    return 0 if value is None else value
+
+
+def _none_to_list(value: Any) -> Any:
+    return [] if value is None else value
+
+
+def _none_to_bool(value: Any) -> Any:
+    return False if value is None else value
+
+
 CertificateStatus: TypeAlias = Literal["covered", "pending_timestamp", "withdrawn"]
 
 
 class CertificateSummary(_Lax):
     """Summary of one Covered Verification warranty certificate from ``GET /certificates``."""
+
+    _null_str = field_validator(
+        "certificate_id",
+        "certificate_url",
+        "status",
+        "statement",
+        "verdict",
+        "as_of",
+        "issued_at",
+        "currency",
+        "terms_version",
+        mode="before",
+    )(_none_to_str)
+    _null_int = field_validator("cap", "aggregate", mode="before")(_none_to_int)
 
     certificate_id: str = ""
     certificate_url: str = ""
@@ -3061,18 +3091,6 @@ class Finding(_Lax):
 ReviewFinding = Finding
 
 
-def _none_to_str(value: Any) -> Any:
-    return "" if value is None else value
-
-
-def _none_to_int(value: Any) -> Any:
-    return 0 if value is None else value
-
-
-def _none_to_list(value: Any) -> Any:
-    return [] if value is None else value
-
-
 class RunProgress(_Lax):
     """Live progress snapshot on an in-flight ``Review`` or ``Check``.
 
@@ -3200,6 +3218,21 @@ CheckResult = Check
 
 class CheckSummary(_Lax):
     """Summary of one check returned by ``GET /checks``."""
+
+    _null_str = field_validator("check_id", "verifier", "status", "created_at", "language", mode="before")(_none_to_str)
+    _null_purged = field_validator("purged", mode="before")(_none_to_bool)
+
+    @field_validator("credits", mode="before")
+    @classmethod
+    def _null_credits(cls, value: Any) -> Any:
+        return ReviewCredits() if value is None else value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_result(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "result" not in data and "outcome" in data:
+            return {**data, "result": data["outcome"]}
+        return data
 
     check_id: str = ""
     verifier: str = "fact"

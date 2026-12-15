@@ -85,6 +85,7 @@ import uuid  # noqa: F401  (tests patch ``lenz_io.client.uuid.uuid4``)
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager  # noqa: F401  (importable from here before the core existed)
 from dataclasses import dataclass  # noqa: F401  (likewise)
+from datetime import datetime
 from typing import Any, Final, Literal, TypedDict, TypeVar, overload  # noqa: F401  (likewise)
 from urllib.parse import quote  # noqa: F401  (likewise)
 
@@ -2364,11 +2365,11 @@ class Lenz:
         self,
         *,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int | None = 20,
         verifier: str | None = None,
         review_id: str | None = None,
         status: str | None = None,
-        created_after: str | None = None,
+        created_after: str | datetime | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -2378,8 +2379,9 @@ class Lenz:
         Filter optionally by ``verifier`` (``"fact"``, ``"citation"``,
         ``"math"``, ``"logic"``), parent ``review_id``, ``status``
         (``"queued"``, ``"running"``, ``"completed"``, ``"failed"``,
-        ``"cancelled"``), or ISO-8601 ``created_after``. ``page_size`` must be
-        between 1 and 100 (default 20).
+        ``"cancelled"``), or ISO-8601 ``created_after`` (string or
+        :class:`datetime.datetime`). ``page_size`` must be between 1 and 100
+        (default 20; pass ``None`` to omit and use the server default).
 
         Request options (``timeout``, ``max_retries``, ``extra_headers``):
         see :meth:`Lenz.with_options`.
@@ -2451,11 +2453,11 @@ class Lenz:
         self,
         *,
         page: int = 1,
-        page_size: int = 20,
+        page_size: int | None = 20,
         status: str | None = None,
         review_id: str | None = None,
         check_id: str | None = None,
-        created_after: str | None = None,
+        created_after: str | datetime | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -2465,8 +2467,9 @@ class Lenz:
 
         Filter optionally by ``status`` (``"covered"``,
         ``"pending_timestamp"``, ``"withdrawn"``), ``review_id``, ``check_id``,
-        or ISO-8601 ``created_after``. ``page_size`` must be between 1 and 100
-        (default 20).
+        or ISO-8601 ``created_after`` (string or :class:`datetime.datetime`).
+        ``page_size`` must be between 1 and 100 (default 20; pass ``None`` to
+        omit and use the server default).
 
         Request options (``timeout``, ``max_retries``, ``extra_headers``):
         see :meth:`Lenz.with_options`.
