@@ -549,7 +549,7 @@ def test_check_get_check_and_cancel_check(any_client) -> None:
             sent = json.loads(post_route.calls.last.request.content)
             assert sent == {
                 "verifier": "fact",
-                "suggest_rewrite": True,
+                "suggest_edits": True,
                 "context": "EU Regulation 2024/1689",
                 "exclude_sources": ["acme.com"],
                 "items": [{"statement": "The EU AI Act took effect in March 2024."}],

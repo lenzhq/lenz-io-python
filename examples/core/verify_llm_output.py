@@ -42,7 +42,7 @@ def main() -> None:
         checked = client.check_and_wait(
             items=batch,
             verifier="fact",
-            suggest_rewrite=True,
+            suggest_edits=True,
         )
         for f in checked.findings:
             if f.status == "failed":

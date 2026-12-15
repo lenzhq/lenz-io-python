@@ -1048,3 +1048,122 @@ class TestCanonicalPayloadResilience:
         assert certs_page.items[0].cap == 0
         assert certs_page.items[0].withdrawn_at == "2026-12-15T11:00:00Z"
         assert cert_doc.withdrawn_at == "2026-12-15T11:00:00Z"
+
+
+# ── 6. check() / check_and_wait() suggest_edits & list_reviews() filters ──
+
+
+class TestCheckSuggestEditsAndListReviewsFilters:
+    def test_check_suggest_edits_canonical_wire_and_alias(self, client: Any) -> None:
+        done = {"check_id": "chk_se", "verifier": "fact", "status": "completed", "result": "clean", "findings": []}
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/check").respond(200, json=done)
+
+            client.check("A.", suggest_edits=True, idempotency_key="k1")
+            body1 = json.loads(route.calls.last.request.content)
+            assert body1["suggest_edits"] is True
+            assert "suggest_rewrite" not in body1
+
+            # Backward-compatible alias still maps to canonical suggest_edits on the wire
+            client.check("A.", suggest_rewrite=True, idempotency_key="k2")
+            body2 = json.loads(route.calls.last.request.content)
+            assert body2["suggest_edits"] is True
+            assert "suggest_rewrite" not in body2
+
+            # Agreeing booleans succeed cleanly
+            client.check("A.", suggest_edits=True, suggest_rewrite=True, idempotency_key="k3")
+            body3 = json.loads(route.calls.last.request.content)
+            assert body3["suggest_edits"] is True
+            assert "suggest_rewrite" not in body3
+
+            # False / omitted send neither
+            client.check("A.", suggest_edits=False, suggest_rewrite=False, idempotency_key="k4")
+            body4 = json.loads(route.calls.last.request.content)
+            assert "suggest_edits" not in body4
+            assert "suggest_rewrite" not in body4
+
+    def test_check_and_wait_forwards_suggest_edits_and_alias(self, client: Any) -> None:
+        done = {"check_id": "chk_sew", "verifier": "fact", "status": "completed", "result": "clean", "findings": []}
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/check").respond(200, json=done)
+            client.check_and_wait("A.", suggest_edits=True, idempotency_key="kw1")
+            assert json.loads(route.calls.last.request.content)["suggest_edits"] is True
+            assert "suggest_rewrite" not in json.loads(route.calls.last.request.content)
+
+            client.check_and_wait("A.", suggest_rewrite=True, idempotency_key="kw2")
+            assert json.loads(route.calls.last.request.content)["suggest_edits"] is True
+            assert "suggest_rewrite" not in json.loads(route.calls.last.request.content)
+
+    @pytest.mark.parametrize(
+        ("se", "sr"),
+        [(True, False), (False, True)],
+    )
+    def test_check_conflicting_suggest_edits_and_suggest_rewrite_raises_value_error(
+        self, client: Any, se: bool, sr: bool
+    ) -> None:
+        with respx.mock(base_url=BASE) as r:
+            with pytest.raises(ValueError) as exc:
+                client.check("A.", suggest_edits=se, suggest_rewrite=sr)
+            assert isinstance(exc.value, LenzUsageError)
+            assert exc.value.code == "conflicting_input"
+            with pytest.raises(ValueError) as exc_wait:
+                client.check_and_wait("A.", suggest_edits=se, suggest_rewrite=sr)
+            assert isinstance(exc_wait.value, LenzUsageError)
+            assert not r.calls
+
+    @pytest.mark.parametrize(
+        ("kwargs", "param"),
+        [({"suggest_edits": "yes"}, "suggest_edits"), ({"suggest_rewrite": 1}, "suggest_rewrite")],
+    )
+    def test_check_non_bool_suggest_edits_raises_value_error(
+        self, client: Any, kwargs: dict[str, Any], param: str
+    ) -> None:
+        with pytest.raises(LenzUsageError) as exc:
+            client.check("A.", **kwargs)
+        assert exc.value.param == param
+
+    def test_list_reviews_status_and_created_after_filters(self, client: Any) -> None:
+        dt = datetime(2026, 12, 10, 9, 30, 0, tzinfo=timezone.utc)
+        with respx.mock(base_url=BASE) as r:
+            route = r.get("/reviews").respond(200, json={"items": [], "total": 0, "page": 1, "page_size": 20})
+            client.list_reviews(status="completed", created_after="2026-12-01T00:00:00Z")
+            assert dict(route.calls.last.request.url.params) == {
+                "page": "1",
+                "status": "completed",
+                "created_after": "2026-12-01T00:00:00Z",
+            }
+            client.list_reviews(page=2, page_size=50, status="failed", created_after=dt)
+            assert dict(route.calls.last.request.url.params) == {
+                "page": "2",
+                "page_size": "50",
+                "status": "failed",
+                "created_after": "2026-12-10T09:30:00+00:00",
+            }
+
+    @pytest.mark.parametrize(
+        ("kwargs", "param"),
+        [({"status": ""}, "status"), ({"status": "   "}, "status"), ({"created_after": ""}, "created_after")],
+    )
+    def test_list_reviews_rejects_blank_filters(self, client: Any, kwargs: dict[str, Any], param: str) -> None:
+        with pytest.raises(LenzUsageError) as exc:
+            client.list_reviews(**kwargs)
+        assert exc.value.param == param
+
+    def test_iter_reviews_forwards_status_and_created_after(self, client: Any) -> None:
+        with respx.mock(base_url=BASE) as r:
+            route = r.get("/reviews").respond(
+                200,
+                json={
+                    "items": [{"review_id": "rev_f1", "status": "completed", "result": "clean"}],
+                    "total": 1,
+                    "page": 1,
+                    "page_size": 20,
+                },
+            )
+            items = list(client.iter_reviews(status="completed", created_after="2026-12-01T00:00:00Z"))
+        assert [i.review_id for i in items] == ["rev_f1"]
+        assert dict(route.calls.last.request.url.params) == {
+            "page": "1",
+            "status": "completed",
+            "created_after": "2026-12-01T00:00:00Z",
+        }

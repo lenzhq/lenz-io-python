@@ -174,6 +174,7 @@ from ._core import (
     _key_header as _key_header,
     _list_certificates_params as _list_certificates_params,
     _list_checks_params as _list_checks_params,
+    _list_reviews_params as _list_reviews_params,
     _merge_headers as _merge_headers,
     _names_the_job as _names_the_job,
     _no_key as _no_key,
@@ -1617,11 +1618,17 @@ class Lenz:
         *,
         page: int = 1,
         page_size: int | None = None,
+        status: str | None = None,
+        created_after: str | datetime | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ReviewList:
-        """One page of your document reviews, newest first.
+        """One page of your document reviews, newest first (``GET /reviews``).
+
+        Filter optionally by ``status`` (``"queued"``, ``"running"``,
+        ``"completed"``, ``"failed"``, ``"cancelled"``) or inclusive ISO-8601
+        ``created_after`` (string or :class:`datetime.datetime`).
 
         ``page_size`` (optional): items per page, a whole number from 1 to 100
         (``ValueError`` otherwise, before any request). Omitted, the server's
@@ -1632,7 +1639,12 @@ class Lenz:
         see :meth:`Lenz.with_options`.
         """
         options = _call_options(timeout, max_retries, extra_headers, "list_reviews()")
-        params = _verifications_params(page, _check_page_size(page_size))
+        params = _list_reviews_params(
+            page=page,
+            page_size=page_size,
+            status=status,
+            created_after=created_after,
+        )
         body = self._request("GET", "/reviews", params=params, options=options)
         return ReviewList.model_validate(body, context=self._results)
 
@@ -1641,6 +1653,8 @@ class Lenz:
         *,
         page: int = 1,
         page_size: int | None = None,
+        status: str | None = None,
+        created_after: str | datetime | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1654,7 +1668,8 @@ class Lenz:
         server answers another page than the one asked for. ``page`` must be
         1 or more (``ValueError``). ``page_size`` (1 to 100, ``ValueError``
         otherwise) is sent on every page request; omitted, the
-        server's default (20) applies::
+        server's default (20) applies. Filter optionally by ``status`` or
+        ``created_after`` (string or :class:`datetime.datetime`)::
 
             for item in client.iter_reviews(page_size=100):
                 print(item.review_id, item.status)
@@ -1665,10 +1680,16 @@ class Lenz:
         """
         # Checked and snapshotted now: every page is read with these.
         options = _call_options(timeout, max_retries, extra_headers, "iter_reviews()")
-        _check_page_size(page_size)
+        first = _first_page(page)
+        _list_reviews_params(page=first, page_size=page_size, status=status, created_after=created_after)
+        filter_kw: dict[str, Any] = {}
+        if status is not None:
+            filter_kw["status"] = status
+        if created_after is not None:
+            filter_kw["created_after"] = created_after
         return _walk(
-            lambda n: self.list_reviews(page=n, **_page_size_kw(page_size), **_given(options)),
-            _first_page(page),
+            lambda n: self.list_reviews(page=n, **_page_size_kw(page_size), **filter_kw, **_given(options)),
+            first,
         )
 
     def cancel_review(
@@ -2277,7 +2298,8 @@ class Lenz:
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",
-        suggest_rewrite: bool = False,
+        suggest_edits: bool | None = None,
+        suggest_rewrite: bool | None = None,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
@@ -2305,8 +2327,11 @@ class Lenz:
         automatically, or pass ``wait=False`` to return immediately).
 
         Options:
-        - ``suggest_rewrite=True`` computes ``suggestion.rewrite`` on findings
-          where the evidence establishes a correction, at no extra check.
+        - ``suggest_edits=True`` populates ``suggestion`` (``rewrite``, plus
+          minimal ``edits`` when linked to a review) on findings where the
+          evidence establishes a correction, at no extra check.
+          ``suggest_rewrite`` is a **deprecated** alias for ``suggest_edits``
+          (passing both with conflicting values raises ``ValueError``).
         - ``context`` supplies up to 1,000 characters of entity/scope
           disambiguation on ``verifier="fact"`` (not treated as evidence) or up
           to 10,000 characters of surrounding text on ``math`` and ``logic``
@@ -2334,6 +2359,7 @@ class Lenz:
             items=items,
             statements=statements,
             verifier=verifier,
+            suggest_edits=suggest_edits,
             suggest_rewrite=suggest_rewrite,
             context=context,
             supplied_sources=supplied_sources,
@@ -2554,7 +2580,8 @@ class Lenz:
         ]
         | None = None,
         verifier: VerifierKind | str = "fact",
-        suggest_rewrite: bool = False,
+        suggest_edits: bool | None = None,
+        suggest_rewrite: bool | None = None,
         context: str | None = None,
         supplied_sources: Sequence[SuppliedSource | dict[str, Any]] | None = None,
         exclude_sources: Sequence[str] | None = None,
@@ -2572,17 +2599,22 @@ class Lenz:
         ``GET /checks/{check_id}`` until it completes.
 
         Accepts the same item and verifier options as :meth:`check`
-        (``verifier``, ``suggest_rewrite``, ``context``, ``exclude_sources``,
+        (``verifier``, ``suggest_edits``, ``context``, ``exclude_sources``,
         ``supplied_sources``, ``review_id``, ``language``, ``visibility``,
-        ``webhook_url``, ``wait``), plus ``timeout`` (seconds, default 600) and
-        ``on_update`` (called on each intermediate poll). Raises
-        :class:`CheckFailed` when the check fails or is cancelled, and
+        ``webhook_url``, ``wait``; ``suggest_rewrite`` remains accepted as a
+        deprecated alias for ``suggest_edits``), plus ``timeout`` (seconds,
+        default 600) and ``on_update`` (called on each intermediate poll).
+        Raises :class:`CheckFailed` when the check fails or is cancelled, and
         :class:`CheckTimeout` when ``timeout`` expires."""
         timeout = _wait_budget(timeout, 600.0, "check_and_wait()")
         options = _call_options(None, max_retries, extra_headers, "check_and_wait()")
         key = _job_key(idempotency_key, idempotency)
         with _carrying_key(key):
             call_kw: dict[str, Any] = {}
+            if suggest_edits is not None:
+                call_kw["suggest_edits"] = suggest_edits
+            if suggest_rewrite is not None:
+                call_kw["suggest_rewrite"] = suggest_rewrite
             if context is not None:
                 call_kw["context"] = context
             if supplied_sources is not None:
@@ -2596,7 +2628,6 @@ class Lenz:
                 items=items,
                 statements=statements,
                 verifier=verifier,
-                suggest_rewrite=suggest_rewrite,
                 language=language,
                 visibility=visibility,
                 webhook_url=webhook_url,

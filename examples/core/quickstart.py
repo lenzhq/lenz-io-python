@@ -50,7 +50,7 @@ def main() -> None:
         print(f"  - {s}")
     print()
 
-    checked = client.check_and_wait(items=statements[:20], verifier="fact", suggest_rewrite=True)
+    checked = client.check_and_wait(items=statements[:20], verifier="fact", suggest_edits=True)
     for f in checked.findings:
         if f.status == "failed":
             code = f.failure.code if f.failure else "failed"

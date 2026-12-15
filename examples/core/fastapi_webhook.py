@@ -1,10 +1,10 @@
 # mypy: allow-untyped-decorators
 """Receive Lenz webhook events in a FastAPI app.
 
-Lenz POSTs HMAC-signed payloads to your ``webhook_url`` when a review, check,
-verification, or citation check terminates, or when a warranty certificate's
-qualified timestamp lands. This handler verifies the signature, parses the
-payload into a typed event, and dispatches per event type.
+Lenz POSTs HMAC-signed payloads to your ``webhook_url`` when a review or check
+terminates, or when a warranty certificate's qualified timestamp lands or is
+withdrawn. This handler verifies the signature, parses the payload into a typed
+event, and dispatches per event type.
 
 Run:
     pip install fastapi uvicorn
@@ -25,15 +25,11 @@ from fastapi import FastAPI, HTTPException, Request
 
 from lenz_io import (
     CertificateTimestamped,
+    CertificateWithdrawn,
     CheckEvent,
-    CitecheckEvent,
     LenzWebhooks,
     LenzWebhookSignatureError,
     ReviewEvent,
-    VerificationCancelled,
-    VerificationCompleted,
-    VerificationFailed,
-    VerificationNeedsInput,
 )
 
 logger = logging.getLogger("lenz-webhook")
@@ -79,36 +75,20 @@ async def lenz_webhook(request: Request) -> dict[str, str]:
     elif isinstance(event, CertificateTimestamped):
         # The qualified timestamp landed; warranty cover is in force.
         logger.info(
-            "Certificate timestamped for %s: %s",
-            event.verification_id,
+            "Certificate %s timestamped (review=%s check=%s): %s",
+            event.certificate_id,
+            event.review_id,
+            event.check_id,
             event.coverage.get("certificate_url"),
         )
-    elif isinstance(event, VerificationCompleted):
-        result = event.verification.result if event.verification else None
-        if result is not None:
-            logger.info(
-                "Completed: %s -> %s (lenz_score %s, confidence %s)",
-                result.verification_id,
-                result.verdict,
-                result.lenz_score,
-                result.confidence,
-            )
-    elif isinstance(event, VerificationNeedsInput):
-        logger.info("Needs input on %s: %s", event.task_id, [c.claim for c in event.claims])
-    elif isinstance(event, VerificationFailed):
-        failure = event.failure
-        logger.warning("Verification failed: %s (%s)", event.task_id, failure.code if failure else "unknown")
-    elif isinstance(event, VerificationCancelled):
-        logger.info("Verification cancelled: %s", event.task_id)
-    elif isinstance(event, CitecheckEvent):
-        if event.citecheck is not None:
-            logger.info(
-                "Citation check %s %s: result %s, %d issue(s)",
-                event.citecheck_id,
-                event.status,
-                event.citecheck.result,
-                len(event.citecheck.citation_issues),
-            )
+    elif isinstance(event, CertificateWithdrawn):
+        # A warranted verdict was withdrawn; cover ends for subsequent publication.
+        logger.warning(
+            "Certificate %s withdrawn (review=%s check=%s)",
+            event.certificate_id,
+            event.review_id,
+            event.check_id,
+        )
     else:
         logger.info("Unhandled webhook event: %s", event.event)
 

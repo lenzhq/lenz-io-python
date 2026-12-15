@@ -31,7 +31,7 @@ def main() -> None:
         verifier="fact",
         context="Regulation (EU) 2024/1689 (EU AI Act)",
         exclude_sources=["ourblog.example.com"],
-        suggest_rewrite=True,
+        suggest_edits=True,
     )
     for f in fact.findings:
         print(f"[{f.verifier}] {f.verdict} (confidence={f.confidence}): {f.statement}")
