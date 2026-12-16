@@ -12758,7 +12758,8 @@
         "in": "header",
         "required": false,
         "schema": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 255
         },
         "description": "Use a unique key for each request. Reuse it with the same input to retry safely. Responses are normally cached for 24 hours. Concurrent submissions can return `409 idempotency_conflict`. Reusing a cached key with different input returns `422 idempotency_body_mismatch`."
       }
