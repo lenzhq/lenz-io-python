@@ -662,6 +662,7 @@ _UNCHECKED_CITATION_WORDS = {
     "no_text": "The page gave no text to read.",
     "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
     "login_required": "The page needs a login.",
+    "blocked": "The site did not let Lenz read the page.",
     "unsupported_site": "Lenz does not read this site.",
     "no_statement": "No sentence in the draft rests on this source.",
     "other_version": "Only a preprint could be read, and its wording may differ from the published paper.",
