@@ -242,11 +242,13 @@ jobs:
           model = os.environ.get("ANTHROPIC_MODEL", "").strip() or "claude-opus-4-6"
           if api_key and (raw_notes or commits_out):
               prompt = (
-                  f"Write a concise, non-technical summary of what changed in Lenz Python SDK v{version}.\n"
-                  "Focus on new capabilities, supported inputs/outputs, and practical user or developer impact.\n"
-                  "Skip internal test fixes, dependency bumps, and release chores.\n"
-                  "No code signatures, class names, or PR numbers — use plain, readable language.\n"
-                  "Output markdown: a few short bullet points (each starting with '- '), no preamble, no headers, under 1200 characters.\n\n"
+                  f"Write the release notes for Lenz Python SDK v{version} that just went live. They are shared with the whole team: people who know the product well, without needing to read code.\n"
+                  "Order bullets strictly by impact: new user-facing capabilities and developer-experience improvements first, then measurable improvements (accuracy, speed, reliability, cost), then notable internal work last (at most one short bullet; omit routine maintenance, test-only changes, dependency bumps, and release chores).\n"
+                  "Merge related commits into one bullet per outcome.\n"
+                  "Start each bullet with a short **bold phrase** naming the change, then explain in plain language what users can now do or what works better. No code signatures, class/function/file names, or PR numbers.\n"
+                  "Keep weight proportional to impact: 1 short sentence per bullet (up to 2 only for the 1–2 biggest changes). A smaller change must never get more space than a bigger one.\n"
+                  "Summarize each change at its actual level of generality — illustrative examples in diffs, tests, or changelogs do not define the scope. Cite numbers only when stated as measured results in the input.\n"
+                  "Output only markdown bullets (each starting with '- '), typically 2–5 bullets (1–2 for small releases, at most 6), under 1200 characters total — no preamble, headings, closing remarks, disclaimers, or advice on how to share or quote the information.\n\n"
                   + (f"=== Changelog ===\n{raw_notes[:15000]}\n\n" if raw_notes else "")
                   + (f"=== Commits ===\n{commits_out[:8000]}\n" if commits_out else "")
               )
