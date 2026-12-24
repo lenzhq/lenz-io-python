@@ -201,13 +201,20 @@ class TestReviewVerifiers:
         assert body["verifiers"] == ["citation", "fact"]
         assert "escalate" not in body
 
-    def test_review_accepts_all_five_verifiers_as_tuple(self, client: Any) -> None:
-        all_five = ("fact", "citation", "math", "visual", "logic")
+    def test_review_accepts_all_six_verifiers_as_tuple(self, client: Any) -> None:
+        all_six = ("fact", "citation", "math", "visual", "logic", "reference")
         with respx.mock(base_url=BASE) as r:
-            route = r.post("/review").respond(202, json={"review_id": "rev_v5", "status": "queued"})
-            client.review("Draft.", verifiers=all_five, idempotency_key="kv5")
+            route = r.post("/review").respond(202, json={"review_id": "rev_v6", "status": "queued"})
+            client.review("Draft.", verifiers=all_six, idempotency_key="kv6")
         body = json.loads(route.calls.last.request.content)
-        assert body["verifiers"] == list(all_five)
+        assert body["verifiers"] == list(all_six)
+
+    def test_review_accepts_reference_verifier_alone(self, client: Any) -> None:
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review").respond(202, json={"review_id": "rev_vref", "status": "queued"})
+            client.review("Draft.", verifiers=["reference"], idempotency_key="kvref")
+        body = json.loads(route.calls.last.request.content)
+        assert body["verifiers"] == ["reference"]
 
     def test_review_and_wait_forwards_verifiers(self, client: Any) -> None:
         done = {"review_id": "rev_vw", "status": "completed", "result": "clean", "findings": []}
@@ -223,12 +230,24 @@ class TestReviewVerifiers:
             client.review_file(
                 b"%PDF-1.4 fake",
                 filename="report.pdf",
-                verifiers=["fact", "visual", "logic"],
+                verifiers=["fact", "visual", "logic", "reference"],
                 idempotency_key="kfv",
             )
         fields = _multipart_fields(route.calls.last.request.content)
-        assert json.loads(fields["verifiers"]) == ["fact", "visual", "logic"]
+        assert json.loads(fields["verifiers"]) == ["fact", "visual", "logic", "reference"]
         assert "escalate" not in fields
+
+    def test_review_file_accepts_reference_verifier_alone(self, client: Any) -> None:
+        with respx.mock(base_url=BASE) as r:
+            route = r.post("/review/file").respond(202, json={"review_id": "rev_fvref", "status": "queued"})
+            client.review_file(
+                b"%PDF-1.4 fake",
+                filename="report.pdf",
+                verifiers=["reference"],
+                idempotency_key="kfvref",
+            )
+        fields = _multipart_fields(route.calls.last.request.content)
+        assert json.loads(fields["verifiers"]) == ["reference"]
 
     def test_review_file_and_wait_forwards_verifiers(self, client: Any) -> None:
         done = {"review_id": "rev_fvw", "status": "completed", "result": "clean", "findings": []}

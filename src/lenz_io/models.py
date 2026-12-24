@@ -2002,8 +2002,8 @@ class UsageCredits(_Lax):
 
     Every billable call debits this pool at the weight in :attr:`Usage.costs`.
     The unit is a check (the wire keeps the name ``credits``): one fact
-    check per statement, one per checked citation, a math, visual or logic
-    check only when it surfaces an issue, a standalone ``/extract`` that
+    check per statement, one per checked citation, a math, visual, logic, or
+    reference check only when it surfaces an issue, a standalone ``/extract`` that
     returns statements, a legacy ``/verify`` or ``/assess`` call; cache hits
     cost 0. Two buckets: the monthly allowance for the current plan, which
     resets at ``resets_at``, and non-expiring ``extra`` credits from grants and
@@ -2175,7 +2175,7 @@ class Usage(Result):
     credits: UsageCredits = Field(default_factory=UsageCredits)
     #: Checks per call, keyed by CAPABILITY, at its default price, for
     #: example ``{"verify": 1, "assess": 1, "citation": 1, "math": 1,
-    #: "visual": 1, "logic": 1, "extract": 1}``. Empty on older
+    #: "visual": 1, "logic": 1, "reference": 1, "extract": 1}``. Empty on older
     #: servers. Read the weight from here rather than hard-coding it — new
     #: keys appear without an SDK release, and the SDK never rewrites the
     #: server's own key names.
@@ -2976,7 +2976,7 @@ class UncheckedItem(_Lax):
 
 # ── Unified findings & /check ───────────────────────────────────────────
 
-VerifierKind: TypeAlias = Literal["fact", "citation", "math", "visual", "logic"]
+VerifierKind: TypeAlias = Literal["fact", "citation", "math", "visual", "logic", "reference"]
 FindingStatus: TypeAlias = Literal["completed", "failed"]
 AccuracyVerdict: TypeAlias = Literal[
     "Accurate",
@@ -3091,22 +3091,24 @@ class Finding(_Lax):
     ``index`` is the 0-based position in the returned ``findings`` list.
     ``review_index`` is the 0-based index within the parent review for this
     verifier — statement index for ``fact``, ``math``, and ``logic``, and
-    citation/figure occurrence index for ``citation`` and ``visual`` — or the
-    0-based input item index on standalone ``/check`` (``None`` when omitted by
-    older servers). For checkable verifiers (``fact``, ``citation``, ``math``,
-    and ``logic`` — not ``visual``), ``review_index`` is usable as
-    ``review_index`` in ``check(review_id=..., items=[...])``; when passing a
-    ``Finding`` with ``review_id``, only pass findings that came from that
-    review (not standalone ``/check`` findings).
+    citation/figure/reference occurrence index for ``citation``, ``visual``,
+    and ``reference`` — or the 0-based input item index on standalone ``/check``
+    (``None`` when omitted by older servers). For checkable verifiers (``fact``,
+    ``citation``, ``math``, and ``logic`` — not ``visual`` or ``reference``),
+    ``review_index`` is usable as ``review_index`` in
+    ``check(review_id=..., items=[...])``; when passing a ``Finding`` with
+    ``review_id``, only pass findings that came from that review (not standalone
+    ``/check`` findings).
     """
 
     index: int = 0
     #: 0-based index within the parent review for this verifier (statement index
-    #: for ``fact``/``math``/``logic``, citation/figure occurrence index for
-    #: ``citation``/``visual``), or 0-based input item index on standalone
-    #: ``/check``. Usable as ``review_index`` on ``check(review_id=..., items=[...])``
-    #: for checkable verifiers (``fact``, ``citation``, ``math``, ``logic``; not
-    #: ``visual``) when the finding came from that review. ``None`` when omitted.
+    #: for ``fact``/``math``/``logic``, citation/figure/reference occurrence index
+    #: for ``citation``/``visual``/``reference``), or 0-based input item index on
+    #: standalone ``/check``. Usable as ``review_index`` on
+    #: ``check(review_id=..., items=[...])`` for checkable verifiers (``fact``,
+    #: ``citation``, ``math``, ``logic``; not ``visual`` or ``reference``) when
+    #: the finding came from that review. ``None`` when omitted.
     review_index: int | None = None
     verifier: str = "fact"
     status: str = "completed"

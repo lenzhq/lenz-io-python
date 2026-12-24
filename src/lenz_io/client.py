@@ -27,7 +27,7 @@ supporting reads and earlier single-purpose calls):
     client = Lenz(api_key="lenz_...")
 
     # Canonical surface
-    review = client.review_and_wait(text=draft)            # whole document across all five verifiers
+    review = client.review_and_wait(text=draft)            # whole document across all six verifiers
     out = client.extract(text="...")                       # pull verifiable statements out of text
     checked = client.check_and_wait(                       # one verifier on 1-20 items
         verifier="fact",
@@ -1441,12 +1441,12 @@ class Lenz:
         ``max_checks`` (optional, ``>= 0``; no upper cap — checks all extracted
         statements and citations when omitted) caps total checks across all
         verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
-        and ``visual`` on :meth:`review_file`), returning ``findings`` and
+        ``reference``, and ``visual`` on :meth:`review_file`), returning ``findings`` and
         listing anything beyond the budget in ``unchecked`` (pass those items
         with ``review_id`` to :meth:`check` to verify them later).
 
         ``verifiers`` (optional): non-empty subset of ``"fact"``,
-        ``"citation"``, ``"math"``, ``"visual"``, and ``"logic"`` to run.
+        ``"citation"``, ``"math"``, ``"visual"``, ``"logic"``, and ``"reference"`` to run.
         Omit to run all verifiers.
 
         The granular escalation and per-verifier knobs — ``escalate``,
@@ -1476,7 +1476,7 @@ class Lenz:
         Checks charged: 1 per statement checked by the fact verifier (fuller
         investigation inside the review is included at 0 extra), 1 per checked
         citation (unreadable or cached citations cost 0), and 1 for a math,
-        visual, or logic check only when it surfaces an issue (0 when clean);
+        visual, logic, or reference check only when it surfaces an issue (0 when clean);
         cache hits on your account cost 0. ``credits.charged`` on the review
         reports the total checks spent (wire key stays ``credits``).
 
@@ -1915,7 +1915,7 @@ class Lenz:
         citations when omitted.
 
         ``verifiers`` (optional): non-empty subset of ``"fact"``,
-        ``"citation"``, ``"math"``, ``"visual"``, and ``"logic"`` to run.
+        ``"citation"``, ``"math"``, ``"visual"``, ``"logic"``, and ``"reference"`` to run.
         Omit to run all verifiers.
 
         Returns a ``ReviewStarted`` receipt with a ``review_id``.

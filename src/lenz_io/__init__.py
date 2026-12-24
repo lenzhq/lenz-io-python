@@ -10,7 +10,7 @@ on 1-20 items):
     from lenz_io import Lenz
     client = Lenz()  # reads LENZ_API_KEY
 
-    # 1. /review — whole document across fact, citation, math, visual, and logic verifiers
+    # 1. /review — whole document across fact, citation, math, visual, logic, and reference verifiers
     review = client.review_and_wait(text=draft)
     for finding in review.findings:
         if finding.is_issue:

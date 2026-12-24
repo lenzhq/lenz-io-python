@@ -1603,7 +1603,7 @@ def _validate_review_context(context: str | None) -> str | None:
     return trimmed
 
 
-_VALID_VERIFIERS: tuple[str, ...] = ("fact", "citation", "math", "visual", "logic")
+_VALID_VERIFIERS: tuple[str, ...] = ("fact", "citation", "math", "visual", "logic", "reference")
 
 
 def _validate_verifiers(verifiers: Sequence[str] | None) -> list[str] | None:
@@ -1611,7 +1611,7 @@ def _validate_verifiers(verifiers: Sequence[str] | None) -> list[str] | None:
         return None
     if isinstance(verifiers, (str, bytes)) or not isinstance(verifiers, Sequence):
         raise LenzUsageError(
-            "verifiers must be a non-empty sequence of 'fact', 'citation', 'math', 'visual', or 'logic'.",
+            "verifiers must be a non-empty sequence of 'fact', 'citation', 'math', 'visual', 'logic', or 'reference'.",
             code="invalid_argument",
             param="verifiers",
         )
@@ -1739,6 +1739,7 @@ def _citecheck_payload(
 
 
 _STATEMENT_VERIFIERS = frozenset({"fact", "math", "logic"})
+_REVIEW_ONLY_VERIFIERS = frozenset({"visual", "reference"})
 
 
 def _check_item_verifier_compat(
@@ -1752,9 +1753,9 @@ def _check_item_verifier_compat(
 ) -> None:
     iv = item_verifier.strip().lower()
     tv = target_verifier.strip().lower()
-    if iv == "visual":
+    if iv in _REVIEW_ONLY_VERIFIERS:
         raise LenzUsageError(
-            f"{param}[{index}] is a visual {kind}; /check supports fact, citation, math, and logic only.",
+            f"{param}[{index}] is a {iv} {kind}; /check supports fact, citation, math, and logic only.",
             code="invalid_argument",
             param=f"{param}[{index}]",
         )
@@ -1911,6 +1912,14 @@ def _check_payload(
     webhook_url: str | None = None,
     wait: bool | None = None,
 ) -> dict[str, Any]:
+    if isinstance(verifier, str) and verifier.strip().lower() in _REVIEW_ONLY_VERIFIERS:
+        raise LenzUsageError(
+            f"verifier={verifier!r} is only supported on /review and /review/file; "
+            "/check supports fact, citation, math, and logic only.",
+            code="invalid_argument",
+            param="verifier",
+        )
+
     if suggest_edits is not None and not isinstance(suggest_edits, bool):
         raise LenzUsageError(
             f"suggest_edits must be a bool (got {type(suggest_edits).__name__}).",
