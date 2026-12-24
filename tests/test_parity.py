@@ -513,6 +513,8 @@ def test_model_schemas_match_the_previous_release() -> None:
         "max_checks",
         "unchecked",
         "stats",
+        "math",
+        "visual",
     }
     # ``language`` is a field of other models too, so it is dropped from
     # ``ExtractedClaims`` alone; ``test_extract_result_exposes_language`` pins it.
@@ -544,6 +546,8 @@ def test_model_schemas_match_the_previous_release() -> None:
         "CitationSourcePage",
         "CitationRegistry",
         "CitationFindingDetail",
+        "MathFindingDetail",
+        "VisualFindingDetail",
         "Finding",
         "ExtractedStatement",
         "Check",
