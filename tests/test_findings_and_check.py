@@ -1460,12 +1460,13 @@ async def test_async_get_review_triage_validation_errors() -> None:
         ("math", 4, 12),
         ("logic", 3, 4),
         ("visual", 5, 2),
+        ("reference", 6, 1),
     ],
 )
 def test_finding_review_index_parses_for_all_verifiers_and_roundtrips(
     verifier: str, index: int, review_index: int
 ) -> None:
-    """``Finding.review_index`` parses across all five verifiers and preserves priority vs review order."""
+    """``Finding.review_index`` parses across all six verifiers and preserves priority vs review order."""
     payload = {
         "index": index,
         "review_index": review_index,
@@ -1500,12 +1501,18 @@ def test_finding_review_index_optional_null_and_validation() -> None:
     with pytest.raises(ValidationError):
         Finding.model_validate({"index": 0, "review_index": 2.5})
 
-    # UncheckedItem also cleanly accepts verifier="visual".
+    # UncheckedItem also cleanly accepts verifier="visual" and verifier="reference".
     visual_unchecked = UncheckedItem.model_validate(
         {"verifier": "visual", "index": 4, "statement": "Figure 5 chart", "positions": []}
     )
     assert visual_unchecked.verifier == "visual"
     assert visual_unchecked.index == 4
+
+    ref_unchecked = UncheckedItem.model_validate(
+        {"verifier": "reference", "index": 5, "statement": "Section 3 cross-reference", "positions": []}
+    )
+    assert ref_unchecked.verifier == "reference"
+    assert ref_unchecked.index == 5
 
 
 def test_check_accepts_finding_with_review_index_and_standalone_finding(any_client) -> None:
@@ -1683,20 +1690,27 @@ def test_check_accepts_finding_with_review_index_and_standalone_finding(any_clie
                 "items": [{"statement": "URL cited statement."}],
             }
 
-            # Visual findings and visual unchecked items are rejected both WITH and WITHOUT review_id.
-            visual_finding = Finding(index=0, review_index=1, verifier="visual", statement="Chart mismatch.")
-            for kw in ({"review_id": "rev_parent_1"}, {}):
-                with pytest.raises(LenzUsageError) as exc_vis_f:
-                    client.check(items=[visual_finding], **kw)
-                assert exc_vis_f.value.code == "invalid_argument"
-                assert exc_vis_f.value.param == "items[0]"
+            # Visual and reference findings/unchecked items are rejected both WITH and WITHOUT review_id.
+            for ro_verifier, stmt in (("visual", "Chart mismatch."), ("reference", "Section 4 does not exist.")):
+                ro_finding = Finding(index=0, review_index=1, verifier=ro_verifier, statement=stmt)
+                for kw in ({"review_id": "rev_parent_1"}, {}):
+                    with pytest.raises(LenzUsageError) as exc_ro_f:
+                        client.check(items=[ro_finding], **kw)
+                    assert exc_ro_f.value.code == "invalid_argument"
+                    assert exc_ro_f.value.param == "items[0]"
 
-            visual_unchecked = UncheckedItem(verifier="visual", index=2, statement="Figure 3.")
-            for kw in ({"review_id": "rev_parent_1"}, {}):
-                with pytest.raises(LenzUsageError) as exc_vis_u:
-                    client.check(items=[visual_unchecked], **kw)
-                assert exc_vis_u.value.code == "invalid_argument"
-                assert exc_vis_u.value.param == "items[0]"
+                ro_unchecked = UncheckedItem(verifier=ro_verifier, index=2, statement=stmt)
+                for kw in ({"review_id": "rev_parent_1"}, {}):
+                    with pytest.raises(LenzUsageError) as exc_ro_u:
+                        client.check(items=[ro_unchecked], **kw)
+                    assert exc_ro_u.value.code == "invalid_argument"
+                    assert exc_ro_u.value.param == "items[0]"
+
+                # Standalone check() also rejects verifier="visual" and verifier="reference" directly.
+                with pytest.raises(LenzUsageError) as exc_ro_v:
+                    client.check(items=[stmt], verifier=ro_verifier)
+                assert exc_ro_v.value.code == "invalid_argument"
+                assert exc_ro_v.value.param == "verifier"
 
             # Cross-index-space verifier mismatches under review_id are rejected.
             for stmt_verifier in ("fact", "math", "logic"):

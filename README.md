@@ -4,7 +4,7 @@ Official Python SDK for the [Lenz Accuracy Verification API](https://lenz.io/dev
 
 **Unified verification across documents and structured statements:**
 
-- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements and citations, run all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`) up to `max_checks`, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`, plus `unchecked[]` for anything past the budget.
+- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements and citations, run all six verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`) up to `max_checks`, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`, plus `unchecked[]` for anything past the budget.
 - `extract` — pull checkable statements out of any text, URL, or file (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. 1 check per uncached call returning at least one statement (0 when none are found or cached; 1,000 calls/account/day cap).
 - `check` — run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 structured statements and get back `findings[]`.
 
@@ -59,8 +59,8 @@ LLM answer, or [the command-line tool](#command-line-tool).
 ## Review a draft
 
 One call runs the full workflow on a draft: it extracts factual statements and
-citations, runs all five verifiers (`fact`, `citation`, `math`, `visual`,
-`logic`) up to `max_checks` (omit it to check everything), and returns unified
+citations, runs all six verifiers (`fact`, `citation`, `math`, `visual`,
+`logic`, `reference`) up to `max_checks` (omit it to check everything), and returns unified
 `review.findings` with suggested rewrites and character-offset edits, plus
 `review.unchecked` for any extracted statements or citations past the budget.
 
@@ -116,7 +116,7 @@ callers; prefer `max_checks`.)
 **Reading the result.** `result` (`clean` | `needs_review` | `issues_found` | `incomplete` |
 `unchecked`) is the top-level run result, `review.stats` holds the run counts
 (`triage`, `completed`, `failed`, `unchecked`, `sources`, `domains`), and
-`review.findings` holds every finding across all five verifiers (`Finding`,
+`review.findings` holds every finding across all six verifiers (`Finding`,
 exported from `lenz_io`):
 
 - **External verifiers (`fact`, `citation`)** emit a `Finding` for every checked
@@ -133,9 +133,9 @@ exported from `lenz_io`):
     `missing_quote`, `registry`, `hint`). Links and DOIs are read from `text`,
     so keep links as markdown (`[words](https://...)`); pasting rich text as
     plain text drops the URLs.
-- **Internal verifiers (`math`, `visual`, `logic`)** check quantitative
-  calculations, figures/charts/tables in `.pdf` and `.docx` uploads, and
-  closed-book logical consistency across the document. Clean internal checks
+- **Internal verifiers (`math`, `visual`, `logic`, `reference`)** check quantitative
+  calculations, figures/charts/tables in `.pdf` and `.docx` uploads, closed-book
+  logical consistency, and internal cross-references across the document. Clean internal checks
   pass silently and cost `0` checks; only surfaced issues (`triage` in `("fix", "review")`)
   appear in `findings[]`.
 - **Overflow (`review.unchecked`)** lists extracted statements and citations
@@ -214,7 +214,7 @@ A runnable version, with the errors handled:
 [`examples/core/review_draft.py`](examples/core/review_draft.py).
 
 **Checks.** 1 check per surfaced `fact` or checked `citation` finding, and 1
-check per surfaced `math`, `visual`, or `logic` issue (clean internal checks
+check per surfaced `math`, `visual`, `logic`, or `reference` issue (clean internal checks
 cost 0 checks, and deeper four-stage fact investigations inside a review cost 0
 extra checks); `review.credits.charged` reports the checks charged. A resend
 with the same `Idempotency-Key` within 24 hours returns the same review; a new
@@ -235,7 +235,7 @@ issue.
 ## Check statements and citations directly
 
 `client.check` and `client.check_and_wait` run one verifier (`fact`, `citation`,
-`math`, or `logic`; `visual` runs inside `review_file`) on 1 to 20 structured
+`math`, or `logic`; `visual` and `reference` run inside `review` / `review_file`) on 1 to 20 structured
 items and return unified `findings[]` (`Check`). Fact checking is adaptive and
 takes no `depth` parameter: HTTP `200` when the check settles immediately, or
 `202` when a full four-stage investigation runs (`check_and_wait` handles both
@@ -461,7 +461,7 @@ for production async flows.
 
 ## What you get on the client
 
-- **`client.review(text=..., max_checks=30, verifiers=..., suggest_edits=False, ...)`** / **`client.review_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Review a draft or public URL across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), or a subset via `verifiers=`, returning `findings[]` and `unchecked[]`. Manage reviews with **`get_review`**, **`wait_for_review`**, **`list_reviews`** (filterable by `status` and `created_after`), **`iter_reviews`**, **`export_review(review_id, format="docx" | "pdf")`**, **`cancel_review`**, and **`delete_review`**.
+- **`client.review(text=..., max_checks=30, verifiers=..., suggest_edits=False, ...)`** / **`client.review_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Review a draft or public URL across all six verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`), or a subset via `verifiers=`, returning `findings[]` and `unchecked[]`. Manage reviews with **`get_review`**, **`wait_for_review`**, **`list_reviews`** (filterable by `status` and `created_after`), **`iter_reviews`**, **`export_review(review_id, format="docx" | "pdf")`**, **`cancel_review`**, and **`delete_review`**.
 - **`client.review_file(file=..., ...)`** / **`client.review_file_and_wait(...)`** → `ReviewStarted` / `ReviewFull`. Upload `.docx`, `.pdf` (optional 1-indexed `start_page` / `end_page`), images (`.png`, `.jpg`, `.jpeg`, `.webp`), or audio recordings (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) from a path, `pathlib.Path`, binary reader, or `bytes`.
 - **`client.extract(text=...)`** / **`client.extract_file(file=...)`** → `ExtractedClaims` (`out.statements`). 1 check per uncached call returning at least one statement (`0` when empty or cached; capped at 1,000 calls/account/day). Add `focus=` to narrow the list — see [Steering extract](#steering-extract) — and `locate=True` to keep only statements traced back to your text with `positions`. `extract_file` accepts the same document, image, and audio formats (plus PDF `start_page` / `end_page`). Each attempt waits up to 150s by default.
 - **`client.check(items=[...], verifier="fact", ...)`** / **`client.check_and_wait(...)`** → `Check`. Run `fact`, `citation`, `math`, or `logic` on 1 to 20 items (`context=`, `exclude_sources=`, `supplied_sources=`, `suggest_edits=`, `review_id=` + `items[].review_index`), returning unified `findings[]`. List, poll, stop, or delete checks with **`list_checks`**, **`get_check(check_id)`**, **`cancel_check(check_id)`**, and **`delete_check(check_id)`**.
@@ -523,17 +523,17 @@ blocking is fine.
 
 ### `findings[]` on `/review` and `/check`
 
-`review.findings` and `checked.findings` share the 13-field `Finding` (`ReviewFinding`) spine across all five verifiers (`VerifierKind = "fact" | "citation" | "math" | "visual" | "logic"`):
+`review.findings` and `checked.findings` share the 13-field `Finding` (`ReviewFinding`) spine across all six verifiers (`VerifierKind = "fact" | "citation" | "math" | "visual" | "logic" | "reference"`):
 
 | Field | Type | Notes |
 |---|---|---|
 | `index` | `int` | 0-based index of this finding across the review or check. |
-| `verifier` | `str` | `"fact"` \| `"citation"` \| `"math"` \| `"visual"` \| `"logic"`. |
+| `verifier` | `str` | `"fact"` \| `"citation"` \| `"math"` \| `"visual"` \| `"logic"` \| `"reference"`. |
 | `status` | `str` | `"completed"` \| `"failed"` (`FindingStatus`). |
 | `triage` | `str \| None` | Server-classified action bucket: `"fix"`, `"review"`, `"ok"`, or `"not_checked"` (`FindingTriage`). |
 | `statement` | `str` | The statement evaluated by the verifier. |
 | `positions` | `list[Position] \| None` | Character-offset spans in the submitted document, when located. |
-| `verdict` | `str \| None` | **Accuracy verifiers (`fact`, `math`, `visual`, `logic`, `AccuracyVerdict`):** `"Accurate"` \| `"Mostly accurate"` \| `"Mixed"` \| `"Mostly inaccurate"` \| `"Inaccurate"` \| `"No Public Record"`.<br>**Citation verifier (`citation`, `CitationVerdict`):** `"Supported"` \| `"Partly supported"` \| `"Contradicted"` \| `"Unsupported"` \| `"Not checked"`. |
+| `verdict` | `str \| None` | **Accuracy verifiers (`fact`, `math`, `visual`, `logic`, `reference`, `AccuracyVerdict`):** `"Accurate"` \| `"Mostly accurate"` \| `"Mixed"` \| `"Mostly inaccurate"` \| `"Inaccurate"` \| `"No Public Record"`.<br>**Citation verifier (`citation`, `CitationVerdict`):** `"Supported"` \| `"Partly supported"` \| `"Contradicted"` \| `"Unsupported"` \| `"Not checked"`. |
 | `confidence` | `str \| None` | `"high"` \| `"medium"` \| `"low"` (`None` on `citation` or failed rows). |
 | `rationale` | `str \| None` | 1–2 sentence explanation leading with the specific fact, figure, date, or entity. |
 | `suggestion` | `Suggestion \| None` | `rewrite` (`str \| None`) and `edits` (`list[SuggestedEditItem]`). |
@@ -754,7 +754,7 @@ On `/check` and `/review`, owner-only warranty status is attached to each
 completed `fact` finding at `finding.fact.coverage` (`POST /check`,
 `GET /checks/{id}`, `GET /reviews/{id}`, and the `review.completed` webhook;
 `None` for non-owners, failed findings, and `citation` / `math` / `visual` /
-`logic` findings). Legacy `Verification` objects carry the same block on
+`logic` / `reference` findings). Legacy `Verification` objects carry the same block on
 `v.coverage`:
 
 ```python
@@ -888,7 +888,7 @@ check):
 | `fact` (`check` / `check_and_wait` with `verifier="fact"`, `review` fact findings) | **1** per statement, whether or not an issue is found; deeper four-stage investigations inside `/review` and `/check` are prepaid (`0` extra checks); cached answers and failed rows cost `0` |
 | `citation` (`check` / `check_and_wait` with `verifier="citation"`, `review` citation findings, legacy `citecheck`) | **1** per checked citation, whether or not an issue is found; unreadable or unchecked sources, cached judgments and failed rows cost `0` |
 | `math`, `logic` (standalone `check` / `check_and_wait`) | **1** per item, whether or not an issue is found; cached answers and failed rows cost `0` |
-| `math`, `visual`, `logic` (inside `review` / `review_file`) | **0** when clean (pass silently, no finding emitted); **1** per surfaced issue (`triage` in `("fix", "review")`). `visual` runs on figures in uploaded `.docx` / `.pdf` files; standalone `check` rejects it |
+| `math`, `visual`, `logic`, `reference` (inside `review` / `review_file`) | **0** when clean (pass silently, no finding emitted); **1** per surfaced issue (`triage` in `("fix", "review")`). `visual` runs on figures in uploaded `.docx` / `.pdf` files and `reference` checks internal cross-references; standalone `check` rejects both |
 | `extract` / `extract_file` (standalone) | **1** per uncached call returning at least one statement (`0` when `statements` is empty or cached; bounded by `1,000` calls/account/day; extraction inside `/review` has no separate extraction fee) |
 | `verify` / `assess` (legacy) | **1** per claim (`depth="standard"` and `depth="low"` both cost `1` check); failed rows cost `0` |
 

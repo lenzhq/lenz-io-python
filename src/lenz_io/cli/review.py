@@ -642,6 +642,7 @@ _VERIFIER_LABEL = {
     "math": "math",
     "visual": "visual",
     "logic": "logic",
+    "reference": "reference",
 }
 
 #: Actionable wording for citation ``reason`` codes when a finding has no rationale.
