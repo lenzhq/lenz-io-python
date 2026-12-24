@@ -118,6 +118,9 @@ class _Meta:
         return self._nested
 
     def __reduce__(self) -> tuple[Any, ...]:
+        default = _is_idempotent_replayed(self.headers) if self.top else False
+        if self.replayed == default:
+            return (_Meta, (self.http_status, self.headers, self.top))
         return (_Meta, (self.http_status, self.headers, self.top, self.replayed))
 
 
@@ -175,6 +178,8 @@ def _mark_replayed(model: Any) -> None:
     """Mark ``model`` as originating from an idempotent replay (e.g., when a
     ``*_and_wait`` helper's initial POST carried ``Idempotent-Replayed: true``
     and the final result came from subsequent GET polls)."""
+    if not isinstance(model, _Lax):
+        return
     meta = _meta_of(model)
     if meta is not None:
         new_meta = _Meta(meta.http_status, meta.headers, top=meta.top, replayed=True)
@@ -402,14 +407,18 @@ class _Lax(BaseModel):
 
     @property
     def idempotent_replayed(self) -> bool:
-        """True when the server returned a stored idempotent replay without
-        starting new work (HTTP response carried ``Idempotent-Replayed: true``,
-        case-insensitive).
+        """True when the final POST response carried ``Idempotent-Replayed: true``
+        (case-insensitive), indicating the server returned a stored idempotent
+        replay without starting new work.
 
-        Defaults to ``False`` when the header is absent or not ``true``, on
-        nested models, and on models constructed directly. Preserved across
-        polls by ``*_and_wait`` helpers when the initial POST was a replay.
-        Not part of ``model_dump()``."""
+        This includes SDK retries after a dropped connection or timeout where
+        the retry receives the stored replay of the first attempt's response.
+        Defaults to ``False`` when the header is absent or not ``true`` (for
+        example on a fresh request, or on a 409-settled receipt where
+        ``settled_by_conflict`` is ``True``), on unrelated nested models, and on
+        models constructed directly. Preserved across polls by ``*_and_wait``
+        helpers and ``wait(accepted)`` (including items from a replayed
+        ``BatchAccepted``). Not part of ``model_dump()``."""
         meta = _meta_of(self)
         return meta.replayed if meta is not None else False
 

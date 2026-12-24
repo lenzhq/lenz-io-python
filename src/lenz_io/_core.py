@@ -2547,6 +2547,17 @@ def _poll_timeout(
 # ── results of the wait helpers ──
 
 
+def _read_batch_accepted(body: Any, context: dict[str, Any] | None) -> BatchAccepted:
+    """Parse a ``BatchAccepted`` receipt (``verify_batch`` / ``select``),
+    propagating ``idempotent_replayed`` onto each accepted item so
+    ``wait(batch.items[i])`` preserves replay provenance."""
+    accepted = BatchAccepted.model_validate(body, context=context)
+    if accepted.idempotent_replayed:
+        for item in accepted.items:
+            _mark_replayed(item)
+    return accepted
+
+
 def _read_status(body: Any, context: dict[str, Any] | None) -> TaskStatus:
     """A ``GET /verify/status`` answer read, for ``get_status`` and every
     poll. A ``completed`` status with no ``result`` (absent or ``null``; the

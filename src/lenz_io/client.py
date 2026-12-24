@@ -184,6 +184,7 @@ from ._core import (
     _poll_hint as _poll_hint,
     _poll_timeout as _core_poll_timeout,
     _prepare as _prepare,
+    _read_batch_accepted as _read_batch_accepted,
     _read_status as _read_status,
     _request_settings as _request_settings,
     _resolve as _resolve,
@@ -2952,7 +2953,7 @@ class Lenz:
         headers = _key_header(idempotency_key)
         with _carrying_key(idempotency_key, unreadable=True):
             body = self._request("POST", "/verify/batch", json=payload, headers=headers, options=options)
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     def _poll_timeout(self, remaining: float) -> httpx.Timeout | None:
         """The timeouts of one poll request: each phase (connect, read, write,
@@ -3069,7 +3070,7 @@ class Lenz:
             body = self._request(
                 "POST", f"/verify/{tid}/select", json={"texts": texts}, headers=headers, options=options
             )
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     def _get_status(
         self,

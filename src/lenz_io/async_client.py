@@ -123,6 +123,7 @@ from ._core import (
     _page_step,
     _poll_timeout as _core_poll_timeout,
     _prepare,
+    _read_batch_accepted,
     _read_status,
     _request_settings,
     _results_context,
@@ -3148,7 +3149,7 @@ class AsyncLenz:
         headers = _key_header(idempotency_key)
         with _carrying_key(idempotency_key, unreadable=True):
             body = await self._request("POST", "/verify/batch", json=payload, headers=headers, options=options)
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     def _poll_timeout(self, remaining: float) -> httpx.Timeout | None:
         """The timeouts of one poll request: each phase (connect, read, write,
@@ -3265,7 +3266,7 @@ class AsyncLenz:
             body = await self._request(
                 "POST", f"/verify/{tid}/select", json={"texts": texts}, headers=headers, options=options
             )
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     async def _get_status(
         self,

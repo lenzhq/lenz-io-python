@@ -8,6 +8,7 @@ All notable changes to this SDK are documented here. Format follows
 
 ### Added
 
+- `idempotent_replayed` (`bool`, default `False`) read-only property on response models: `True` when the final `POST` response carried `Idempotent-Replayed: true` (case-insensitive), preserved across polls by `*_and_wait` helpers and `wait(accepted)` (including items from a replayed `BatchAccepted`), and excluded from `model_dump()`.
 - `FactFindingDetail.sources_researched` (`int | None`): total count of candidate sources examined during research on `fact` findings across `/check`, `/review`, and `review.completed` webhooks (`None` when not reported, including on older server responses).
 
 ### Changed
