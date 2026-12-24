@@ -146,6 +146,7 @@ from .models import (
     FindingStatus,
     FindingTriage,
     FindingVerdict,
+    MathFindingDetail,
     MoreClaimLocation,
     Position,
     Progress,
@@ -198,6 +199,7 @@ from .models import (
     VerificationTrace,
     VerificationVerdict,
     VerifierKind,
+    VisualFindingDetail,
 )
 from .webhooks import (
     CertificateTimestamped,
@@ -313,6 +315,7 @@ __all__ = [
     "LenzVerificationNotReadyError",
     "LenzWebhookSignatureError",
     "LenzWebhooks",
+    "MathFindingDetail",
     "MoreClaimLocation",
     "NotGiven",
     "Position",
@@ -377,6 +380,7 @@ __all__ = [
     "VerificationVerdict",
     "VerifierKind",
     "VerifyBatchItem",
+    "VisualFindingDetail",
     "WebhookEvent",
     "__version__",
     "parse_webhook",

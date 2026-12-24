@@ -3085,6 +3085,23 @@ class CitationFindingDetail(_Lax):
     hint: str | None = None
 
 
+class MathFindingDetail(_Lax):
+    """Math-verifier (``verifier == "math"``) reported vs. computed values."""
+
+    reported: str | None = None
+    computed: str | None = None
+    difference: str | None = None
+    kind: str | None = None
+
+
+class VisualFindingDetail(_Lax):
+    """Visual-verifier (``verifier == "visual"``) exhibit vs. prose details."""
+
+    figure_label: str | None = None
+    figure_value: str | None = None
+    prose_claim: str | None = None
+
+
 class Finding(_Lax):
     """Unified finding returned in ``review.findings`` and ``check.findings``.
 
@@ -3124,6 +3141,8 @@ class Finding(_Lax):
     suggestion: Suggestion | None = None
     fact: FactFindingDetail | None = None
     citation: CitationFindingDetail | None = None
+    math: MathFindingDetail | None = None
+    visual: VisualFindingDetail | None = None
     failure: Failure | None = None
 
     @property
@@ -3574,6 +3593,7 @@ __all__ = [
     "FindingStatus",
     "FindingTriage",
     "FindingVerdict",
+    "MathFindingDetail",
     "MoreClaimLocation",
     "Position",
     "Result",
@@ -3635,4 +3655,5 @@ __all__ = [
     "VerificationResult",
     "VerificationTrace",
     "VerifierKind",
+    "VisualFindingDetail",
 ]
