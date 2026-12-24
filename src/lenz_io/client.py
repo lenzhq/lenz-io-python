@@ -1430,7 +1430,8 @@ class Lenz:
         still inspect the cited page itself). Supported on text drafts, URL
         drafts, and :meth:`review_file`.
 
-        ``max_checks`` (0-100, default 30) caps total checks across all
+        ``max_checks`` (optional, ``>= 0``; no upper cap — checks all extracted
+        statements and citations when omitted) caps total checks across all
         verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
         and ``visual`` on :meth:`review_file`), returning ``findings`` and
         listing anything beyond the budget in ``unchecked`` (pass those items
@@ -1896,6 +1897,10 @@ class Lenz:
         ``exclude_sources`` (optional): up to 20 ``http(s)`` URLs, DOIs, or
         bare domains to exclude from fact-check web-search evidence (citations
         still inspect the cited page itself).
+
+        ``max_checks`` (optional, ``>= 0``; no upper cap): caps total checks
+        across all verifiers on the review; checks all extracted statements and
+        citations when omitted.
 
         ``verifiers`` (optional): non-empty subset of ``"fact"``,
         ``"citation"``, ``"math"``, ``"visual"``, and ``"logic"`` to run.

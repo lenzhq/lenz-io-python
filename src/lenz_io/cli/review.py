@@ -88,16 +88,14 @@ def review(
         "--max-checks",
         metavar="N",
         min=0,
-        max=100,
-        help="Check at most N items across all verifiers (0-100, default 30).",
+        help="Check at most N items across all verifiers (>= 0; checks all when omitted).",
     ),
     max_assessments: int = typer.Option(
         None,
         "--max-assessments",
         metavar="N",
         min=0,
-        max=100,
-        help="Assess at most N claims (0-100, default 30; 0 = no claim, e.g. with --max-citations).",
+        help="Assess at most N claims (>= 0; 0 = no claim, e.g. with --max-citations).",
     ),
     max_verifications: int = typer.Option(
         None,

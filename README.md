@@ -60,7 +60,7 @@ LLM answer, or [the command-line tool](#command-line-tool).
 
 One call runs the full workflow on a draft: it extracts factual statements and
 citations, runs all five verifiers (`fact`, `citation`, `math`, `visual`,
-`logic`) up to `max_checks` (default `30`), and returns unified
+`logic`) up to `max_checks` (omit it to check everything), and returns unified
 `review.findings` with suggested rewrites and character-offset edits, plus
 `review.unchecked` for any extracted statements or citations past the budget.
 
@@ -96,14 +96,14 @@ if fact_overflow:
     )
 ```
 
-**Controlling check volume.** Set `max_checks` (`0–100`, default `30`) to cap
+**Controlling check volume.** Set `max_checks` (`>= 0`; omit it to check everything) to cap
 total checks across all verifiers, and `suggest_edits=True` to compute
 `suggestion.rewrite` and `suggestion.edits`:
 
 ```python
 client.review_and_wait(
     text=draft,
-    max_checks=50,  # total checks across all verifiers (0-100, default 30)
+    max_checks=50,  # cap on total checks across all verifiers (>= 0; omit to check everything)
     suggest_edits=True,  # compute suggestion.rewrite and suggestion.edits
     supplied_sources=[{"title": "Internal brief", "text": "..."}],  # optional reference docs
 )

@@ -1558,9 +1558,9 @@ def _select_texts(claims: list[str] | None, texts: list[str] | None) -> list[str
 def _validate_max_checks(max_checks: int | None) -> int | None:
     if max_checks is None:
         return None
-    if isinstance(max_checks, bool) or not isinstance(max_checks, int) or not 0 <= max_checks <= 100:
+    if isinstance(max_checks, bool) or not isinstance(max_checks, int) or max_checks < 0:
         raise LenzUsageError(
-            f"max_checks must be an integer between 0 and 100 (got {max_checks!r}).",
+            f"max_checks must be an integer >= 0 (got {max_checks!r}).",
             code="invalid_argument",
             param="max_checks",
         )
