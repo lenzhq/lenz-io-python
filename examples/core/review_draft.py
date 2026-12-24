@@ -6,7 +6,7 @@ Run:
 
 One call extracts statements and citations from the draft, runs the verifiers
 (``fact``, ``citation``, ``math``, ``visual``, ``logic``) up to ``max_checks``
-(default 30), and returns ``review.findings`` with suggested rewrites and
+(omit it to check everything), and returns ``review.findings`` with suggested rewrites and
 character-offset edits, plus ``review.unchecked`` for anything past the budget.
 
 Pricing: 1 check per surfaced ``fact`` or checked ``citation`` finding, and 1
