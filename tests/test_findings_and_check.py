@@ -431,7 +431,7 @@ def test_extract_statements_only_payload_synthesizes_claims() -> None:
     assert out.claim == "Only statements key present."
 
 
-@pytest.mark.parametrize("value", [0, 45, 100])
+@pytest.mark.parametrize("value", [0, 45, 100, 200])
 def test_review_sends_max_checks_and_boundary_values(any_client, value: int) -> None:
     with respx.mock(base_url="https://lenz.io/api/v1") as mock:
         route = mock.post("/review").respond(202, json={"review_id": "rev_1", "status": "queued"})
@@ -445,7 +445,7 @@ def test_review_sends_max_checks_and_boundary_values(any_client, value: int) -> 
     assert "suggest_edits" not in sent["escalate"]
 
 
-@pytest.mark.parametrize("value", [0, 75, 100])
+@pytest.mark.parametrize("value", [0, 75, 100, 200])
 def test_review_file_sends_max_checks_form_field(any_client, value: int) -> None:
     with respx.mock(base_url="https://lenz.io/api/v1") as mock:
         route = mock.post("/review/file").respond(202, json={"review_id": "rev_file_1", "status": "queued"})
@@ -487,12 +487,12 @@ def test_review_and_wait_and_review_file_and_wait_forward_max_checks(any_client)
             assert res.review_id == "rev_wait_1"
             assert json.loads(post_review.calls.last.request.content)["max_checks"] == 0
 
-            res_file = client.review_file_and_wait(b"%PDF-1.4 fake", filename="draft.pdf", max_checks=100)
+            res_file = client.review_file_and_wait(b"%PDF-1.4 fake", filename="draft.pdf", max_checks=200)
             assert res_file.review_id == "rev_wait_1"
-            assert b'name="max_checks"\r\n\r\n100' in post_file.calls.last.request.content
+            assert b'name="max_checks"\r\n\r\n200' in post_file.calls.last.request.content
 
 
-@pytest.mark.parametrize("bad_value", [-1, 101, True])
+@pytest.mark.parametrize("bad_value", [-1, True])
 def test_review_max_checks_validation(any_client, bad_value: object) -> None:
     with any_client.make(api_key="lenz_" + "a" * 32) as client:
         with pytest.raises(LenzUsageError) as exc_info:
