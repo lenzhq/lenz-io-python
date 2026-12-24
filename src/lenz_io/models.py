@@ -82,18 +82,31 @@ class _Body(dict[str, Any]):
         return (dict, (dict(self),))
 
 
+def _is_idempotent_replayed(headers: ResponseHeaders) -> bool:
+    """True when the response carries ``Idempotent-Replayed: true`` (case-insensitive)."""
+    value = headers.get("Idempotent-Replayed")
+    return isinstance(value, str) and value.strip().lower() == "true"
+
+
 class _Meta:
     """The answer a read came from: its HTTP status and headers. ``top`` says
     whether the model holding it is the result a call returned (its
     ``http_status`` / ``headers`` read these) or a model nested in one, which
     keeps them only to build an error about its own part of the body."""
 
-    __slots__ = ("_nested", "headers", "http_status", "top")
+    __slots__ = ("_nested", "headers", "http_status", "replayed", "top")
 
-    def __init__(self, http_status: int, headers: ResponseHeaders, top: bool = True) -> None:
+    def __init__(
+        self,
+        http_status: int,
+        headers: ResponseHeaders,
+        top: bool = True,
+        replayed: bool | None = None,
+    ) -> None:
         self.http_status = http_status
         self.headers = headers
         self.top = top
+        self.replayed = _is_idempotent_replayed(headers) if (replayed is None and top) else bool(replayed)
         self._nested: _Meta | None = None
 
     def nested(self) -> _Meta:
@@ -101,11 +114,14 @@ class _Meta:
         if not self.top:
             return self
         if self._nested is None:
-            self._nested = _Meta(self.http_status, self.headers, top=False)
+            self._nested = _Meta(self.http_status, self.headers, top=False, replayed=False)
         return self._nested
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return (_Meta, (self.http_status, self.headers, self.top))
+        default = _is_idempotent_replayed(self.headers) if self.top else False
+        if self.replayed == default:
+            return (_Meta, (self.http_status, self.headers, self.top))
+        return (_Meta, (self.http_status, self.headers, self.top, self.replayed))
 
 
 class _Received:
@@ -156,6 +172,20 @@ def _meta_of(model: Any) -> _Meta | None:
     """The answer ``model`` was read from (``None`` if none)."""
     stored = getattr(model, "_raw", None)
     return stored.meta if isinstance(stored, _Received) else None
+
+
+def _mark_replayed(model: Any) -> None:
+    """Mark ``model`` as originating from an idempotent replay (e.g., when a
+    ``*_and_wait`` helper's initial POST carried ``Idempotent-Replayed: true``
+    and the final result came from subsequent GET polls)."""
+    if not isinstance(model, _Lax):
+        return
+    meta = _meta_of(model)
+    if meta is not None:
+        new_meta = _Meta(meta.http_status, meta.headers, top=meta.top, replayed=True)
+    else:
+        new_meta = _Meta(0, ResponseHeaders(), top=False, replayed=True)
+    _set_raw(model, _body_of(model), new_meta)
 
 
 def _unreadable_in(model: Any, exc: ValidationError, prefix: tuple[int | str, ...] = ()) -> LenzInvalidResponseError:
@@ -374,6 +404,23 @@ class _Lax(BaseModel):
         is. Not part of ``model_dump()``. Since 3.2."""
         meta = _meta_of(self)
         return meta.headers if meta is not None and meta.top else None
+
+    @property
+    def idempotent_replayed(self) -> bool:
+        """True when the final POST response carried ``Idempotent-Replayed: true``
+        (case-insensitive), indicating the server returned a stored idempotent
+        replay without starting new work.
+
+        This includes SDK retries after a dropped connection or timeout where
+        the retry receives the stored replay of the first attempt's response.
+        Defaults to ``False`` when the header is absent or not ``true`` (for
+        example on a fresh request, or on a 409-settled receipt where
+        ``settled_by_conflict`` is ``True``), on unrelated nested models, and on
+        models constructed directly. Preserved across polls by ``*_and_wait``
+        helpers and ``wait(accepted)`` (including items from a replayed
+        ``BatchAccepted``). Not part of ``model_dump()``."""
+        meta = _meta_of(self)
+        return meta.replayed if meta is not None else False
 
     @property
     def raw(self) -> dict[str, Any] | None:

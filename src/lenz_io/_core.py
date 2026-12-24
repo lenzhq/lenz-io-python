@@ -84,6 +84,7 @@ from .models import (
     VerificationList,
     _Body,
     _legacy_view,
+    _mark_replayed,
     _Meta,
     _no_result,
     _set_raw,
@@ -2546,6 +2547,17 @@ def _poll_timeout(
 # ── results of the wait helpers ──
 
 
+def _read_batch_accepted(body: Any, context: dict[str, Any] | None) -> BatchAccepted:
+    """Parse a ``BatchAccepted`` receipt (``verify_batch`` / ``select``),
+    propagating ``idempotent_replayed`` onto each accepted item so
+    ``wait(batch.items[i])`` preserves replay provenance."""
+    accepted = BatchAccepted.model_validate(body, context=context)
+    if accepted.idempotent_replayed:
+        for item in accepted.items:
+            _mark_replayed(item)
+    return accepted
+
+
 def _read_status(body: Any, context: dict[str, Any] | None) -> TaskStatus:
     """A ``GET /verify/status`` answer read, for ``get_status`` and every
     poll. A ``completed`` status with no ``result`` (absent or ``null``; the
@@ -2718,6 +2730,13 @@ def _batch_results(
                     task_id=it.task_id, claim_text=it.claim_text or it.claim, status="failed", status_detail=status
                 )
             )
+    if accepted.idempotent_replayed:
+        for res in results:
+            _mark_replayed(res)
+            if res.verification is not None:
+                _mark_replayed(res.verification)
+            if res.status_detail is not None:
+                _mark_replayed(res.status_detail)
     return results
 
 

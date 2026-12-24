@@ -1382,7 +1382,19 @@ res = client.check(
     verifier="fact",
     idempotency_key="doc-42-stmt-1",
 )
+print(res.idempotent_replayed)  # True when the final POST was a stored replay
 ```
+
+**Detecting replays: `.idempotent_replayed`**. `True` when the final `POST`
+response carried `Idempotent-Replayed: true` (a stored idempotent replay
+returned without starting new work — including when an SDK retry after a
+dropped connection or timeout receives the stored replay of the first
+attempt's response), and `False` otherwise (including on a 409-settled receipt
+where `settled_by_conflict` is `True`). Preserved onto the final polled result
+by `*_and_wait` helpers (`review_and_wait`, `review_file_and_wait`,
+`check_and_wait`, `citecheck_and_wait`, `verify_and_wait`,
+`verify_batch_and_wait`) and `wait(accepted)` (including items from a replayed
+`verify_batch()` / `select()` receipt). Not part of `model_dump()`.
 
 A retry that arrives while the first call with that key is still running is
 answered 409 `idempotency_conflict`. The SDK sends the same key and body

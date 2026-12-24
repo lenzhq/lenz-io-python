@@ -123,6 +123,7 @@ from ._core import (
     _page_step,
     _poll_timeout as _core_poll_timeout,
     _prepare,
+    _read_batch_accepted,
     _read_status,
     _request_settings,
     _results_context,
@@ -190,6 +191,7 @@ from .models import (
     VerificationListItem,
     VerificationResult,
     VerifierKind,
+    _mark_replayed,
 )
 
 logger = logging.getLogger("lenz_io")
@@ -1223,13 +1225,16 @@ class AsyncLenz:
             # called the way 2.21 called it.
             # ``cancel_on_abort`` too, only when asked for.
             abort: dict[str, Any] = {"cancel_on_abort": True} if cancel_on_abort else {}
-            return await self.wait(
+            result = await self.wait(
                 accepted,
                 timeout=timeout,
                 on_progress=on_progress,
                 **_given(_CallOptions(headers=options.headers)),
                 **abort,
             )
+            if accepted.idempotent_replayed:
+                _mark_replayed(result)
+            return result
 
     async def wait(
         self,
@@ -1291,7 +1296,10 @@ class AsyncLenz:
             [task_id], timeout, on_progress, options=options, cancel_on_abort=cancel_on_abort
         )
         status = _wait_result(task_id, timeout, terminal, timed_out, stopped)
-        return self._verification_from_terminal(status, task_id)
+        result = self._verification_from_terminal(status, task_id)
+        if isinstance(task, TaskAccepted) and task.idempotent_replayed:
+            _mark_replayed(result)
+        return result
 
     async def verify_batch_and_wait(
         self,
@@ -1851,6 +1859,7 @@ class AsyncLenz:
                 on_update=on_update,
                 extra_headers=dict(options.headers),
                 cancel_on_abort=cancel_on_abort,
+                replayed=started.idempotent_replayed,
             )
 
     async def wait_for_review(
@@ -2050,6 +2059,7 @@ class AsyncLenz:
                 on_update=on_update,
                 extra_headers=dict(options.headers),
                 cancel_on_abort=cancel_on_abort,
+                replayed=started.idempotent_replayed,
             )
 
     async def export_review(
@@ -2302,6 +2312,7 @@ class AsyncLenz:
                 on_update=on_update,
                 extra_headers=dict(options.headers),
                 cancel_on_abort=cancel_on_abort,
+                replayed=started.idempotent_replayed,
             )
 
     # ── /check: unified statement verifier ──
@@ -2714,6 +2725,7 @@ class AsyncLenz:
                 on_update=on_update,
                 extra_headers=dict(options.headers),
                 cancel_on_abort=cancel_on_abort,
+                replayed=started.idempotent_replayed,
             )
 
     async def _wait_check(
@@ -2724,6 +2736,7 @@ class AsyncLenz:
         on_update: Callable[[Check], Awaitable[object] | None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
         cancel_on_abort: bool = False,
+        replayed: bool = False,
     ) -> Check:
         """The poll loop behind ``check_and_wait``."""
         path, parse, timed_out = _check_job(check_id, timeout, self._results)
@@ -2736,6 +2749,7 @@ class AsyncLenz:
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "check_and_wait()"),
             abort=("check", check_id) if cancel_on_abort else None,
+            replayed=replayed,
         )
 
     async def _wait_citecheck(
@@ -2746,6 +2760,7 @@ class AsyncLenz:
         on_update: Callable[[Citecheck], Awaitable[object] | None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
         cancel_on_abort: bool = False,
+        replayed: bool = False,
     ) -> Citecheck:
         """The poll loop behind ``citecheck_and_wait`` (and ``lenz citecheck --resume``)."""
         path, parse, timed_out = _citecheck_job(citecheck_id, timeout, self._results)
@@ -2758,6 +2773,7 @@ class AsyncLenz:
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "citecheck_and_wait()"),
             abort=("citecheck", citecheck_id) if cancel_on_abort else None,
+            replayed=replayed,
         )
 
     async def _wait_review(
@@ -2768,6 +2784,7 @@ class AsyncLenz:
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
         cancel_on_abort: bool = False,
+        replayed: bool = False,
     ) -> ReviewFull:
         """The poll loop behind ``review_and_wait`` (and ``lenz review --resume``)."""
         path, parse, timed_out = _review_job(review_id, timeout, self._results)
@@ -2780,6 +2797,7 @@ class AsyncLenz:
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "review_and_wait()"),
             abort=("review", review_id) if cancel_on_abort else None,
+            replayed=replayed,
         )
 
     async def _wait_job(
@@ -2793,6 +2811,7 @@ class AsyncLenz:
         timed_out: Callable[[_Job | None], Exception],
         options: _CallOptions = _NO_OPTIONS,
         abort: tuple[Literal["review", "citecheck", "check"], str] | None = None,
+        replayed: bool = False,
     ) -> _Job:
         """The poll loop behind every ``*_and_wait`` of an async job (a review,
         a citation check).
@@ -2805,7 +2824,7 @@ class AsyncLenz:
         this job's body (a failed poll).
         """
         try:
-            return await self._poll_job(path, timeout, on_update, parse, failed, timed_out, options)
+            return await self._poll_job(path, timeout, on_update, parse, failed, timed_out, options, replayed=replayed)
         except asyncio.CancelledError:
             if abort is not None:
                 await self._abort(abort[0], [abort[1]])
@@ -2820,6 +2839,8 @@ class AsyncLenz:
         failed: Callable[[_Job], Exception],
         timed_out: Callable[[_Job | None], Exception],
         options: _CallOptions,
+        *,
+        replayed: bool = False,
     ) -> _Job:
         poll = JobPoll(path, timeout, _monotonic(), parse=parse, failed=failed, timed_out=timed_out)
         while True:
@@ -2838,6 +2859,8 @@ class AsyncLenz:
                     raise
                 job = None
             if job is not None:
+                if replayed:
+                    _mark_replayed(job)
                 if poll.changed(job) and on_update is not None:
                     try:
                         await _invoke(on_update, job.model_copy(deep=True))
@@ -3126,7 +3149,7 @@ class AsyncLenz:
         headers = _key_header(idempotency_key)
         with _carrying_key(idempotency_key, unreadable=True):
             body = await self._request("POST", "/verify/batch", json=payload, headers=headers, options=options)
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     def _poll_timeout(self, remaining: float) -> httpx.Timeout | None:
         """The timeouts of one poll request: each phase (connect, read, write,
@@ -3243,7 +3266,7 @@ class AsyncLenz:
             body = await self._request(
                 "POST", f"/verify/{tid}/select", json={"texts": texts}, headers=headers, options=options
             )
-            return BatchAccepted.model_validate(body, context=self._results)
+            return _read_batch_accepted(body, self._results)
 
     async def _get_status(
         self,
