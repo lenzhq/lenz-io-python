@@ -84,6 +84,7 @@ from .models import (
     VerificationList,
     _Body,
     _legacy_view,
+    _mark_replayed,
     _Meta,
     _no_result,
     _set_raw,
@@ -2718,6 +2719,13 @@ def _batch_results(
                     task_id=it.task_id, claim_text=it.claim_text or it.claim, status="failed", status_detail=status
                 )
             )
+    if accepted.idempotent_replayed:
+        for res in results:
+            _mark_replayed(res)
+            if res.verification is not None:
+                _mark_replayed(res.verification)
+            if res.status_detail is not None:
+                _mark_replayed(res.status_detail)
     return results
 
 

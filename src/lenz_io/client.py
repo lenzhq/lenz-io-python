@@ -290,6 +290,7 @@ from .models import (
     VerificationListItem as VerificationListItem,
     VerificationResult as VerificationResult,
     VerifierKind as VerifierKind,
+    _mark_replayed,
 )
 
 logger = logging.getLogger("lenz_io")
@@ -1270,9 +1271,12 @@ class Lenz:
             # Only the headers reach the polls, and only when there are some, so
             # a subclass overriding ``wait`` with the 2.21 signature is still
             # called the way 2.21 called it.
-            return self.wait(
+            result = self.wait(
                 accepted, timeout=timeout, on_progress=on_progress, **_given(_CallOptions(headers=options.headers))
             )
+            if accepted.idempotent_replayed:
+                _mark_replayed(result)
+            return result
 
     def wait(
         self,
@@ -1313,7 +1317,10 @@ class Lenz:
         task_id = _wait_task_id(task)
         terminal, timed_out, stopped = self._poll_to_terminal([task_id], timeout, on_progress, options=options)
         status = _wait_result(task_id, timeout, terminal, timed_out, stopped)
-        return self._verification_from_terminal(status, task_id)
+        result = self._verification_from_terminal(status, task_id)
+        if isinstance(task, TaskAccepted) and task.idempotent_replayed:
+            _mark_replayed(result)
+        return result
 
     def verify_batch_and_wait(
         self,
@@ -1833,7 +1840,11 @@ class Lenz:
             )
             logger.info("Submitted review: %s", started.review_id)
             return self._wait_review(
-                started.review_id, timeout=timeout, on_update=on_update, extra_headers=dict(options.headers)
+                started.review_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                replayed=started.idempotent_replayed,
             )
 
     def wait_for_review(
@@ -2029,6 +2040,7 @@ class Lenz:
                 timeout=timeout,
                 on_update=on_update,
                 extra_headers=dict(options.headers),
+                replayed=started.idempotent_replayed,
             )
 
     def export_review(
@@ -2260,7 +2272,11 @@ class Lenz:
             )
             logger.info("Submitted citation check: %s", started.citecheck_id)
             return self._wait_citecheck(
-                started.citecheck_id, timeout=timeout, on_update=on_update, extra_headers=dict(options.headers)
+                started.citecheck_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                replayed=started.idempotent_replayed,
             )
 
     # ── /check: unified statement verifier ──
@@ -2650,7 +2666,11 @@ class Lenz:
                 raise _check_failed(started)
             logger.info("Submitted check: %s", started.check_id)
             return self._wait_check(
-                started.check_id, timeout=timeout, on_update=on_update, extra_headers=dict(options.headers)
+                started.check_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                replayed=started.idempotent_replayed,
             )
 
     def _wait_check(
@@ -2660,6 +2680,7 @@ class Lenz:
         timeout: float,
         on_update: Callable[[Check], None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
+        replayed: bool = False,
     ) -> Check:
         """The poll loop behind ``check_and_wait``."""
         path, parse, timed_out = _check_job(check_id, timeout, self._results)
@@ -2671,6 +2692,7 @@ class Lenz:
             failed=_check_failed,
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "check_and_wait()"),
+            replayed=replayed,
         )
 
     def _wait_citecheck(
@@ -2680,6 +2702,7 @@ class Lenz:
         timeout: float,
         on_update: Callable[[Citecheck], None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
+        replayed: bool = False,
     ) -> Citecheck:
         """The poll loop behind ``citecheck_and_wait`` (and ``lenz citecheck --resume``)."""
         path, parse, timed_out = _citecheck_job(citecheck_id, timeout, self._results)
@@ -2691,6 +2714,7 @@ class Lenz:
             failed=_citecheck_failed,
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "citecheck_and_wait()"),
+            replayed=replayed,
         )
 
     def _wait_review(
@@ -2700,6 +2724,7 @@ class Lenz:
         timeout: float,
         on_update: Callable[[ReviewFull], None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
+        replayed: bool = False,
     ) -> ReviewFull:
         """The poll loop behind ``review_and_wait`` (and ``lenz review --resume``)."""
         path, parse, timed_out = _review_job(review_id, timeout, self._results)
@@ -2711,6 +2736,7 @@ class Lenz:
             failed=_review_failed,
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "review_and_wait()"),
+            replayed=replayed,
         )
 
     def _wait_job(
@@ -2723,6 +2749,7 @@ class Lenz:
         failed: Callable[[_Job], Exception],
         timed_out: Callable[[_Job | None], Exception],
         options: _CallOptions = _NO_OPTIONS,
+        replayed: bool = False,
     ) -> _Job:
         """The poll loop behind every ``*_and_wait`` of an async job (a review,
         a citation check).
@@ -2749,6 +2776,8 @@ class Lenz:
                     raise
                 job = None
             if job is not None:
+                if replayed:
+                    _mark_replayed(job)
                 if poll.changed(job) and on_update is not None:
                     try:
                         on_update(job.model_copy(deep=True))
