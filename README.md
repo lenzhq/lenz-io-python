@@ -4,7 +4,7 @@ Official Python SDK for the [Lenz Accuracy Verification API](https://lenz.io/dev
 
 **Unified verification across documents and structured statements:**
 
-- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements and citations, run all six verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`) up to `max_checks`, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`, plus `unchecked[]` for anything past the budget. `continue_review` picks up those unchecked items later, without resubmitting the document.
+- `review` — review a whole draft, public URL, or uploaded file in one call: extract statements and citations, run all six verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`) up to `max_checks`, and return `findings[]` with `suggestion.rewrite` and `suggestion.edits`, plus `unchecked[]` for anything past the budget.
 - `extract` — pull factual statements out of any text, URL, or file in one synchronous call (`extracted.statements`), optionally narrowed with a `focus` or located with `locate=True`. 1 check per uncached call returning at least one statement (0 when none are found or cached; 1,000 calls/account/day cap).
 - `check` — run the `fact` or `citation` verifier on 1 to 20 structured items and get back `findings[]`.
 
@@ -85,10 +85,6 @@ for f in review.findings:
             print(" ", f.rationale)
         if f.suggestion and f.suggestion.rewrite:
             print("  Suggested rewrite:", f.suggestion.rewrite)
-
-# Past max_checks: check what is left; new results join review.findings
-if review.unchecked or review.pending_verifiers:
-    review = client.continue_review_and_wait(review.review_id)
 ```
 
 **Controlling check volume.** Set `max_checks` (`>= 1`; omit it to check everything) to cap
@@ -149,48 +145,15 @@ exported from `lenz_io`):
 
 <a id="continue-a-review"></a>
 **Continuing a review.** `continue_review_and_wait` checks what a finished
-review left open, using the document you already submitted. With no options it
-runs every eligible item. Narrow it with `item_ids` or `verifiers` (one or the
-other, not both), and cap it with `max_checks` (`>= 1`):
+review left open, without resubmitting the document. With no options it runs
+every eligible item; narrow it with `item_ids` or `verifiers` (one or the other,
+not both), and cap it with `max_checks`. To submit without waiting, call
+`continue_review`, which returns `ReviewContinueAccepted` when a run is queued
+(HTTP `202`) or `ReviewFull` when nothing eligible remains (HTTP `200`, 0 checks).
 
 ```python
-# Everything that is left, up to 20 checks:
-review = client.continue_review_and_wait(review.review_id, max_checks=20)
-
-# Only some verifiers:
-review = client.continue_review_and_wait(review.review_id, verifiers=["fact", "citation"])
-
-# Only the items you pick:
-picked = [u.item_id for u in (review.unchecked or []) if u.item_id and "Fines" in u.statement]
-if picked:
-    review = client.continue_review_and_wait(review.review_id, item_ids=picked)
+review = client.continue_review_and_wait(review.review_id)
 ```
-
-Every `Finding` and `UncheckedItem` carries an opaque `item_id` (`itm_...`), for
-all six verifiers. The helper returns the updated `ReviewFull`. It raises
-`ReviewFailed` when the continuation ends `failed` or `cancelled`, and
-`ReviewTimeout` after `timeout` seconds (600 by default).
-
-To submit without waiting, call `continue_review`. It returns one of two types:
-
-```python
-from lenz_io import ReviewContinueAccepted
-
-res = client.continue_review(review.review_id)
-if isinstance(res, ReviewContinueAccepted):  # HTTP 202: a run is queued
-    run_id = res.continuation.run_id
-    review = client.get_review(res.review_id, run_id=run_id)
-    if review.continuation:
-        progress = review.continuation.progress
-        print(review.continuation.status, progress.completed, "of", progress.total)
-else:  # HTTP 200: nothing eligible remained, 0 checks
-    review = res
-```
-
-`review.continuation` (`ReviewContinuation`) holds the run's `run_id`, `status`,
-`progress` (`total`, `completed`, `failed`, `remaining`), `credits`, and
-`failure`. It shows the active or most recent run unless you pass `run_id` to
-`get_review`.
 
 **Suggested edits.** `suggest_edits=True` populates `finding.suggestion`
 (`Suggestion`: `rewrite` for the standalone corrected statement, and `edits` for
