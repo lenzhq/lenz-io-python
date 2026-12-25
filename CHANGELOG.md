@@ -6,6 +6,8 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+## [4.7.0] - 2026-12-25
+
 ### Added
 
 - `continue_review` and `continue_review_and_wait` (on `Lenz` and `AsyncLenz`): check what a finished review left open, without resubmitting the document (`POST /api/v1/reviews/{review_id}/continue`). Pass `item_ids` or `verifiers` (not both) to narrow the run and `max_checks` (`>= 1`) to cap it. `continue_review` returns `ReviewContinueAccepted` (HTTP `202`) when a run is queued, or `ReviewFull` (HTTP `200`, 0 checks) when nothing eligible remains; `continue_review_and_wait` handles both. On `AsyncLenz`, `continue_review_and_wait` also takes `cancel_on_abort=True`.
