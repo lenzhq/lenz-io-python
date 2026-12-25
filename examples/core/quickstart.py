@@ -9,8 +9,7 @@ Two integration paths, sharing the same ``findings[]`` output shape:
 1. ``review_and_wait`` reviews a whole draft across all six verifiers
    (``fact``, ``citation``, ``math``, ``visual``, ``logic``, ``reference``)
    under a single ``max_checks`` budget and returns ``findings[]`` with
-   suggested edits. ``continue_review_and_wait`` checks anything left past the
-   budget (see ``review_draft.py``).
+   suggested edits.
 2. ``extract`` + ``check_and_wait`` exposes the composable parts so a custom
    pipeline can extract factual statements first, then run the ``fact`` or
    ``citation`` verifier on the ones it chooses.
