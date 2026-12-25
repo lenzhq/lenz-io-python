@@ -43,6 +43,7 @@ from .models import (
     Check,
     Citecheck,
     FailureBlock,
+    ReviewContinuation,
     ReviewFull,
     TaskStatus,
     _fill_modified_at,
@@ -407,6 +408,37 @@ class ReviewEvent(WebhookEvent):
     review: ReviewFull | None = None
 
 
+REVIEW_CONTINUATION_EVENTS: tuple[str, ...] = (
+    "review.continuation.completed",
+    "review.continuation.failed",
+    "review.continuation.cancelled",
+)
+
+
+@dataclass
+class ReviewContinuationWebhookPayload(WebhookEvent):
+    """``event=review.continuation.completed``, ``review.continuation.failed``
+    or ``review.continuation.cancelled`` — a continuation of a review ended.
+
+    ``status`` is ``completed``, ``failed`` or ``cancelled``, and describes the
+    continuation rather than the review. ``run_id`` identifies the run,
+    ``continuation`` carries its progress, credits and any failure, and
+    ``review`` is the full review with the new results in ``findings``.
+
+    Deduplicate on ``event_id``: it is the same on every delivery attempt of
+    one event.
+    """
+
+    event_id: str = ""
+    review_id: str = ""
+    run_id: str = ""
+    continuation: ReviewContinuation | None = None
+    review: ReviewFull | None = None
+
+
+ReviewContinuationEvent = ReviewContinuationWebhookPayload
+
+
 @dataclass
 class CitecheckEvent(WebhookEvent):
     """``event=citecheck.completed``, ``citecheck.failed`` or
@@ -627,6 +659,34 @@ def _build_event(raw: dict[str, Any]) -> WebhookEvent:
             review_id=str(payload.get("review_id") or ""),
             review=review,
         )
+    if event in REVIEW_CONTINUATION_EVENTS:
+        body = payload.get("review")
+        try:
+            review = ReviewFull.model_validate(body) if isinstance(body, dict) else None
+        except ValueError:
+            review = None
+        cont_body = payload.get("continuation")
+        try:
+            continuation = ReviewContinuation.model_validate(cont_body) if isinstance(cont_body, dict) else None
+        except ValueError:
+            continuation = None
+        resolved_review_id = str(payload.get("review_id") or (review.review_id if review is not None else "") or "")
+        resolved_run_id = str(payload.get("run_id") or (continuation.run_id if continuation is not None else "") or "")
+        return ReviewContinuationWebhookPayload(
+            event=event,
+            task_id=task_id if "task_id" in raw else (resolved_run_id or resolved_review_id),
+            attempt=attempt,
+            delivered_at=delivered_at,
+            verification_id=verification_id,
+            batch_id=batch_id,
+            status=status,
+            raw=raw,
+            event_id=str(payload.get("event_id") or ""),
+            review_id=resolved_review_id,
+            run_id=resolved_run_id,
+            continuation=continuation,
+            review=review,
+        )
     if event in ("citecheck.completed", "citecheck.failed", "citecheck.cancelled"):
         body = payload.get("citecheck")
         try:
@@ -690,8 +750,10 @@ def parse_webhook(body: bytes | str | dict[str, Any]) -> WebhookEvent:
     use :meth:`LenzWebhooks.parse`, which checks the signature and the replay
     window first.
 
-    Returns a :class:`ReviewEvent` for ``review.*`` (``completed``, ``failed``,
-    ``cancelled``), a :class:`CitecheckEvent` for ``citecheck.*``, the matching verification
+    Returns a :class:`ReviewEvent` for ``review.completed``, ``review.failed``
+    and ``review.cancelled``, a :class:`ReviewContinuationWebhookPayload` for
+    ``review.continuation.*`` (``completed``, ``failed``, ``cancelled``), a
+    :class:`CitecheckEvent` for ``citecheck.*``, the matching verification
     or certificate event otherwise, and a plain :class:`WebhookEvent` for an
     event type this release does not know. Branch with ``isinstance`` and
     ignore events you do not handle.
@@ -819,6 +881,7 @@ class LenzWebhooks:
 
 
 __all__ = [
+    "REVIEW_CONTINUATION_EVENTS",
     "SIGNATURE_HEADER",
     "CertificateTimestamped",
     "CertificateWithdrawn",
@@ -826,6 +889,8 @@ __all__ = [
     "CheckWebhookPayload",
     "CitecheckEvent",
     "LenzWebhooks",
+    "ReviewContinuationEvent",
+    "ReviewContinuationWebhookPayload",
     "ReviewEvent",
     "VerificationCancelled",
     "VerificationCompleted",

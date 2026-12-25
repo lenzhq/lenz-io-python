@@ -1,15 +1,17 @@
-"""Run targeted verifiers with ``check_and_wait`` — fact, citation, and review overflow.
+"""Check statements and citations directly with ``check_and_wait``.
 
 Run:
     export LENZ_API_KEY=lenz_...
     python examples/core/check_statements.py
 
-``check_and_wait`` runs one verifier (``fact``, ``citation``, ``math``, or
-``logic``) on 1 to 20 items and returns unified ``findings[]``. Fact checks are
-adaptive (1 check per statement; deeper four-stage investigations cost 0 extra
-checks). Pass ``context`` for entity or scope disambiguation, ``exclude_sources``
-to skip your own domain, or ``review_id`` to check ``review.unchecked`` items in
-the context of an existing review.
+``check_and_wait`` runs one verifier (``fact`` or ``citation``) on 1 to 20 items
+and returns unified ``findings[]``. Fact checks are adaptive (1 check per
+statement; deeper four-stage investigations cost 0 extra checks). Pass
+``context`` for entity or scope disambiguation, or ``exclude_sources`` to skip
+your own domain.
+
+To check a whole document, or the items a review left unchecked, see
+``review_draft.py``.
 """
 
 from __future__ import annotations
@@ -60,24 +62,6 @@ def main() -> None:
     )
     for f in citations.findings:
         print(f"[{f.verifier}] {f.verdict} (triage={f.triage}): {f.statement}")
-    print()
-
-    # 3. Follow up on overflow items past a review's max_checks budget.
-    review = client.review_and_wait(
-        text=(
-            "Voyager 1 launched on 5 September 1977. Voyager 2 launched sixteen "
-            "days earlier, on 20 August 1977. Voyager 1 crossed the heliopause in 2012."
-        ),
-        max_checks=1,
-    )
-    fact_overflow = [u for u in (review.unchecked or []) if u.verifier == "fact"]
-    if fact_overflow:
-        follow_up = client.check_and_wait(
-            items=fact_overflow[:20],
-            verifier="fact",
-            review_id=review.review_id,
-        )
-        print(f"Checked {len(follow_up.findings)} overflow item(s) on review {review.review_id}.")
 
 
 if __name__ == "__main__":

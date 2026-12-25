@@ -729,11 +729,13 @@ Depth = Literal["standard", "low"]
 class CheckItemInput(TypedDict, total=False):
     """One statement item for ``check()`` / ``check_and_wait()``.
 
-    Pass ``statement`` (1 to 2,000 characters), optionally with ``review_index``
-    (0-based index in a parent review when ``review_id`` is set), ``context``,
+    Pass ``statement`` (1 to 2,000 characters), optionally with ``context``,
     ``positions``, or citation target fields (``url``, ``doi``, ``cite``,
     ``quotes``, ``cited_title``, ``cited_authors``, ``cited_year``,
     ``cited_journal``, ``source_text``, ``published_date``).
+
+    ``review_index`` (0-based index in a parent review when ``review_id`` is
+    set) is **deprecated**: pass ``item_ids`` to ``continue_review()`` instead.
     """
 
     statement: str
@@ -2965,10 +2967,16 @@ class ReviewCitationFailure(_Lax):
 
 
 class UncheckedItem(_Lax):
-    """An unchecked overflow statement, citation, or figure from ``review.unchecked``."""
+    """An unchecked overflow statement, citation, or figure from ``review.unchecked``.
 
+    ``item_id`` is an opaque identifier (``itm_...``): pass it in ``item_ids``
+    to ``continue_review()`` to check this item. ``index`` is **deprecated** in
+    favour of ``item_id``.
+    """
+
+    item_id: str | None = None
     verifier: str = "fact"
-    index: int = 0
+    index: int | None = Field(default=None, json_schema_extra={"deprecated": True})
     statement: str = ""
     citation: str | None = None
     positions: list[Position] = Field(default_factory=list)
@@ -3106,27 +3114,25 @@ class Finding(_Lax):
     """Unified finding returned in ``review.findings`` and ``check.findings``.
 
     ``index`` is the 0-based position in the returned ``findings`` list.
-    ``review_index`` is the 0-based index within the parent review for this
-    verifier — statement index for ``fact``, ``math``, and ``logic``, and
-    citation/figure/reference occurrence index for ``citation``, ``visual``,
-    and ``reference`` — or the 0-based input item index on standalone ``/check``
-    (``None`` when omitted by older servers). For checkable verifiers (``fact``,
-    ``citation``, ``math``, and ``logic`` — not ``visual`` or ``reference``),
-    ``review_index`` is usable as ``review_index`` in
-    ``check(review_id=..., items=[...])``; when passing a ``Finding`` with
-    ``review_id``, only pass findings that came from that review (not standalone
-    ``/check`` findings).
+    ``item_id`` is an opaque identifier (``itm_...``) for the finding within its
+    parent review: pass it in ``item_ids`` to ``continue_review()`` to retry a
+    failed finding that was not charged.
+
+    ``review_index`` is **deprecated** in favour of ``item_id``. It is the
+    0-based index within the parent review for this verifier — statement index
+    for ``fact``, ``math``, and ``logic``, and citation/figure/reference
+    occurrence index for ``citation``, ``visual``, and ``reference`` — or the
+    0-based input item index on standalone ``/check`` (``None`` when omitted by
+    older servers). It is still accepted in the deprecated
+    ``check(review_id=..., items=[...])`` for ``fact``, ``citation``, ``math``,
+    and ``logic`` findings that came from that review (not standalone ``/check``
+    findings).
     """
 
     index: int = 0
-    #: 0-based index within the parent review for this verifier (statement index
-    #: for ``fact``/``math``/``logic``, citation/figure/reference occurrence index
-    #: for ``citation``/``visual``/``reference``), or 0-based input item index on
-    #: standalone ``/check``. Usable as ``review_index`` on
-    #: ``check(review_id=..., items=[...])`` for checkable verifiers (``fact``,
-    #: ``citation``, ``math``, ``logic``; not ``visual`` or ``reference``) when
-    #: the finding came from that review. ``None`` when omitted.
-    review_index: int | None = None
+    item_id: str | None = None
+    #: **Deprecated** in favour of :attr:`item_id`.
+    review_index: int | None = Field(default=None, json_schema_extra={"deprecated": True})
     verifier: str = "fact"
     status: str = "completed"
     #: Server-classified action bucket: ``"fix"``, ``"review"``, ``"ok"``, or ``"not_checked"``.
@@ -3455,6 +3461,88 @@ class _ReviewHeader(_Lax):
     credits: ReviewCredits = Field(default_factory=ReviewCredits)
 
 
+class ReviewContinuationProgress(_Lax):
+    """Item counts for a review continuation.
+
+    ``total`` is the number of items in the run, split into ``completed``,
+    ``failed``, and ``remaining`` (still pending or running).
+    """
+
+    _null_int = field_validator("total", "completed", "failed", "remaining", mode="before")(_none_to_int)
+
+    total: int = 0
+    completed: int = 0
+    failed: int = 0
+    remaining: int = 0
+
+
+class ReviewContinuation(_Lax):
+    """Status and progress of one continuation of a review.
+
+    ``run_id`` identifies the run: pass it to ``get_review()`` to report this
+    run, or to ``cancel_review()`` to stop only this one. ``status`` is its
+    lifecycle, separate from the review's own ``status``, and ends as
+    ``completed``, ``failed``, or ``cancelled``. ``progress`` carries the item
+    counts, ``credits`` the checks billed by this run, and ``failure`` the
+    reason when it failed.
+    """
+
+    _null_str = field_validator("run_id", "status", mode="before")(_none_to_str)
+
+    @field_validator("progress", mode="before")
+    @classmethod
+    def _null_progress(cls, value: Any) -> Any:
+        return ReviewContinuationProgress() if value is None else value
+
+    @field_validator("credits", mode="before")
+    @classmethod
+    def _null_credits(cls, value: Any) -> Any:
+        return ReviewCredits() if value is None else value
+
+    run_id: str = ""
+    status: str = ""
+    progress: ReviewContinuationProgress = Field(default_factory=ReviewContinuationProgress)
+    credits: ReviewCredits = Field(default_factory=ReviewCredits)
+    failure: FailureBlock | None = None
+
+
+class ReviewContinueAccepted(Result):
+    """Returned by ``POST /reviews/{review_id}/continue`` (HTTP 202) when a
+    continuation is queued.
+
+    ``continuation`` is the run as accepted, and ``run_id`` is a shortcut for
+    ``continuation.run_id``. Wait ``poll_after_seconds``, then read the run with
+    ``get_review(review_id, run_id=...)``. ``settled_by_conflict`` is ``True``
+    when this receipt comes from a 409 ``idempotency_conflict`` that named the
+    continuation.
+
+    When nothing eligible remains, ``continue_review()`` returns ``ReviewFull``
+    (HTTP 200) instead.
+    """
+
+    _null_str = field_validator("review_id", mode="before")(_none_to_str)
+
+    @field_validator("continuation", mode="before")
+    @classmethod
+    def _null_continuation(cls, value: Any) -> Any:
+        return ReviewContinuation() if value is None else value
+
+    review_id: str = ""
+    continuation: ReviewContinuation = Field(default_factory=ReviewContinuation)
+    poll_after_seconds: int | None = None
+
+    #: Whether a 409 ``idempotency_conflict`` naming the continuation settled the call.
+    _settled_by_conflict: bool = PrivateAttr(default=False)
+
+    @property
+    def run_id(self) -> str:
+        return self.continuation.run_id
+
+    @property
+    def settled_by_conflict(self) -> bool:
+        return self._settled_by_conflict
+
+
 class ReviewEnvelope(_ReviewHeader):
     """What both views of ``GET /reviews/{review_id}`` carry.
 
@@ -3477,13 +3565,21 @@ class ReviewEnvelope(_ReviewHeader):
     once the review has ended. ``progress`` carries live status text and counts
     while running; ``stats``, ``warnings``, and ``unchecked`` replace the
     deprecated ``summary`` block.
+
+    ``continuation`` reports the active or most recent continuation, or the one
+    selected with ``run_id``; ``None`` when the review has not been continued.
+    ``pending_verifiers`` lists the verifiers whose discovery did not finish
+    before the review stopped. ``continue_review()`` resumes them.
     """
 
     _null_warnings = field_validator("warnings", mode="before")(_none_to_list)
+    _null_pending_verifiers = field_validator("pending_verifiers", mode="before")(_none_to_list)
 
     view: str = ""
     poll_after_seconds: int | None = None
     progress: RunProgress | None = None
+    continuation: ReviewContinuation | None = None
+    pending_verifiers: list[str] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     warnings: list[RunWarning] = Field(default_factory=list)
     issues: list[ReviewIssue] = Field(default_factory=list)
@@ -3608,6 +3704,9 @@ __all__ = [
     "ReviewCitationRecord",
     "ReviewCitationResult",
     "ReviewClaim",
+    "ReviewContinuation",
+    "ReviewContinuationProgress",
+    "ReviewContinueAccepted",
     "ReviewCredits",
     "ReviewEnvelope",
     "ReviewEscalateInput",

@@ -1,10 +1,10 @@
 # mypy: allow-untyped-decorators
 """Receive Lenz webhook events in a FastAPI app.
 
-Lenz POSTs HMAC-signed payloads to your ``webhook_url`` when a review or check
-terminates, or when a warranty certificate's qualified timestamp lands or is
-withdrawn. This handler verifies the signature, parses the payload into a typed
-event, and dispatches per event type.
+Lenz POSTs HMAC-signed payloads to your ``webhook_url`` when a review, a review
+continuation, or a check ends, when a warranty certificate's qualified timestamp
+lands, or when a certificate is withdrawn. This handler verifies the signature,
+parses the payload into a typed event, and dispatches per event type.
 
 Run:
     pip install fastapi uvicorn
@@ -29,6 +29,7 @@ from lenz_io import (
     CheckEvent,
     LenzWebhooks,
     LenzWebhookSignatureError,
+    ReviewContinuationEvent,
     ReviewEvent,
 )
 
@@ -50,7 +51,20 @@ async def lenz_webhook(request: Request) -> dict[str, str]:
 
     # A delivery can be retried: deduplicate on event.event_id (stable across
     # attempts) before acting on it.
-    if isinstance(event, ReviewEvent):
+    if isinstance(event, ReviewContinuationEvent):
+        # review.continuation.completed / .failed / .cancelled
+        # event.review is the whole review: earlier findings plus the new ones.
+        if event.review is not None:
+            issues = [f for f in event.review.findings if f.triage in ("fix", "review")]
+            logger.info(
+                "Review %s continuation %s %s: result %s, %d issue(s)",
+                event.review_id,
+                event.run_id,
+                event.status,
+                event.review.result,
+                len(issues),
+            )
+    elif isinstance(event, ReviewEvent):
         # review.completed / review.failed / review.cancelled
         if event.review is not None:
             issues = [f for f in event.review.findings if f.triage in ("fix", "review")]

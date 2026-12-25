@@ -99,6 +99,10 @@ from ._core import (
     _citecheck_started_by_conflict,
     _client_settings,
     _ClientOptions,
+    _continuation_failed,
+    _continuation_status,
+    _continue_review_payload,
+    _continue_started_by_conflict,
     _copy_api_key,
     _default_headers,
     _exhausted,
@@ -109,16 +113,19 @@ from ._core import (
     _is_cancel_body,
     _is_check_body,
     _is_citecheck_body,
+    _is_continue_accepted_body,
     _is_full_review_body,
     _job_key,
     _key_header,
     _list_certificates_params,
     _list_checks_params,
     _list_reviews_params,
+    _names_the_continuation,
     _names_the_job,
     _no_key,
     _not_sendable,
     _one_input,
+    _optional_query_str,
     _page_size_kw,
     _page_step,
     _poll_timeout as _core_poll_timeout,
@@ -127,6 +134,7 @@ from ._core import (
     _read_status,
     _request_settings,
     _results_context,
+    _review_continuation_job,
     _review_failed,
     _review_job,
     _review_params,
@@ -136,6 +144,7 @@ from ._core import (
     _select_texts,
     _status_path,
     _unexpected_answer,
+    _unreadable_continuation_end,
     _verification_from_terminal,
     _verifications_params,
     _verify_payload,
@@ -172,6 +181,7 @@ from .models import (
     Finding,
     FindingTriage,
     Progress,
+    ReviewContinueAccepted,
     ReviewExport,
     ReviewExportFormat,
     ReviewFull,
@@ -191,6 +201,7 @@ from .models import (
     VerificationListItem,
     VerificationResult,
     VerifierKind,
+    _Body,
     _mark_replayed,
 )
 
@@ -717,9 +728,9 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ExtractedClaims:
-        """Pull the verifiable statements out of any text. Sync; 1 check per
-        call that returns at least one statement when not served from cache (0
-        when none are found or cached), and capped at 1000 calls/account/day
+        """Pull the verifiable factual statements out of any text. Sync; 1 check
+        per call that returns at least one statement when not served from cache
+        (0 when none are found or cached), and capped at 1000 calls/account/day
         (shared across your API keys).
 
         ``context`` (optional, 1 to 1,500 characters after trimming): brief
@@ -811,11 +822,11 @@ class AsyncLenz:
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ExtractedClaims:
-        """Pull verifiable statements directly out of a Word (.docx), PDF (.pdf),
-        image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm)
-        document or audio recording. Sync; 1 check per call that returns at
-        least one statement when not served from cache (0 when none are found
-        or cached), and capped at 1000 calls/account/day (shared across your
+        """Pull verifiable factual statements directly out of a Word (.docx),
+        PDF (.pdf), image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav,
+        .ogg, .webm) file. Sync; 1 check per call that returns at least one
+        statement when not served from cache (0 when none are found or
+        cached), and capped at 1000 calls/account/day (shared across your
         API keys).
 
         ``file``: a path (:class:`pathlib.Path` or ``str``), raw ``bytes``,
@@ -1435,12 +1446,14 @@ class AsyncLenz:
         still inspect the cited page itself). Supported on text drafts, URL
         drafts, and :meth:`review_file`.
 
-        ``max_checks`` (optional, ``>= 0``; no upper cap — checks all extracted
+        ``max_checks`` (optional, ``>= 1``; no upper cap — checks all extracted
         statements and citations when omitted) caps total checks across all
         verifiers on the review (``fact``, ``citation``, ``math``, ``logic``,
         ``reference``, and ``visual`` on :meth:`review_file`), returning ``findings`` and
-        listing anything beyond the budget in ``unchecked`` (pass those items
-        with ``review_id`` to :meth:`check` to verify them later).
+        listing anything beyond the budget in ``unchecked`` (check those items
+        later with :meth:`continue_review`). ``max_checks=0`` is **deprecated**
+        but still accepted: use :meth:`extract` to list statements without
+        checking them.
 
         ``verifiers`` (optional): non-empty subset of ``"fact"``,
         ``"citation"``, ``"math"``, ``"visual"``, ``"logic"``, and ``"reference"`` to run.
@@ -1539,6 +1552,7 @@ class AsyncLenz:
         review_id: str,
         *,
         triage: Sequence[FindingTriage] | None = None,
+        run_id: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1551,6 +1565,7 @@ class AsyncLenz:
         *,
         view: Literal["full"],
         triage: Sequence[FindingTriage] | None = None,
+        run_id: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1562,6 +1577,7 @@ class AsyncLenz:
         review_id: str,
         *,
         view: Literal["issues"],
+        run_id: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1573,6 +1589,7 @@ class AsyncLenz:
         *,
         view: str = "full",
         triage: Sequence[FindingTriage] | None = None,
+        run_id: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
@@ -1582,6 +1599,10 @@ class AsyncLenz:
         cannot be combined with ``view="issues"``). ``view="issues"``
         (deprecated) returns ``ReviewIssues`` without ``claims``; the default
         returns ``ReviewFull``.
+
+        ``run_id`` (optional): the continuation run to report in
+        ``continuation``. Omit it for the active or most recent one. See
+        :meth:`continue_review`.
 
         Works without an API key for completed ``unlisted`` reviews — the
         server accepts optional Bearer.
@@ -1594,7 +1615,7 @@ class AsyncLenz:
         """
         options = _call_options(timeout, max_retries, extra_headers, "get_review()")
         rid = _segment(review_id, "get_review() needs a review_id.", "review_id")
-        params = _review_params(view, triage)
+        params = _review_params(view, triage, run_id)
         if view == "issues":
             return ReviewIssues.model_validate(
                 await self._request(
@@ -1702,18 +1723,25 @@ class AsyncLenz:
         self,
         review_id: str,
         *,
+        run_id: str | None = None,
         timeout: float | httpx.Timeout | None = None,
         max_retries: int | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ReviewFull:
         """Stop a review (``POST /reviews/{review_id}/cancel``), including the
-        verifications it started. Returns the review as it stands afterwards, the
-        full view: ``status`` is ``"cancelled"``.
+        verifications it started, or its active continuation. Returns the review
+        as it stands afterwards, the full view: ``status`` is ``"cancelled"``.
+        Cancelling a continuation leaves the review's own ``status`` unchanged
+        and is reported in ``continuation.status``.
 
-        A review that had already ended is returned unchanged (``completed`` or
-        ``failed``), and cancelling again is safe. What was not delivered is
-        not charged: see ``credits.charged`` on the result for what the review
-        cost.
+        ``run_id`` (optional): cancel only that run, either the ``review_id``
+        itself or a continuation's ``run_id``, so a delayed retry never stops a
+        newer continuation.
+
+        A review that had already ended, with no active continuation, is
+        returned unchanged (``completed`` or ``failed``), and cancelling again
+        is safe. What was not delivered is not charged: see ``credits.charged``
+        on the result for what the review cost.
 
         Raises :class:`LenzNotFoundError` (404) for an unknown review or
         another account's, and :class:`LenzGoneError` (410) once the account's
@@ -1726,11 +1754,172 @@ class AsyncLenz:
         """
         options = _call_options(timeout, max_retries, extra_headers, "cancel_review()")
         rid = _segment(review_id, "cancel_review() needs a review_id.", "review_id")
+        checked_run_id = _optional_query_str(run_id, "run_id")
+        params = {"run_id": checked_run_id} if checked_run_id is not None else None
         path = f"/reviews/{rid}/cancel"
-        body = await self._request("POST", path, options=options)
+        body = await self._request("POST", path, params=params, options=options)
         if not _is_full_review_body(body, review_id):
             raise _unexpected_answer("POST", path, body)
         return ReviewFull.model_validate(body, context=self._results)
+
+    async def continue_review(
+        self,
+        review_id: str,
+        *,
+        item_ids: Sequence[str] | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
+        max_checks: int | None = None,
+        idempotency_key: str | None = None,
+        timeout: float | httpx.Timeout | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        idempotency: bool = True,
+    ) -> ReviewFull | ReviewContinueAccepted:
+        """Check what a finished review left open, without resubmitting the
+        document (``POST /reviews/{review_id}/continue``). Use
+        ``continue_review_and_wait`` to block until the continuation ends.
+
+        With no options, a continuation runs every ``unchecked`` item and
+        resumes discovery for any verifier in ``pending_verifiers``, across all
+        six verifiers (``fact``, ``citation``, ``math``, ``visual``, ``logic``,
+        and ``reference``).
+
+        ``verifiers`` (optional): limit the continuation to a subset of
+        verifiers. Cannot be combined with ``item_ids``.
+
+        ``item_ids`` (optional, up to 200): run specific items only. Pass the
+        opaque ``item_id`` values (``itm_...``) from ``unchecked``, or from
+        failed ``findings`` that were not charged. Cannot be combined with
+        ``verifiers``.
+
+        ``max_checks`` (optional, ``>= 1``): caps the checks in this
+        continuation. Omit it to run all eligible items.
+
+        Settings come from the original review: ``webhook_url``, visibility,
+        language, ``supplied_sources``, and ``exclude_sources``.
+
+        Returns one of two models:
+
+        - ``ReviewContinueAccepted`` (HTTP 202) when the continuation is queued.
+          Poll :meth:`get_review` with its ``run_id``; new results join the
+          review's ``findings``.
+        - ``ReviewFull`` (HTTP 200) when nothing eligible remains, at 0 checks.
+
+        Only one continuation can be active per review: another answers 409
+        ``review_running``. If the content needed to continue has expired, the
+        call raises :class:`LenzError` (410, ``content_expired``).
+
+        ``idempotency`` (default ``True``): an ``Idempotency-Key`` is generated
+        when you pass none, so a retried submit cannot start a second
+        continuation. Pin your own with ``idempotency_key=``, or pass
+        ``idempotency=False`` to send none.
+
+        Request options (``timeout``, ``max_retries``, ``extra_headers``):
+        see :meth:`AsyncLenz.with_options`.
+        """
+        options = _call_options(timeout, max_retries, extra_headers, "continue_review()")
+        rid = _segment(review_id, "continue_review() needs a review_id.", "review_id")
+        payload = _continue_review_payload(
+            item_ids=item_ids,
+            verifiers=verifiers,
+            max_checks=max_checks,
+        )
+        job_key = _job_key(idempotency_key, idempotency)
+        headers = _key_header(job_key)
+        path = f"/reviews/{rid}/continue"
+        body = await self._recovering(
+            lambda exc: _continue_started_by_conflict(exc, review_id),
+            "POST",
+            path,
+            json=payload,
+            headers=headers,
+            conflict_settles=_names_the_continuation(review_id),
+            options=options,
+        )
+        if isinstance(body, ReviewContinueAccepted):
+            return body
+        with _carrying_key(job_key, unreadable=True):
+            http_status = body.http_status if isinstance(body, _Body) else None
+            if http_status == 202 or (
+                http_status is None and isinstance(body, dict) and "continuation" in body and "status" not in body
+            ):
+                if not _is_continue_accepted_body(body, review_id):
+                    raise _unexpected_answer("POST", path, body)
+                return ReviewContinueAccepted.model_validate(body, context=self._results)
+            if not _is_full_review_body(body, review_id):
+                raise _unexpected_answer("POST", path, body)
+            return ReviewFull.model_validate(body, context=self._results)
+
+    async def continue_review_and_wait(
+        self,
+        review_id: str,
+        *,
+        timeout: float = 600.0,
+        on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
+        item_ids: Sequence[str] | None = None,
+        verifiers: Sequence[VerifierKind] | None = None,
+        max_checks: int | None = None,
+        idempotency_key: str | None = None,
+        max_retries: int | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        cancel_on_abort: bool = False,
+        idempotency: bool = True,
+    ) -> ReviewFull:
+        """Continue a finished review via ``continue_review(...)`` and, if a
+        continuation is queued, poll ``GET /reviews/{review_id}?run_id={run_id}``
+        until ``continuation.status`` is ``completed``, ``failed``, or
+        ``cancelled``. Returns the updated ``ReviewFull``, or returns it
+        immediately when nothing eligible remains.
+
+        Accepts the same options as :meth:`continue_review` (``item_ids``,
+        ``verifiers``, ``max_checks``, ``idempotency_key``, ``max_retries``,
+        ``extra_headers``, ``idempotency``), plus ``timeout`` (total seconds to
+        wait, default 600) and ``on_update`` (called on each intermediate poll).
+
+        Raises :class:`ReviewFailed` when the continuation fails or is
+        cancelled, and :class:`ReviewTimeout` when ``timeout`` expires.
+
+        ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
+        the poll continues.
+
+        ``cancel_on_abort`` (default ``False``, async only): when the task awaiting this call is
+        cancelled after the continuation exists, also stop it on the server: one
+        ``cancel_review(review_id, run_id=run_id)`` request, no retry, all within 5 seconds, and
+        then the ``CancelledError`` is re-raised unchanged. A cancelled continuation refunds what it
+        had not delivered; what it delivered is charged. A cancel that fails, or that loses the race
+        to the end of the continuation (it then answers with the finished result, charged as usual),
+        is logged at WARNING with the run id. A cancellation from outside counts (a client that
+        disconnected, ``asyncio.timeout`` or ``asyncio.wait_for``, which may then overrun by up to
+        those 5 seconds); this call's own ``timeout`` running out does not, and never stops the
+        continuation. Without the flag a cancelled await only stops waiting: the continuation keeps
+        running and is charged as usual.
+        """
+        timeout = _wait_budget(timeout, 600.0, "continue_review_and_wait()")
+        options = _call_options(None, max_retries, extra_headers, "continue_review_and_wait()")
+        key = _job_key(idempotency_key, idempotency)
+        with _carrying_key(key):
+            started = await self.continue_review(
+                review_id,
+                item_ids=item_ids,
+                verifiers=verifiers,
+                max_checks=max_checks,
+                idempotency_key=key,
+                **_given(options),
+                **_no_key(key is not None),
+            )
+            if isinstance(started, ReviewFull):
+                return started
+            run_id = started.continuation.run_id
+            logger.info("Submitted review continuation: %s (run %s)", started.review_id, run_id)
+            return await self._wait_review_continuation(
+                started.review_id,
+                run_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                cancel_on_abort=cancel_on_abort,
+                replayed=started.idempotent_replayed,
+            )
 
     async def delete_review(
         self,
@@ -1866,17 +2055,52 @@ class AsyncLenz:
         self,
         review_id: str,
         *,
+        run_id: str | None = None,
         timeout: float = 600.0,
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
         cancel_on_abort: bool = False,
     ) -> ReviewFull:
-        """Poll an existing review until it reaches a terminal state.
+        """Poll an existing review, or one continuation of it, until it reaches a
+        terminal state. Returns the updated ``ReviewFull``.
 
-        Returns the completed ``ReviewFull``.
+        With no ``run_id``, polls the review until its ``status`` is
+        ``completed``, ``failed``, or ``cancelled``.
+
+        ``run_id`` (optional): wait for that continuation run instead. Polls
+        ``GET /reviews/{review_id}?run_id={run_id}`` until
+        ``review.continuation.status`` is ``completed``, ``failed``, or
+        ``cancelled``. Use it to resume a wait after
+        :meth:`continue_review_and_wait` timed out, or to wait for a run started
+        with :meth:`continue_review`.
+
+        ``timeout`` is the total seconds to wait (default 600), and ``on_update``
+        is called on each intermediate poll.
+
+        Raises :class:`ReviewFailed` when the review or continuation fails or is
+        cancelled, and :class:`ReviewTimeout` when ``timeout`` expires. The run
+        keeps going server-side after a timeout.
+
+        ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
+        the poll continues.
+
+        ``cancel_on_abort`` (default ``False``, async only): when the task awaiting this call is
+        cancelled, also cancel the review on the server or, when ``run_id`` is given, only that
+        continuation run. This call's own ``timeout`` running out never cancels anything. Without
+        the flag, a cancelled await only stops waiting: the run continues and is charged as usual.
         """
         timeout = _wait_budget(timeout, 600.0, "wait_for_review()")
         options = _call_options(None, None, extra_headers, "wait_for_review()")
+        checked_run_id = _optional_query_str(run_id, "run_id")
+        if checked_run_id is not None:
+            return await self._wait_review_continuation(
+                review_id,
+                checked_run_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                cancel_on_abort=cancel_on_abort,
+            )
         return await self._wait_review(
             review_id,
             timeout=timeout,
@@ -1926,9 +2150,12 @@ class AsyncLenz:
         bare domains to exclude from fact-check web-search evidence (citations
         still inspect the cited page itself).
 
-        ``max_checks`` (optional, ``>= 0``; no upper cap): caps total checks
+        ``max_checks`` (optional, ``>= 1``; no upper cap): caps total checks
         across all verifiers on the review; checks all extracted statements and
-        citations when omitted.
+        citations when omitted. Check anything left in ``unchecked`` later with
+        :meth:`continue_review`. ``max_checks=0`` is **deprecated** but still
+        accepted: use :meth:`extract_file` to list statements without checking
+        them.
 
         ``verifiers`` (optional): non-empty subset of ``"fact"``,
         ``"citation"``, ``"math"``, ``"visual"``, ``"logic"``, and ``"reference"`` to run.
@@ -2371,8 +2598,12 @@ class AsyncLenz:
         extra_headers: Mapping[str, str | None] | None = None,
         idempotency: bool = True,
     ) -> Check:
-        """Run a verifier (``fact``, ``citation``, ``math``, or ``logic``) on
-        1 to 20 structured items and return unified ``findings[]``.
+        """Run a verifier (``fact`` or ``citation``) on 1 to 20 structured items
+        and return unified ``findings[]``.
+
+        ``verifier="math"`` and ``verifier="logic"`` are **deprecated** here but
+        still accepted: use :meth:`review` with ``verifiers=["math"]`` or
+        ``verifiers=["logic"]``.
 
         Pass items via one of ``items=[...]``, ``statements=[...]``, or
         positional ``statement`` (strings, ``CheckItemInput`` dicts,
@@ -2393,21 +2624,21 @@ class AsyncLenz:
           conflicting values raises ``ValueError``).
         - ``context`` supplies up to 1,000 characters of entity/scope
           disambiguation on ``verifier="fact"`` (not treated as evidence) or up
-          to 10,000 characters of surrounding text on ``math`` and ``logic``
-          (rejected on ``citation``).
+          to 10,000 characters of surrounding text on the deprecated ``math``
+          and ``logic`` (rejected on ``citation``).
         - ``exclude_sources`` excludes up to 20 ``http(s)`` URLs, DOIs, or bare
           domains (``"example.com"``) from ``fact`` retrieval (rejected on
           non-``fact`` verifiers).
         - ``supplied_sources`` passes up to 50 caller-supplied reference
           documents (500,000 total characters).
-        - ``review_id`` (with optional per-item ``review_index``,
-          ``UncheckedItem``s from ``review.unchecked``, or checkable
-          ``Finding``s from that review with ``review_index`` — only pass
-          findings that came from that review, not standalone ``/check``
-          findings) runs the check in the context of an existing review and
-          records the findings back onto it; ``context``, ``exclude_sources``,
-          and ``supplied_sources`` are rejected when ``review_id`` is set
-          because the check inherits them from the review.
+        - ``review_id`` and per-item ``review_index`` are **deprecated** in
+          favour of :meth:`continue_review`, which takes ``item_ids``. They
+          still run the check in the context of an existing review and record
+          the findings back onto it. Pass ``UncheckedItem``s from
+          ``review.unchecked`` or checkable ``Finding``s from that review, not
+          standalone ``/check`` findings. ``context``, ``exclude_sources``, and
+          ``supplied_sources`` are rejected when ``review_id`` is set because
+          the check inherits them from the review.
 
         Pricing: 1 check per item, whether or not an issue is found (cached
         answers, unchecked citations and failed rows cost 0).
@@ -2662,10 +2893,16 @@ class AsyncLenz:
 
         Accepts the same item and verifier options as :meth:`check`
         (``verifier``, ``suggest_edits``, ``context``, ``exclude_sources``,
-        ``supplied_sources``, ``review_id``, ``language``, ``visibility``,
-        ``webhook_url``, ``wait``; ``suggest_rewrite`` remains accepted as a
-        deprecated alias for ``suggest_edits``), plus ``timeout`` (seconds,
-        default 600) and ``on_update`` (called on each intermediate poll).
+        ``supplied_sources``, ``language``, ``visibility``, ``webhook_url``,
+        ``wait``), plus ``timeout`` (seconds, default 600) and ``on_update``
+        (called on each intermediate poll).
+
+        **Deprecated** but still accepted: ``verifier="math"`` and
+        ``verifier="logic"`` (use :meth:`review` with ``verifiers=["math"]`` or
+        ``verifiers=["logic"]``), ``review_id`` (use
+        :meth:`continue_review_and_wait`), and ``suggest_rewrite`` (an alias for
+        ``suggest_edits``).
+
         Raises :class:`CheckFailed` when the check fails or is cancelled, and
         :class:`CheckTimeout` when ``timeout`` expires.
 
@@ -2797,6 +3034,36 @@ class AsyncLenz:
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "review_and_wait()"),
             abort=("review", review_id) if cancel_on_abort else None,
+            abort_run_id=review_id if cancel_on_abort else None,
+            replayed=replayed,
+        )
+
+    async def _wait_review_continuation(
+        self,
+        review_id: str,
+        run_id: str,
+        *,
+        timeout: float,
+        on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
+        extra_headers: Mapping[str, str | None] | None = None,
+        cancel_on_abort: bool = False,
+        replayed: bool = False,
+    ) -> ReviewFull:
+        """The poll loop behind ``continue_review_and_wait`` (and ``lenz review --continue``)."""
+        path, params, parse, timed_out = _review_continuation_job(review_id, run_id, timeout, self._results)
+        return await self._wait_job(
+            path,
+            params=params,
+            timeout=timeout,
+            on_update=on_update,
+            parse=parse,
+            failed=_continuation_failed,
+            timed_out=timed_out,
+            status_of=_continuation_status,
+            unreadable_end=lambda exc: _unreadable_continuation_end(exc, review_id, run_id),
+            options=_call_options(None, None, extra_headers, "continue_review_and_wait()"),
+            abort=("review", review_id) if cancel_on_abort else None,
+            abort_run_id=run_id if cancel_on_abort else None,
             replayed=replayed,
         )
 
@@ -2804,13 +3071,17 @@ class AsyncLenz:
         self,
         path: str,
         *,
+        params: Mapping[str, Any] | None = None,
         timeout: float,
         on_update: Callable[[_Job], Awaitable[object] | None] | None,
         parse: Callable[[Any], _Job | None],
         failed: Callable[[_Job], Exception],
         timed_out: Callable[[_Job | None], Exception],
+        status_of: Callable[[_Job], str] | None = None,
+        unreadable_end: Callable[[Exception], bool] | None = None,
         options: _CallOptions = _NO_OPTIONS,
         abort: tuple[Literal["review", "citecheck", "check"], str] | None = None,
+        abort_run_id: str | None = None,
         replayed: bool = False,
     ) -> _Job:
         """The poll loop behind every ``*_and_wait`` of an async job (a review,
@@ -2824,10 +3095,22 @@ class AsyncLenz:
         this job's body (a failed poll).
         """
         try:
-            return await self._poll_job(path, timeout, on_update, parse, failed, timed_out, options, replayed=replayed)
+            return await self._poll_job(
+                path,
+                timeout,
+                on_update,
+                parse,
+                failed,
+                timed_out,
+                options,
+                params=params,
+                status_of=status_of,
+                unreadable_end=unreadable_end,
+                replayed=replayed,
+            )
         except asyncio.CancelledError:
             if abort is not None:
-                await self._abort(abort[0], [abort[1]])
+                await self._abort(abort[0], [abort[1]], run_id=abort_run_id)
             raise
 
     async def _poll_job(
@@ -2840,9 +3123,21 @@ class AsyncLenz:
         timed_out: Callable[[_Job | None], Exception],
         options: _CallOptions,
         *,
+        params: Mapping[str, Any] | None = None,
+        status_of: Callable[[_Job], str] | None = None,
+        unreadable_end: Callable[[Exception], bool] | None = None,
         replayed: bool = False,
     ) -> _Job:
-        poll = JobPoll(path, timeout, _monotonic(), parse=parse, failed=failed, timed_out=timed_out)
+        poll = JobPoll(
+            path,
+            timeout,
+            _monotonic(),
+            parse=parse,
+            failed=failed,
+            timed_out=timed_out,
+            status_of=status_of,
+            unreadable_end=unreadable_end,
+        )
         while True:
             # One request per poll, bounded by what is left of the deadline:
             # the client's own retry ladder inside a poll could run minutes
@@ -2851,7 +3146,12 @@ class AsyncLenz:
             job: _Job | None
             try:
                 body = await self._request(
-                    "GET", path, max_retries=0, timeout=self._poll_timeout(remaining), options=options
+                    "GET",
+                    path,
+                    params=dict(params) if params is not None else None,
+                    max_retries=0,
+                    timeout=self._poll_timeout(remaining),
+                    options=options,
                 )
                 job = poll.read(body)
             except Exception as exc:
@@ -2969,7 +3269,13 @@ class AsyncLenz:
                 break
             await _sleep(sleep_for)
 
-    async def _abort(self, kind: Literal["task", "review", "citecheck", "check"], ids: list[str]) -> None:
+    async def _abort(
+        self,
+        kind: Literal["task", "review", "citecheck", "check"],
+        ids: list[str],
+        *,
+        run_id: str | None = None,
+    ) -> None:
         """``cancel_on_abort``, from a wait whose task is being cancelled:
         stop ``ids`` on the server, best effort, then return (the caller
         re-raises its ``CancelledError``, unchanged).
@@ -2981,7 +3287,7 @@ class AsyncLenz:
         job_ids = list(dict.fromkeys(job_id for job_id in ids if job_id))
         if not job_ids:
             return
-        cleanup = asyncio.ensure_future(self._cancel_jobs(kind, job_ids))
+        cleanup = asyncio.ensure_future(self._cancel_jobs(kind, job_ids, run_id=run_id))
         self._aborts.add(cleanup)
         cleanup.add_done_callback(self._abort_done)
         try:
@@ -3005,7 +3311,13 @@ class AsyncLenz:
         elif cleanup.exception() is not None:
             logger.warning("cancel_on_abort: the cleanup failed (%s)", type(cleanup.exception()).__name__)
 
-    async def _cancel_jobs(self, kind: Literal["task", "review", "citecheck", "check"], job_ids: list[str]) -> None:
+    async def _cancel_jobs(
+        self,
+        kind: Literal["task", "review", "citecheck", "check"],
+        job_ids: list[str],
+        *,
+        run_id: str | None = None,
+    ) -> None:
         """One cancel request per job, sent together, each on its own (one
         failing never stops the others), no retry, all within
         ``_ABORT_CANCEL_BUDGET`` seconds. A job that may still finish and be
@@ -3013,13 +3325,26 @@ class AsyncLenz:
         job's end) is logged at WARNING with its id, nothing else."""
 
         async def one(job_id: str) -> None:
+            is_continuation = kind == "review" and run_id is not None and run_id != job_id
+            log_id = run_id if is_continuation else job_id
             try:
                 if kind == "task":
                     task = await self.cancel(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                     stopped, status = task.cancelled, task.status
                 elif kind == "review":
-                    review = await self.cancel_review(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
-                    stopped, status = review.status == "cancelled", review.status
+                    if run_id is not None:
+                        review = await self.cancel_review(
+                            job_id, run_id=run_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0
+                        )
+                        cont = review.continuation
+                        if run_id == job_id:
+                            stopped, status = review.status == "cancelled", review.status
+                        else:
+                            stopped = cont is not None and cont.status == "cancelled"
+                            status = cont.status if cont is not None else review.status
+                    else:
+                        review = await self.cancel_review(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
+                        stopped, status = review.status == "cancelled", review.status
                 elif kind == "check":
                     chk = await self.cancel_check(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                     stopped, status = chk.status == "cancelled", chk.status
@@ -3030,7 +3355,7 @@ class AsyncLenz:
                 logger.warning(
                     "cancel_on_abort: cancelling %s %s failed (%s); it may still finish and be charged",
                     kind,
-                    job_id,
+                    log_id,
                     type(exc).__name__,
                 )
                 return
@@ -3038,7 +3363,7 @@ class AsyncLenz:
                 logger.warning(
                     "cancel_on_abort: %s %s was not cancelled (it is %s); it is charged as usual",
                     kind,
-                    job_id,
+                    log_id,
                     status,
                 )
 

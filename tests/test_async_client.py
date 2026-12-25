@@ -141,6 +141,7 @@ ASYNC_ONLY_PARAMS = {
     "review_and_wait": {"cancel_on_abort"},
     "review_file_and_wait": {"cancel_on_abort"},
     "wait_for_review": {"cancel_on_abort"},
+    "continue_review_and_wait": {"cancel_on_abort"},
     "citecheck_and_wait": {"cancel_on_abort"},
     "check_and_wait": {"cancel_on_abort"},
 }

@@ -8,12 +8,29 @@ All notable changes to this SDK are documented here. Format follows
 
 ### Added
 
+- `continue_review` and `continue_review_and_wait` (on `Lenz` and `AsyncLenz`): check what a finished review left open, without resubmitting the document (`POST /api/v1/reviews/{review_id}/continue`). Pass `item_ids` or `verifiers` (not both) to narrow the run and `max_checks` (`>= 1`) to cap it. `continue_review` returns `ReviewContinueAccepted` (HTTP `202`) when a run is queued, or `ReviewFull` (HTTP `200`, 0 checks) when nothing eligible remains; `continue_review_and_wait` handles both. On `AsyncLenz`, `continue_review_and_wait` also takes `cancel_on_abort=True`.
+- `item_id` (`itm_...`) on `Finding` and `UncheckedItem`, across all six verifiers: the opaque identifier to pass in `item_ids`.
+- `continuation` (`ReviewContinuation | None`: `run_id`, `status`, `progress`, `credits`, `failure`) and `pending_verifiers` (`list[str]`) on `ReviewFull` and `ReviewIssues`.
+- `run_id` on `get_review` (selects the continuation run shown on `review.continuation`), on `wait_for_review` (waits for that run to end), and on `cancel_review` (stops only that run, so a delayed retry never stops a newer continuation).
+- `ReviewContinuationEvent` (`ReviewContinuationWebhookPayload`) for the `review.continuation.completed`, `review.continuation.failed`, and `review.continuation.cancelled` webhooks.
+- CLI `lenz review --continue <review_id>`, with optional `--max-checks N`, `--verifier VERIFIER`, or `--item-id ITEM_ID`, and `lenz review --resume <review_id> --run-id <run_id>` to resume waiting for a continuation.
 - `idempotent_replayed` (`bool`, default `False`) read-only property on response models: `True` when the final `POST` response carried `Idempotent-Replayed: true` (case-insensitive), preserved across polls by `*_and_wait` helpers and `wait(accepted)` (including items from a replayed `BatchAccepted`), and excluded from `model_dump()`.
 - `FactFindingDetail.sources_researched` (`int | None`): total count of candidate sources examined during research on `fact` findings across `/check`, `/review`, and `review.completed` webhooks (`None` when not reported, including on older server responses).
 
 ### Changed
 
+- `README.md`, `skills/lenz-api/SKILL.md`, and `examples/core/` now use `continue_review_and_wait` for the items a review left unchecked, and document `check` for `fact` and `citation`.
+- `extract` and `extract_file` are documented as synchronous factual statement extraction.
+- `UncheckedItem.index` is now `int | None` and defaults to `None` (previously `int`, default `0`), matching the optional, nullable `index` in the OpenAPI schema. Prefer `UncheckedItem.item_id`.
 - Aligned CLI progress/status/failure labels (`lenz review`, `lenz assess`) and public client/model docstrings and README with canonical check, assessment, and verification terminology (replacing `quick check` / `deep check`).
+
+### Deprecated
+
+Everything below still works; nothing is removed in this release.
+
+- `verifier="math"` and `verifier="logic"` on `check` and `check_and_wait`: use `review(..., verifiers=["math"])` or `review(..., verifiers=["logic"])`, which check the statements against the whole document.
+- `review_id` and `items[].review_index` on `check` and `check_and_wait`: use `continue_review` or `continue_review_and_wait`, with `item_ids` to pick specific items.
+- `max_checks=0` on `review` and `review_file` (and their `*_and_wait` helpers): pass `max_checks >= 1`, or use `extract` to list statements without checking them.
 
 ## [4.3.0] - 2026-12-06
 

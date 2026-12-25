@@ -73,6 +73,8 @@ from .models import (
     ExtractedStatement,
     FailureBlock,
     Finding,
+    ReviewContinuation,
+    ReviewContinueAccepted,
     ReviewFull,
     ReviewList,
     ReviewMoreCitation,
@@ -852,6 +854,31 @@ def _names_the_job(field: str) -> Callable[[Any], bool]:
     return check
 
 
+def _conflict_continuation_run_id(body: Any) -> str | None:
+    if not isinstance(body, dict):
+        return None
+    cont = body.get("continuation")
+    if isinstance(cont, dict):
+        nested = cont.get("run_id")
+        if isinstance(nested, str) and nested:
+            return nested
+    flat = body.get("run_id")
+    return flat if isinstance(flat, str) and flat else None
+
+
+def _names_the_continuation(review_id: str) -> Callable[[Any], bool]:
+    """Whether a 409 ``idempotency_conflict`` body names this review's
+    continuation run (matching ``review_id`` and a non-empty ``run_id``,
+    either flat or nested under ``continuation``)."""
+
+    def check(body: Any) -> bool:
+        if not isinstance(body, dict):
+            return False
+        return body.get("review_id") == review_id and _conflict_continuation_run_id(body) is not None
+
+    return check
+
+
 def _unexpected_answer(method: str, path: str, body: Any = None) -> LenzInvalidResponseError:
     """A 200 whose body is not the thing asked for (a proxy page, another
     task's body): ``LenzInvalidResponseError`` with the answer (its status,
@@ -921,6 +948,42 @@ def _is_full_review_body(body: Any, review_id: str) -> bool:
             or all(isinstance(body.get(k), list) for k in ("issues", "failures", "claims"))
         )
     )
+
+
+def _is_continue_accepted_body(body: Any, review_id: str) -> bool:
+    """Whether a 202 is this review's continuation acceptance receipt."""
+    if not isinstance(body, dict) or body.get("review_id") != review_id:
+        return False
+    cont = body.get("continuation")
+    return isinstance(cont, dict) and isinstance(cont.get("run_id"), str) and bool(cont["run_id"])
+
+
+def _is_review_continuation_body(body: Any, review_id: str, run_id: str) -> bool:
+    """Whether a 200 is this review's full view carrying the expected continuation run."""
+    if not _is_full_review_body(body, review_id):
+        return False
+    cont = body.get("continuation")
+    if not isinstance(cont, dict) or not isinstance(cont.get("status"), str):
+        return False
+    return cont.get("run_id") == run_id
+
+
+def _unreadable_continuation_end(exc: Exception, review_id: str, run_id: str) -> bool:
+    """Whether ``exc`` is an unreadable poll whose ``continuation.status`` says
+    this continuation run already ended (completed, failed, or cancelled)."""
+    if not isinstance(exc, LenzInvalidResponseError):
+        return False
+    body = exc.body if isinstance(exc.body, dict) else {}
+    if body.get("review_id") != review_id:
+        return False
+    cont = body.get("continuation")
+    if not isinstance(cont, dict) or cont.get("run_id") != run_id:
+        return False
+    return cont.get("status") in ("completed", "failed", "cancelled")
+
+
+def _continuation_status(review: ReviewFull) -> str:
+    return review.continuation.status if review.continuation is not None else ""
 
 
 def _is_citecheck_body(body: Any, citecheck_id: str) -> bool:
@@ -1013,6 +1076,32 @@ def _review_failed(review: ReviewFull) -> ReviewFailed:
         fix=hint or ("Retry the same draft after a short wait." if retryable else "Check the draft and resubmit."),
         doc_url=(failure.docs_url if failure else "") or "https://lenz.io/docs/errors",
         review_id=review.review_id,
+        error_code=reason,
+        failure_reason=reason,
+        failure_class=(failure.failure_class if failure else "") or "",
+        retryable=retryable,
+        hint=hint,
+        review=review,
+    )
+
+
+def _continuation_failed(review: ReviewFull) -> ReviewFailed:
+    cont = review.continuation
+    failure = cont.failure if cont is not None else None
+    if failure is None and cont is not None and cont.status == "cancelled":
+        failure = FailureBlock.model_validate(_CANCELLED_FAILURE)
+    elif failure is not None:
+        failure = _legacy_view(failure)
+    reason = (failure.failure_reason or failure.code if failure else None) or ""
+    hint = (failure.hint if failure else None) or ""
+    retryable = failure.retryable if failure is not None and isinstance(failure.retryable, bool) else None
+    return ReviewFailed(
+        message=f"Review continuation failed: {reason or 'the server sent no failure block'}",
+        cause=hint or reason or "No failure block on the failed review continuation.",
+        fix=hint or ("Retry the continuation after a short wait." if retryable else "Inspect the review and retry."),
+        doc_url=(failure.docs_url if failure else "") or "https://lenz.io/docs/errors",
+        review_id=review.review_id,
+        run_id=(cont.run_id or None) if cont is not None else None,
         error_code=reason,
         failure_reason=reason,
         failure_class=(failure.failure_class if failure else "") or "",
@@ -1708,6 +1797,68 @@ def _review_payload(
     return payload
 
 
+def _continue_review_payload(
+    *,
+    item_ids: Sequence[str] | None = None,
+    verifiers: Sequence[str] | None = None,
+    max_checks: int | None = None,
+) -> dict[str, Any]:
+    if item_ids is not None and verifiers is not None:
+        raise LenzUsageError(
+            "Cannot combine item_ids with verifiers.",
+            code="conflicting_input",
+            param="item_ids",
+        )
+    payload: dict[str, Any] = {}
+    if item_ids is not None:
+        if isinstance(item_ids, (str, bytes, bytearray)) or not isinstance(item_ids, Sequence):
+            raise LenzUsageError(
+                "item_ids must be a non-empty sequence of item_id strings.",
+                code="invalid_argument",
+                param="item_ids",
+            )
+        if not item_ids:
+            raise LenzUsageError(
+                "item_ids must include at least one item_id.",
+                code="empty_list",
+                param="item_ids",
+            )
+        if len(item_ids) > 200:
+            raise LenzUsageError(
+                f"item_ids accepts at most 200 items (got {len(item_ids)}).",
+                code="invalid_argument",
+                param="item_ids",
+            )
+        cleaned_ids: list[str] = []
+        for idx, item in enumerate(item_ids):
+            if not isinstance(item, str):
+                raise LenzUsageError(
+                    f"item_ids[{idx}] must be a string (got {type(item).__name__}).",
+                    code="invalid_argument",
+                    param=f"item_ids[{idx}]",
+                )
+            if _blank(item):
+                raise LenzUsageError(
+                    f"item_ids[{idx}] is blank.",
+                    code="blank_item",
+                    param=f"item_ids[{idx}]",
+                )
+            cleaned_ids.append(item.strip())
+        payload["item_ids"] = cleaned_ids
+    validated_verifiers = _validate_verifiers(verifiers)
+    if validated_verifiers is not None:
+        payload["verifiers"] = validated_verifiers
+    if max_checks is not None:
+        if isinstance(max_checks, bool) or not isinstance(max_checks, int) or max_checks < 1:
+            raise LenzUsageError(
+                f"max_checks must be an integer >= 1 (got {max_checks!r}).",
+                code="invalid_argument",
+                param="max_checks",
+            )
+        payload["max_checks"] = max_checks
+    return payload
+
+
 def _citecheck_payload(
     *,
     text: str | None,
@@ -1818,7 +1969,8 @@ def _check_item_body(
         )
         dumped = {"statement": item.statement}
         if has_review_id:
-            dumped["review_index"] = item.index
+            if item.index is not None:
+                dumped["review_index"] = item.index
         elif item.positions:
             dumped["positions"] = [p.model_dump() for p in item.positions]
         if item.citation is not None:
@@ -2088,10 +2240,10 @@ def _job_key(idempotency_key: str | None, idempotency: bool = True) -> str | Non
 _VALID_TRIAGE: tuple[str, ...] = ("fix", "review", "ok", "not_checked")
 
 
-def _review_params(view: str, triage: Sequence[str] | None = None) -> dict[str, Any] | None:
-    """The query of ``get_review``: ``view=issues`` or repeatable ``triage=...``;
-    ``LenzUsageError`` for any other view, unknown triage value, or combining
-    ``view="issues"`` with ``triage``."""
+def _review_params(view: str, triage: Sequence[str] | None = None, run_id: str | None = None) -> dict[str, Any] | None:
+    """The query of ``get_review``: ``view=issues`` or repeatable ``triage=...``,
+    plus optional ``run_id=...``; ``LenzUsageError`` for any other view, unknown
+    triage value, blank ``run_id``, or combining ``view="issues"`` with ``triage``."""
     if view not in ("full", "issues"):
         raise LenzUsageError(f"view must be 'full' or 'issues' (got {view!r}).", code="invalid_argument", param="view")
     triage_list: list[str] = []
@@ -2110,6 +2262,8 @@ def _review_params(view: str, triage: Sequence[str] | None = None) -> dict[str, 
                     param="triage",
                 )
             triage_list.append(item)
+    checked_run_id = _optional_query_str(run_id, "run_id")
+    params: dict[str, Any] = {}
     if triage_list:
         if view == "issues":
             raise LenzUsageError(
@@ -2117,10 +2271,12 @@ def _review_params(view: str, triage: Sequence[str] | None = None) -> dict[str, 
                 code="invalid_argument",
                 param="triage",
             )
-        return {"triage": triage_list}
-    if view == "issues":
-        return {"view": "issues"}
-    return None
+        params["triage"] = triage_list
+    elif view == "issues":
+        params["view"] = "issues"
+    if checked_run_id is not None:
+        params["run_id"] = checked_run_id
+    return params or None
 
 
 def _status_path(task_id: str) -> str:
@@ -2170,7 +2326,44 @@ def _check_started_by_conflict(exc: LenzError) -> Check | None:
     return None
 
 
-def _settled_by(started: ReviewStarted | CitecheckStarted | Check, exc: LenzError, conflict: dict[str, Any]) -> None:
+def _continue_started_by_conflict(exc: LenzError, review_id: str) -> ReviewContinueAccepted | None:
+    """A retried continue submit (same key) that lands while the first attempt's
+    continuation is still being created answers 409 naming this review and run:
+    it exists, so this call started it."""
+    conflict = exc.body if isinstance(exc.body, dict) else {}
+    body_review_id = conflict.get("review_id")
+    run_id = _conflict_continuation_run_id(conflict)
+    if (
+        exc.status_code == 409
+        and exc.code == "idempotency_conflict"
+        and body_review_id == review_id
+        and run_id is not None
+    ):
+        cont_raw = conflict.get("continuation")
+        cont = ReviewContinuation(run_id=run_id, status="queued")
+        if isinstance(cont_raw, dict):
+            try:
+                parsed = ReviewContinuation.model_validate(cont_raw)
+                if parsed.run_id:
+                    cont = parsed
+            except ValueError:
+                pass
+        poll_after = conflict.get("poll_after_seconds")
+        started = ReviewContinueAccepted(
+            review_id=review_id,
+            continuation=cont,
+            poll_after_seconds=poll_after if isinstance(poll_after, int) and not isinstance(poll_after, bool) else None,
+        )
+        _settled_by(started, exc, conflict)
+        return started
+    return None
+
+
+def _settled_by(
+    started: ReviewStarted | ReviewContinueAccepted | CitecheckStarted | Check,
+    exc: LenzError,
+    conflict: dict[str, Any],
+) -> None:
     """``started`` as the 409 that settled the call: its ``raw`` is that
     answer's body, ``http_status`` 409, ``headers`` its headers, and
     ``settled_by_conflict`` ``True``."""
@@ -2768,6 +2961,34 @@ def _review_job(
         f"/reviews/{_segment(review_id, '_wait_review() needs a review_id.', 'review_id')}",
         lambda body: (
             ReviewFull.model_validate(body, context=context) if _is_full_review_body(body, review_id) else None
+        ),
+        timed_out,
+    )
+
+
+def _review_continuation_job(
+    review_id: str, run_id: str, timeout: float, context: dict[str, Any] | None = None
+) -> tuple[str, dict[str, str], Callable[[Any], ReviewFull | None], Callable[[ReviewFull | None], Exception]]:
+    """The poll path, query params, body reader and timeout error of a review continuation wait."""
+
+    def timed_out(last: ReviewFull | None) -> Exception:
+        return ReviewTimeout(
+            message=f"continue_review_and_wait timed out after {timeout}s",
+            cause="The review continuation is still running server-side.",
+            fix=f"Read it later with client.get_review('{review_id}', run_id='{run_id}').",
+            doc_url="https://lenz.io/docs/quickstart",
+            review_id=review_id,
+            run_id=run_id,
+            partial=last,
+        )
+
+    return (
+        f"/reviews/{_segment(review_id, '_wait_review_continuation() needs a review_id.', 'review_id')}",
+        {"run_id": run_id},
+        lambda body: (
+            ReviewFull.model_validate(body, context=context)
+            if _is_review_continuation_body(body, review_id, run_id)
+            else None
         ),
         timed_out,
     )

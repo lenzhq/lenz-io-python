@@ -647,6 +647,7 @@ class ReviewTimeout(LenzTimeoutError):
     """
 
     review_id: str = ""
+    run_id: str | None = None
     partial: ReviewFull | None = None
 
 
@@ -662,6 +663,7 @@ class ReviewFailed(LenzPipelineError):
     """
 
     review_id: str = ""
+    run_id: str | None = None
     error_code: str = ""
     review: ReviewFull | None = None
 
@@ -979,6 +981,7 @@ _REVIEW_FAMILY = re.compile(r"^/(?:review|review/file|extract/file|reviews/[^/]+
 #: The cancel calls are new in 3.0: no earlier shape to read, so the server's
 #: ``code`` stays on the error (``not_found``, ``use_review_cancel``, ...).
 _CANCEL_PATH = re.compile(r"^/(?:verify|reviews|citechecks)/[^/]+/cancel$")
+_CONTINUE_PATH = re.compile(r"^/reviews/[^/]+/continue$")
 _SELECT_PATH = re.compile(r"^/verify/[^/]+/select$")
 
 #: Codes the newer shape sends where the original error carried no ``code``
@@ -1026,10 +1029,9 @@ def _original_error(status: int, parsed: dict[str, Any], method: str, path: str)
     code = out["code"] if isinstance(out.get("code"), str) else ""
     errors = out["errors"] if isinstance(out.get("errors"), list) else None
     path = path.split("?", 1)[0]
-    if method.upper() == "POST" and _CANCEL_PATH.match(path):
-        # The three cancel calls are new in 3.0: there is no 2.x reading of
-        # their errors, so the body is read as sent (code, detail and errors),
-        # as the Node SDK reads it.
+    if method.upper() == "POST" and (_CANCEL_PATH.match(path) or _CONTINUE_PATH.match(path)):
+        # The cancel and review-continuation calls have no 2.x shape, so the
+        # body is read as sent (code, detail and errors), as the Node SDK reads it.
         return out
     if _REVIEW_FAMILY.match(path):
         # A missing or unknown credential is refused before the endpoint runs.

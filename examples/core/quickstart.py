@@ -6,12 +6,14 @@ Run:
 
 Two integration paths, sharing the same ``findings[]`` output shape:
 
-1. ``review_and_wait`` reviews a whole draft across all five verifiers
-   (``fact``, ``citation``, ``math``, ``visual``, ``logic``) under a single
-   ``max_checks`` budget and returns ``findings[]`` with suggested edits.
+1. ``review_and_wait`` reviews a whole draft across all six verifiers
+   (``fact``, ``citation``, ``math``, ``visual``, ``logic``, ``reference``)
+   under a single ``max_checks`` budget and returns ``findings[]`` with
+   suggested edits. ``continue_review_and_wait`` checks anything left past the
+   budget (see ``review_draft.py``).
 2. ``extract`` + ``check_and_wait`` exposes the composable parts so a custom
-   pipeline can extract statements first and run a specific verifier on the
-   ones it chooses.
+   pipeline can extract factual statements first, then run the ``fact`` or
+   ``citation`` verifier on the ones it chooses.
 
 Verdict cache hits within your account (24h default, 1h for time-sensitive
 statements) return near-instantly and cost 0 checks. Use webhooks for
@@ -42,7 +44,7 @@ def main() -> None:
                 print(f"    Suggested rewrite: {f.suggestion.rewrite}")
     print()
 
-    # Path 2: extract statements, then run a verifier on up to 20 per call.
+    # Path 2: extract factual statements, then fact-check up to 20 per call.
     extracted = client.extract(text="Sharks don't get cancer. The Eiffel Tower is 330m tall.")
     statements = [s.statement for s in extracted.statements]
     print(f"Extracted {len(statements)} statement(s):")

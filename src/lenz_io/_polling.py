@@ -238,6 +238,8 @@ class JobPoll(Generic[_Job]):
         parse: Callable[[Any], _Job | None],
         failed: Callable[[_Job], Exception],
         timed_out: Callable[[_Job | None], Exception],
+        status_of: Callable[[_Job], str] | None = None,
+        unreadable_end: Callable[[Exception], bool] | None = None,
     ) -> None:
         self.path = path
         self.deadline = now + timeout
@@ -247,6 +249,10 @@ class JobPoll(Generic[_Job]):
         self._parse: Callable[[Any], _Job | None] = parse
         self._failed: Callable[[_Job], Exception] = failed
         self._timed_out: Callable[[_Job | None], Exception] = timed_out
+        self._status_of: Callable[[_Job], str] = status_of or (lambda job: job.status)
+        self._unreadable_end: Callable[[Exception], bool] = unreadable_end or (
+            lambda exc: _unreadable_end(exc, _JOB_TERMINAL_STATUSES, _job_of(self.path))
+        )
         self._stated_wait: float | None = None
         #: The last poll answer that could not be read, when no readable one
         #: came after it (it becomes the timeout's cause).
@@ -288,11 +294,7 @@ class JobPoll(Generic[_Job]):
         A 5xx, a network error or a 429 is read again next round, after the
         wait it stated, capped like the retry ladder caps it (an untyped
         proxy 503 can state an hour). Anything else (404, 403, 410) raises."""
-        if (
-            isinstance(exc, UnicodeEncodeError)
-            or _never_sendable(exc)
-            or _unreadable_end(exc, _JOB_TERMINAL_STATUSES, _job_of(self.path))
-        ):
+        if isinstance(exc, UnicodeEncodeError) or _never_sendable(exc) or self._unreadable_end(exc):
             return True
         if isinstance(exc, LenzInvalidResponseError):
             self.unreadable = exc
@@ -318,9 +320,10 @@ class JobPoll(Generic[_Job]):
         """``True`` when the job completed; raises its failure when it failed
         or was cancelled."""
         self.last = job
-        if job.status == "completed":
+        status = self._status_of(job)
+        if status == "completed":
             return True
-        if job.status in ("failed", "cancelled"):
+        if status in ("failed", "cancelled"):
             raise self._failed(job)
         return False
 
