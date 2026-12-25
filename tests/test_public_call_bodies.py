@@ -447,9 +447,11 @@ class TestCancels:
         # The id is the only parameter besides the request options, which are
         # keyword-only and reach the wire only as the headers asked for.
         params = inspect.signature(getattr(Lenz, method)).parameters
-        assert list(params) == ["self", _ID[method], "timeout", "max_retries", "extra_headers"]
+        extra = ["run_id"] if method == "cancel_review" else []
+        assert list(params) == ["self", _ID[method], *extra, "timeout", "max_retries", "extra_headers"]
         assert all(
-            params[n].kind is inspect.Parameter.KEYWORD_ONLY for n in ("timeout", "max_retries", "extra_headers")
+            params[n].kind is inspect.Parameter.KEYWORD_ONLY
+            for n in (*extra, "timeout", "max_retries", "extra_headers")
         )
 
 
@@ -461,6 +463,7 @@ class TestCancels:
     [
         ("verify", "_verify_submit", {"claim", "text", "idempotency", "idempotency_key"}),
         ("review_and_wait", "review", {"text", "timeout", "on_update"}),
+        ("continue_review_and_wait", "continue_review", {"review_id", "timeout", "on_update"}),
         ("citecheck_and_wait", "citecheck", {"text", "timeout", "on_update"}),
     ],
 )

@@ -101,8 +101,8 @@ def extract(
         help="Surrounding text for disambiguation only (1-1,500 chars; text inputs only, not URLs or files).",
     ),
 ) -> None:
-    """Pull verifiable claims out of text or document files. Needs a key; 1 check per call that returns
-    claims (0 when none are found or the result is cached), up to 1000 calls a day."""
+    """Pull verifiable factual statements out of text or document files. Needs a key; 1 check per call that
+    returns statements (0 when none are found or the result is cached), up to 1000 calls a day."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -180,7 +180,7 @@ def check(
     verifier: str = typer.Option(
         "fact",
         "--verifier",
-        help="Verifier to run: fact | citation | math | logic.",
+        help="Verifier to run: fact | citation. math and logic are deprecated here; use lenz review --verifier.",
     ),
     url: Optional[str] = typer.Option(  # noqa: UP045
         None,
@@ -215,20 +215,24 @@ def check(
         None,
         "--review-id",
         metavar="REVIEW_ID",
-        help="Check in the context of an earlier review (its context and sources are reused).",
+        help="Deprecated: use lenz review --continue REVIEW_ID. Checks in the context of an earlier review.",
     ),
     review_index: Optional[list[int]] = typer.Option(  # noqa: B008, UP045
         None,
         "--review-index",
         metavar="N",
         min=0,
-        help="With --review-id: the review's statement N (0-based). Repeatable; pairs with statements in order.",
+        help=(
+            "Deprecated: use lenz review --continue REVIEW_ID --item-id ITEM_ID. With --review-id: the review's "
+            "statement N (0-based). Repeatable; pairs with statements in order."
+        ),
     ),
     timeout: float = typer.Option(180.0, "--timeout", help="Max seconds to wait."),
 ) -> None:
-    """Run a verifier (fact, citation, math, or logic) on 1-20 statements. Needs a key.
+    """Run a verifier (fact or citation) on 1-20 statements. Needs a key.
 
-    fact and citation cost 1 check per statement; math and logic cost 1 check only when they surface an issue.
+    Costs 1 check per statement, whether or not an issue is found (cached answers, unchecked citations and
+    failed items cost 0). For math and logic, use lenz review --verifier math or --verifier logic.
     """
     state: CLIState = ctx.obj
     out = state.output

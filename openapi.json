@@ -3,7 +3,7 @@
   "info": {
     "title": "Lenz \u2014 Accuracy Verification API",
     "version": "1.0.0",
-    "description": "# Document review, statement extraction, and targeted verifier checks\n\nA unified verification model: pull statements from a document, run verifiers (`fact`, `citation`, `math`, `visual`, `logic`), and read back `findings[]` with issues and suggested edits; `/review` runs the whole workflow in one call.\n\n- `POST /review` (and `POST /review/file`) \u2014 review a whole draft, public URL, or uploaded file in 2-4 min: extract statements, run all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`) up to `max_checks` (0 to 100, default 30), automatically escalate factual statements that need broader source research at no extra charge, and return `findings[]`, `unchecked[]` overflow items, and `suggestion` (`rewrite` and `edits`). Async; 1 check per factual statement and 1 check per checked citation (clean `math`, `visual`, and `logic` checks pass silently at 0 charge; surfaced issues count toward `max_checks`; unreadable citations are refunded; [citation guide](https://lenz.io/docs/citations)). `unchecked[]` lists what the review found beyond `max_checks`, at no charge; pass items to `/check` with `review_id` to check the rest.\n- `POST /extract` (and `POST /extract/file`) \u2014 enumerate every major checkable statement in a document (up to 100, most check-worthy first, plain text up to 150k chars), or in a public web page (up to 50k chars), Google Doc, PDF, YouTube video, image, or audio file; an optional `focus` narrows the list to the statements you care about, and `locate: true` keeps only the statements traced back to the text, with where each is made in `statements[].positions`. Costs 1 check per uncached call returning at least one statement (0 when empty or cached; daily cap 1,000/account/day).\n- `POST /check` \u2014 run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items and get back `findings[]`. Adaptive `fact` verification settles synchronously (`200`) when the initial panel suffices or continues source research asynchronously (`202`, polled at `GET /checks/{check_id}`) at 1 check per statement with 0 extra charge on escalation (1 check per checked citation; standalone `math` and `logic` items cost 1 check each).\n\n## Built for teams whose AI output is async or document-shaped\n\nLegal-memo generators, AI deep-research, due-diligence platforms, vertical agents producing structured deliverables, \"report-as-a-service\" companies. `/check` handles targeted statement and citation gates too \u2014 settling straightforward statements in seconds and escalating complex ones automatically.\n\n## API versions\n\nLenz versions the shape of its responses by date. This reference describes `2026-10-11`, the current version: send `X-Lenz-API-Version: 2026-10-11` on every request, and read `X-Lenz-API-Version` on every response. A field marked `deprecated: true` may be removed with at least 30 days' notice.\n\nOn February 1, 2027 at 00:00 UTC, version `2026-05-13` is removed: a request that names it, or an earlier date, gets `400`, and a request without the header gets `2026-10-11` whatever the account's age. Deprecated endpoints return `410 Gone` from the same moment, and deprecated fields are removed from `/review`, `/review/file`, `/extract` and `/check`. Affected responses already carry `Deprecation` and `Sunset` headers. What changes and how to move: [https://lenz.io/docs/api-versions#sunset-2027-02-01](https://lenz.io/docs/api-versions#sunset-2027-02-01).\n\n## Install the SDK\n\n```bash\npip install lenz-io      # Python\nnpm install lenz-io      # Node / TypeScript\n```\n\nSource on GitHub: [lenz-io-python](https://github.com/lenzhq/lenz-io-python) \u00b7 [lenz-io-node](https://github.com/lenzhq/lenz-io-node).\n\n## The canonical integration: one /review call\n\n```python\nfrom lenz_io import Lenz\nclient = Lenz(api_key=\"lenz_...\")\n\n# Extract, run all verifiers, and escalate doubtful statements in one call (async, 2-4 min)\ndraft = \"The EU AI Act took effect in March 2024. It sorts AI systems into four risk tiers.\"\nreview = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)\nfor f in review.findings:\n    print(f.verifier, f.verdict, f.statement, f.suggestion.rewrite if f.suggestion else None)\n```\n\nBy default `max_checks` is 30 across all five verifiers, and deeper source investigations on uncertain or flagged factual statements run automatically at no extra charge. A resend with the same `Idempotency-Key` within 24 hours returns the same review; a new key is a new review. The one exception is a review that failed with `insufficient_credits`: it charged nothing, so once your balance covers it the same request starts a new review.\n\n## The primitives, call by call: extract \u2192 check\n\n```python\nfrom lenz_io import Lenz\nclient = Lenz(api_key=\"lenz_...\")\n\n# 1. Enumerate the factual statements in your model output\n# extracted.statements lists every statement found, most check-worthy first:\n# always a list (one entry for one statement, [] for none).\n# Pass focus=\"market size and competitors\" to narrow the list;\n# status is \"no_match\" when the document has statements but none match.\nextracted = client.extract(text=llm_output)\nstatements = [s.statement for s in extracted.statements]\n\n# 2. Adaptive fact check on up to 20 statements per call: settles immediately\n# or polls automatically when deeper source research runs (no extra charge).\nchecked = client.check_and_wait(verifier=\"fact\", statements=statements[:20]).findings if statements else []\nfor f in checked:\n    if f.status == \"completed\":\n        sources = [s.url for s in f.fact.sources] if f.fact else []\n        print(f.verdict, f.confidence, f.rationale, sources)\n```\n\n## How full fact verification works under the hood\n\nFraming \u2192 Research \u2192 Panel Review (independent reviewers across multiple models from different vendors, escalating when they disagree) \u2192 Conclusion.\n\n### While /verify is running\n\n`GET /verify/status/{task_id}` answers one of five shapes, keyed on `status`: `processing`, `needs_input`, `completed`, `failed`, and, after you cancel the run (see Stopping a run), `cancelled`. Every one echoes `task_id`, and only the fields belonging to that shape are present \u2014 read the ones for the branch you are in, and treat an absent key as absent rather than empty.\n\nA `processing` body carries `progress`:\n\n```json\n{\"status\": \"processing\", \"task_id\": \"\u2026\",\n \"progress\": {\"step\": \"research\", \"index\": 2, \"total\": 4,\n              \"elapsed_seconds\": 42, \"poll_after_seconds\": 5}}\n```\n\n`step` is a closed set \u2014 `starting`, `framing`, `research`, `adjudication`, `conclusion` (plus retired `debate` on historical records) \u2014 so it is safe to switch on. `index` is the 1-based stage position (0 while `starting`) out of `total`; read `total` off the response rather than hard-coding it. `poll_after_seconds` is how long to wait before looking again, and `elapsed_seconds` is how long the run has been going \u2014 a measurement, not an estimate of what is left.\n\nNote that `index` is stage **position**, not elapsed work: the stages are uneven, so a progress bar driven by it will sit on `research` for roughly half the run.\n\n`progress` is **advisory**. It says the work is pending and which stage it is on; it is not a place to read results from. The verdict arrives once, under `result`, when `status` is `completed`.\n\n### When /verify asks for input\n\n`/verify` is not only submit-and-poll. `GET /verify/status/{task_id}` can terminate at `needs_input` \u2014 the submitted text held several claims, or was too vague to check as written \u2014 and the task waits rather than guessing which claim you meant. Several claims in one sentence count the same as several sentences.\n\nResolve it with `POST /verify/{task_id}/select`, passing the exact wording of the claim(s) you want from the ones the status offered. Selection is **by text, not index**; anything that was not offered is rejected with a 422. Each selected claim fans out into its own pipeline, so the response carries one `task_id` per claim \u2014 poll each the way you would a fresh `/verify`.\n\nClaims returned by `/extract` skip this entirely: submitted verbatim, they are never bounced back for rephrasing.\n\n### Verification warranty\n\nEvery fact check a paid Pro or Scale account runs is evaluated against the Covered Verification warranty gate. Qualifying checks carry a contractual warranty, reported via owner-only `fact.coverage` on completed `fact` findings in `POST /check`, `GET /checks/{check_id}`, `GET /reviews/{review_id}`, and the `review.completed` webhook (as well as `coverage` on completed `/verify/status/{task_id}`, `GET /verifications/{id}`, and `verification.completed`).\n\nIt is on by default, with no request field to set; an account on a Pro or Scale plan can turn certificates off on the API credentials page, for checks submitted from then on (reason `account`; a verification that already carries a certificate keeps it).\n\n`status` is `covered`, `pending_timestamp` or `uncovered`; `reasons` says why not, in a closed seven-value vocabulary. **If you publish automatically, key on the `certificate.timestamped` webhook, not `verification.completed`** \u2014 cover requires the qualified timestamp to precede what you publish, and `completed` fires while the qualified timestamp is still pending.\n\nFull wire format, the reason vocabulary and the offline verifier: [lenz.io/docs/coverage](https://lenz.io/docs/coverage). What is covered and what is not: [lenz.io/warranty](https://lenz.io/warranty).\n\n### When /verify fails\n\nA `failed` status (and the `verification.failed` webhook) carries a `failure` block. `code` says what a caller can do about it, a closed set: `no_checkable_claim` (send a checkable statement), `upstream_unavailable` (a provider or our own executor failed; retry), `internal` (retrying the same input will not help) and `cancelled`. `detail` is one sentence on the cause (which step stopped, or that the search was unavailable). `failure_class` says **why**, and `retryable` is derived from it:\n\n| `failure_class` | Meaning | `retryable` |\n|---|---|---|\n| `upstream_unavailable` | Model or search providers were rate-limited or down, the search for sources did not finish, or the task was never run \u2014 resubmit after a short wait | `true` |\n| `invalid_input` | Not a checkable claim | `false` |\n| `cancelled` | You stopped it with `POST /verify/{task_id}/cancel`; not charged | `false` |\n| `internal` | Anything else \u2014 retrying the same input will not help | `false` |\n\nBranch on `retryable`. `failure_class` and `code` are **closed sets**. A failed body also carries `docs_url`, pointing at the explanation of its class. A failed `/verify` is not charged.\n\n### When an /assess row, a review or a citation check fails\n\nThe same `failure` block, and one vocabulary for `code`: `no_checkable_claim`, `page_unreadable` (a link /review or /extract was sent could not be read), `upstream_unavailable` (a provider or the time budget; retry), `internal`, `cancelled`, `no_citations` and `insufficient_credits`. `detail` names the cause (out of time, no row could be assessed, ...). Branch on `retryable`, never on a list of codes.\n\n### No Public Record\n\nA claim whose central assertion no public record in the evidence settles (a private fact, an entity nothing records, a record that would carry it and was not found) completes with `verdict: \"No Public Record\"`, `lenz_score: null` and a `confidence`. It is an answer, charged like a verdict, never warranted and always private (`visibility` is ignored for it). It does not make the claim false. On a review it needs a closer look (`triage: \"review\"`, with no suggested edit; the review reads `result: \"needs_review\"` unless another finding has `triage: \"fix\"`).\n\n### Stopping a run\n\n`POST /verify/{task_id}/cancel` stops a verification that has not finished. A cancelled run is not charged and saves no verification; model work already under way is not billed to you, and the run stops at its next step. The call is safe to repeat and answers 200 in every state: `cancelled: true` with `status: \"cancelled\"`, or `cancelled: false` with `status: \"completed\"` (it finished first and was charged as usual) or `\"failed\"`. It needs no `Idempotency-Key`. An unknown task, another account's task and a task not submitted through the API answer 404 `not_found`; a task belonging to a `/review` answers 409 `use_review_cancel`. Each item of a `/verify/batch` has its own `task_id`, so cancel per task; there is no call for a whole batch. `POST /checks/{check_id}/cancel`, `POST /reviews/{review_id}/cancel`, and `POST /citechecks/{citecheck_id}/cancel` stop everything in a check, review, or citation check. They refund statement checks not yet served and citations not yet checked, and keep what was delivered charged.\n\nOne of those codes comes from framing rather than from a pipeline step and carries `failure_class: invalid_input`: `no_checkable_claim` (the input is not a checkable statement, or is too vague to have a checkable reading). A vague input that has a likely reading is verified on it, and the result's `claim` is that reading. On the webhook the same failure block rides in `verification.failure` on `verification.failed`.\n\n### What may change without notice\n\nNew keys may be added to status and webhook bodies at any time \u2014 ignore keys you do not recognise. Fields documented as **advisory** \u2014 `progress` and everything inside it \u2014 may also change or disappear without a version bump. The verdict fields under `result` may not: those change only with a versioned, announced release.\n\n## Common patterns\n\n- **Whole drafts & documents**: `POST /review` or `POST /review/file` (with optional `webhook_url`); handle `review.completed` (a `ReviewWebhookPayload`, deduped on `event_id`) and read `review.findings[]` (filter by `triage`, e.g. `triage == \"fix\"` or `\"review\"`) and the `suggestion` on each finding.\n- **Targeted statement or citation gates**: `POST /check` with `verifier: \"fact\"` or `\"citation\"`; settles synchronously (`200`) when the initial panel suffices or returns `202` for polling via `GET /checks/{check_id}`.\n- **Custom extraction pipelines**: `/extract` (`locate: true`) to pull checkable `statements[]` with positions, then batch selected items into `/check` (with optional `context` and `exclude_sources`).\n- **Private reference grounding**: pass `supplied_sources` on `/review`, `/review/file`, or `/check` to verify statements against internal reference documents alongside public web and registry sources.\n\n## What's in the response\n\nCanonical `FindingOut` fields across `/review` and `/check` (`findings[]`):\n\n- **`verifier`** \u2014 `\"fact\" | \"citation\" | \"math\" | \"visual\" | \"logic\"`.\n- **`verdict`** \u2014 `\"Accurate\" | \"Mostly accurate\" | \"Mixed\" | \"Mostly inaccurate\" | \"Inaccurate\" | \"No Public Record\"` for accuracy verifiers, or `\"Supported\" | \"Partly supported\" | \"Contradicted\" | \"Unsupported\" | \"Not checked\"` for `citation`.\n- **`triage`** \u2014 `\"fix\" | \"review\" | \"ok\" | \"not_checked\"`: `fix` needs a correction (Issues), `review` needs a closer look (Closer look), `ok` checks out (Checks out), and `not_checked` failed or was not checked (Unchecked).\n- **`confidence`** \u2014 `\"high\" | \"medium\" | \"low\"`; may be `null` on `citation` and `visual`.\n- **`rationale`** \u2014 concise explanation of what the verifier found.\n- **`suggestion`** \u2014 `rewrite` and `edits` when a correction is established.\n- **`fact` / `citation`** \u2014 verifier-specific detail (`fact.sources`, `fact.url`, and owner-only `fact.coverage`; `citation.cited`, `citation.resolved`, `citation.snippet`, `citation.reason`).\n\nLegacy claim-endpoint responses (`/verify`, `/verifications`, `/assess`) retain wire enum `\"True\" | \"Mostly True\" | \"Mixed\" | \"Mostly False\" | \"False\" | \"No Public Record\"`, `claim`, `lenz_score` (`null` for `\"No Public Record\"`), `executive_summary` (or `rationale` on `/assess`), `suggested_rewrite`, `sources`, and `audit`.\n\n## How the API is organized\n\n- **Review** \u2014 review a whole draft or file and get back `findings[]` with suggested edits.\n- **Extract** \u2014 pull checkable statements out of text, URLs, or files.\n- **Check** \u2014 run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items.\n- **Account** \u2014 your check balance, capability costs, and rate-limit usage.\n\n## Checks & usage\n\nOne pool of checks per account funds every billable call (`1 action = 1 check`):\n\n| Endpoint | Checks |\n|---|---|\n| `POST /review` (and `/review/file`) | 1 per uncached factual statement (automatic fact escalations cost 0 extra) + 1 per checked citation (unreadable or cached citations cost 0) + 1 per surfaced `math`/`visual`/`logic` issue (0 when clean); all count toward `max_checks` |\n| `POST /extract` (and `/extract/file`) | 1 per uncached call returning \u22651 statement (0 when empty or cached; rate limit 1,000 calls/account/day) |\n| `POST /check` | 1 per item on every verifier (`fact`, `citation`, `math`, `logic`), whether or not an issue is found (automatic fact escalations cost 0 extra; cached answers, unreadable or unchecked citations, and error rows cost 0) |\n| `POST /verify` / `POST /assess` (legacy) | 1 / 1 per statement (error and cached rows cost 0) |\n\nAn answer served from your account cache costs 0 (verdict cache TTL is 24 hours by default, 1 hour for time-sensitive statements; citation judgments cache for 24 hours), so a tool that resends a request is not charged twice. The exception is a check that mints a new warranty certificate.\n\n`GET /me/usage` reports the check balance under the wire key `credits` and the capability weights under `costs`.\n\n## Authentication\n\n1. [Create a Lenz account](https://lenz.io/auth).\n2. Generate an API key on the [API credentials](https://lenz.io/api-credentials) page.\n3. Send it on every request:\n   ```\n   Authorization: Bearer lenz_...\n   ```\n\nOr skip steps 1\u20132: **[lenz.io/setup](https://lenz.io/setup)** issues a test key and generates setup instructions for your environment \u2014 MCP client, SDK or plain HTTP \u2014 that you paste into your coding agent to do the wiring.\n\n### One balance, whichever door you come through\n\nLenz also runs a remote MCP server at `https://lenz.io/mcp`, so an agent can verify claims inside a conversation. It is **not** part of this surface \u2014 there are no MCP endpoints below, and its tools are documented at [lenz.io/integrations/mcp-server](https://lenz.io/integrations/mcp-server).\n\nIt matters here for one reason: that server is a client of this API. It takes the same `lenz_...` key and forwards it to the endpoints below, so MCP traffic spends from the same check balance, counts against the same rate limits, and shows up in `GET /me/usage` \u2014 there is no separate MCP quota to check, and a 402 can just as easily be an agent as your own code.\n\n## Idempotency\n\nSend an `Idempotency-Key` header on `POST /review`, `POST /extract`, `POST /check`, `POST /assess`, `POST /verify`, `POST /verify/batch`, `POST /verify/{task_id}/select`, and `POST /citecheck` so retries after a network drop do not spawn duplicate tasks or double-debit quota. The server caches the response body and returns it on replay; a re-used key with a different body returns 422. The one exception: a review or citation check that failed with `insufficient_credits` charged nothing, so once your balance covers it the same request with the same key starts a new one with a new id ([errors](https://lenz.io/docs/errors)). The SDKs generate a key for `extract`, `assess`, `select`, `verify`, `verify_and_wait`, `verify_batch`, `verify_batch_and_wait`, `review` and `citecheck` and reuse it across their own retries. An error from a keyed call carries the key (`idempotency_key` in Python, `idempotencyKey` in Node): resend with that same key, never as a plain new call, which sends a new key and can run the work twice.\n\n## Errors\n\nThe status code says what to do next; the body says what happened. Every response carries an `X-Request-ID` header \u2014 quote it on a support ticket. The SDKs read the last column for you: `retryable` is set on every SDK error (true for a 429, a 5xx, a dropped connection, a request timeout and a 409 that means \"not yet\"; false for any other 4xx), so branch on it instead of the status.\n\n| Status | Condition | Retry? |\n|---|---|---|\n| 401 | Missing, malformed or unknown key | After fixing credentials |\n| 402 | Out of checks, or the plan is the limit | No \u2014 billing action |\n| 403 | Authenticated but not allowed (private verification, IP block) | No |\n| 409 | A request with the same `Idempotency-Key` is still running, or the work the call names is not in the state it needs (`no_selection_pending`, `verification_not_ready`, `verification_failed`, `use_review_cancel`) | Same-key conflict: yes, with the same key. `verification_not_ready`: poll, or choose the claims when it needs input. `no_selection_pending`: poll the status first. `use_review_cancel`: cancel the review instead |\n| 422 | Malformed input | No |\n| 429 | Rate limit: the per-account `/extract` daily cap, or too many reviews or citation checks running (`review_in_flight`, `citecheck_in_flight`) | Yes, after `Retry-After` |\n| 502 | A sync step (`/assess`, `/extract`) failed deterministically \u2014 a schema or parse failure | No \u2014 same input, same outcome |\n| 503 | Our model providers were rate-limited or down for the step and every fallback was exhausted (`code: upstream_unavailable`) or the pipeline has no capacity (`code: capacity`) | Yes, after `Retry-After` (body `retry_after` too) |\n\n**402** carries `detail`, `code` (always `no_credits`), `upgrade_url`, `docs_url`, `wall_id`, `cost` (what the rejected call would have taken), and \u2014 when resolvable \u2014 `remaining`, `credits_remaining` and `remaining` and `requested` are in the *capability's* unit; `credits_remaining` and `cost` report the pool balance and call cost in checks, so a client can tell \"not enough for a multi-item batch\" from \"empty\". The resolvable fields are omitted rather than sent as `null`, so an absent key means \"unknown\", not \"zero\".\n\n`wall_id` identifies this specific rejection and is already appended to `upgrade_url`, so sending a user to that URL is all that is needed \u2014 it exists as its own field only for clients that build their own upgrade link. Treat `upgrade_url` as opaque and follow it whole rather than matching it against a fixed string.\n\nThe `code` values are deliberately plan-agnostic: they name the condition, never the plan that would fix it. Send users to `upgrade_url` rather than mapping codes to plan names \u2014 the set of plans changes, the conditions do not.\n\nAn empty balance is deliberately **not** a 429: a 429 tells every client to retry, and an empty balance never succeeds on retry. Rate-limit **429**s (`extract_daily_limit`, `upload_limit`, `export_limit`) carry `code`, `limit`, `retry_after`, `upgrade_url` and the `Retry-After` header. In-flight concurrency 429s on `/review`, `/check`, and `/citecheck` (`review_in_flight`, `citecheck_in_flight`) carry `code`, `retry_after`, and `Retry-After` (without `limit` or `upgrade_url`). The daily cap is the same on every plan; only a key Lenz has marked unlimited for `/extract` bypasses it. Full error reference: [lenz.io/docs/errors](https://lenz.io/docs/errors#quota).\n\n## Webhooks\n\nOn `POST /review`, `POST /check`, `POST /verify`, and `POST /citecheck` you may supply a `webhook_url`. We POST an HMAC-SHA256-signed JSON payload to it when the job terminates. Signature header is `X-Lenz-Signature: sha256=<hex>`. Verify with your webhook secret (generate + rotate on [API credentials](https://lenz.io/api-credentials)). Retries: 10s, 60s, 600s (3 retries after the initial delivery, 4 attempts total). The SDKs ship a `LenzWebhooks` helper that verifies signatures and parses the payload into typed events. Events: `review.completed` / `review.failed` / `review.cancelled`, `check.completed` / `check.failed` / `check.cancelled`, `verification.completed` / `verification.failed` / `verification.cancelled`, `citecheck.completed` / `citecheck.failed` / `citecheck.cancelled`, and `certificate.timestamped` (switch on `event`; a review's own child checks fire no `verification.*` events).\n\nFor commercial use, volume pricing, or onboarding support, [get in touch](https://lenz.io/contact).",
+    "description": "# Document review, statement extraction, and targeted verifier checks\n\nA unified verification model: pull statements from a document, run verifiers (`fact`, `citation`, `math`, `visual`, `logic`), and read back `findings[]` with issues and suggested edits; `/review` runs the whole workflow in one call.\n\n- `POST /review` (and `POST /review/file`) \u2014 review a whole draft, public URL, or uploaded file in 2-4 min: extract statements, run all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`) up to `max_checks` (omit to check all extracted statements and citations), automatically escalate factual statements that need broader source research at no extra charge, and return `findings[]`, `unchecked[]` overflow items, and `suggestion` (`rewrite` and `edits`). Async; 1 check per factual statement and 1 check per checked citation (clean `math`, `visual`, `logic`, and `reference` checks pass silently at 0 extra charge when other checks are billed; a completed clean review where at least one uncached verifier ran and no other checks were charged costs 1 check in total; surfaced issues count toward `max_checks`; unreadable citations are refunded; [citation guide](https://lenz.io/docs/citations)). `unchecked[]` lists what the review found beyond `max_checks`, at no charge; pass items to `/check` with `review_id` to check the rest.\n- `POST /extract` (and `POST /extract/file`) \u2014 enumerate every major checkable statement in a document (up to 100, most check-worthy first, plain text up to 150k chars), or in a public web page (up to 50k chars), Google Doc, PDF, YouTube video, image, or audio file; an optional `focus` narrows the list to the statements you care about, and `locate: true` keeps only the statements traced back to the text, with where each is made in `statements[].positions`. Costs 1 check per uncached call returning at least one statement (0 when empty or cached; daily cap 1,000/account/day).\n- `POST /check` \u2014 run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items and get back `findings[]`. Adaptive `fact` verification settles synchronously (`200`) when the initial panel suffices or continues source research asynchronously (`202`, polled at `GET /checks/{check_id}`) at 1 check per statement with 0 extra charge on escalation (1 check per checked citation; standalone `math` and `logic` items cost 1 check each).\n\n## Built for teams whose AI output is async or document-shaped\n\nLegal-memo generators, AI deep-research, due-diligence platforms, vertical agents producing structured deliverables, \"report-as-a-service\" companies. `/check` handles targeted statement and citation gates too \u2014 settling straightforward statements in seconds and escalating complex ones automatically.\n\n## API versions\n\nLenz versions the shape of its responses by date. This reference describes `2026-10-11`, the current version: send `X-Lenz-API-Version: 2026-10-11` on every request, and read `X-Lenz-API-Version` on every response. A field marked `deprecated: true` may be removed with at least 30 days' notice.\n\nOn February 1, 2027 at 00:00 UTC, version `2026-05-13` is removed: a request that names it, or an earlier date, gets `400`, and a request without the header gets `2026-10-11` whatever the account's age. Deprecated endpoints return `410 Gone` from the same moment, and deprecated fields are removed from `/review`, `/review/file`, `/extract` and `/check`. Affected responses already carry `Deprecation` and `Sunset` headers. What changes and how to move: [https://lenz.io/docs/api-versions#sunset-2027-02-01](https://lenz.io/docs/api-versions#sunset-2027-02-01).\n\n## Install the SDK\n\n```bash\npip install lenz-io      # Python\nnpm install lenz-io      # Node / TypeScript\n```\n\nSource on GitHub: [lenz-io-python](https://github.com/lenzhq/lenz-io-python) \u00b7 [lenz-io-node](https://github.com/lenzhq/lenz-io-node).\n\n## The canonical integration: one /review call\n\n```python\nfrom lenz_io import Lenz\nclient = Lenz(api_key=\"lenz_...\")\n\n# Extract, run all verifiers, and escalate doubtful statements in one call (async, 2-4 min)\ndraft = \"The EU AI Act took effect in March 2024. It sorts AI systems into four risk tiers.\"\nreview = client.review_and_wait(text=draft, max_checks=30, suggest_edits=True)\nfor f in review.findings:\n    print(f.verifier, f.verdict, f.statement, f.suggestion.rewrite if f.suggestion else None)\n```\n\nOmit `max_checks` to check all extracted statements and citations, or pass an integer cap; deeper source investigations on uncertain or flagged factual statements run automatically at no extra charge. A resend with the same `Idempotency-Key` within 24 hours returns the same review; a new key is a new review. The one exception is a review that failed with `insufficient_credits`: it charged nothing, so once your balance covers it the same request starts a new review.\n\n## The primitives, call by call: extract \u2192 check\n\n```python\nfrom lenz_io import Lenz\nclient = Lenz(api_key=\"lenz_...\")\n\n# 1. Enumerate the factual statements in your model output\n# extracted.statements lists every statement found, most check-worthy first:\n# always a list (one entry for one statement, [] for none).\n# Pass focus=\"market size and competitors\" to narrow the list;\n# status is \"no_match\" when the document has statements but none match.\nextracted = client.extract(text=llm_output)\nstatements = [s.statement for s in extracted.statements]\n\n# 2. Adaptive fact check on up to 20 statements per call: settles immediately\n# or polls automatically when deeper source research runs (no extra charge).\nchecked = client.check_and_wait(verifier=\"fact\", statements=statements[:20]).findings if statements else []\nfor f in checked:\n    if f.status == \"completed\":\n        sources = [s.url for s in f.fact.sources] if f.fact else []\n        print(f.verdict, f.confidence, f.rationale, sources)\n```\n\n## How full fact verification works under the hood\n\nFraming \u2192 Research \u2192 Panel Review (independent reviewers across multiple models from different vendors, escalating when they disagree) \u2192 Conclusion.\n\n### While /verify is running\n\n`GET /verify/status/{task_id}` answers one of five shapes, keyed on `status`: `processing`, `needs_input`, `completed`, `failed`, and, after you cancel the run (see Stopping a run), `cancelled`. Every one echoes `task_id`, and only the fields belonging to that shape are present \u2014 read the ones for the branch you are in, and treat an absent key as absent rather than empty.\n\nA `processing` body carries `progress`:\n\n```json\n{\"status\": \"processing\", \"task_id\": \"\u2026\",\n \"progress\": {\"step\": \"research\", \"index\": 2, \"total\": 4,\n              \"elapsed_seconds\": 42, \"poll_after_seconds\": 5}}\n```\n\n`step` is a closed set \u2014 `starting`, `framing`, `research`, `adjudication`, `conclusion` (plus retired `debate` on historical records) \u2014 so it is safe to switch on. `index` is the 1-based stage position (0 while `starting`) out of `total`; read `total` off the response rather than hard-coding it. `poll_after_seconds` is how long to wait before looking again, and `elapsed_seconds` is how long the run has been going \u2014 a measurement, not an estimate of what is left.\n\nNote that `index` is stage **position**, not elapsed work: the stages are uneven, so a progress bar driven by it will sit on `research` for roughly half the run.\n\n`progress` is **advisory**. It says the work is pending and which stage it is on; it is not a place to read results from. The verdict arrives once, under `result`, when `status` is `completed`.\n\n### When /verify asks for input\n\n`/verify` is not only submit-and-poll. `GET /verify/status/{task_id}` can terminate at `needs_input` \u2014 the submitted text held several claims, or was too vague to check as written \u2014 and the task waits rather than guessing which claim you meant. Several claims in one sentence count the same as several sentences.\n\nResolve it with `POST /verify/{task_id}/select`, passing the exact wording of the claim(s) you want from the ones the status offered. Selection is **by text, not index**; anything that was not offered is rejected with a 422. Each selected claim fans out into its own pipeline, so the response carries one `task_id` per claim \u2014 poll each the way you would a fresh `/verify`.\n\nClaims returned by `/extract` skip this entirely: submitted verbatim, they are never bounced back for rephrasing.\n\n### Verification warranty\n\nEvery fact check a paid Pro or Scale account runs is evaluated against the Covered Verification warranty gate. Qualifying checks carry a contractual warranty, reported via owner-only `fact.coverage` on completed `fact` findings in `POST /check`, `GET /checks/{check_id}`, `GET /reviews/{review_id}`, and the `review.completed` webhook (as well as `coverage` on completed `/verify/status/{task_id}`, `GET /verifications/{id}`, and `verification.completed`).\n\nIt is on by default, with no request field to set; an account on a Pro or Scale plan can turn certificates off on the API credentials page, for checks submitted from then on (reason `account`; a verification that already carries a certificate keeps it).\n\n`status` is `covered`, `pending_timestamp` or `uncovered`; `reasons` says why not, in a closed seven-value vocabulary. **If you publish automatically, key on the `certificate.timestamped` webhook, not `verification.completed`** \u2014 cover requires the qualified timestamp to precede what you publish, and `completed` fires while the qualified timestamp is still pending.\n\nFull wire format, the reason vocabulary and the offline verifier: [lenz.io/docs/coverage](https://lenz.io/docs/coverage). What is covered and what is not: [lenz.io/warranty](https://lenz.io/warranty).\n\n### When /verify fails\n\nA `failed` status (and the `verification.failed` webhook) carries a `failure` block. `code` says what a caller can do about it, a closed set: `no_checkable_claim` (send a checkable statement), `upstream_unavailable` (a provider or our own executor failed; retry), `internal` (retrying the same input will not help) and `cancelled`. `detail` is one sentence on the cause (which step stopped, or that the search was unavailable). `failure_class` says **why**, and `retryable` is derived from it:\n\n| `failure_class` | Meaning | `retryable` |\n|---|---|---|\n| `upstream_unavailable` | Model or search providers were rate-limited or down, the search for sources did not finish, or the task was never run \u2014 resubmit after a short wait | `true` |\n| `invalid_input` | Not a checkable claim | `false` |\n| `cancelled` | You stopped it with `POST /verify/{task_id}/cancel`; not charged | `false` |\n| `internal` | Anything else \u2014 retrying the same input will not help | `false` |\n\nBranch on `retryable`. `failure_class` and `code` are **closed sets**. A failed body also carries `docs_url`, pointing at the explanation of its class. A failed `/verify` is not charged.\n\n### When an /assess row, a review or a citation check fails\n\nThe same `failure` block, and one vocabulary for `code`: `no_checkable_claim`, `page_unreadable` (a link /review or /extract was sent could not be read), `upstream_unavailable` (a provider or the time budget; retry), `internal`, `cancelled`, `no_citations` and `insufficient_credits`. `detail` names the cause (out of time, no row could be assessed, ...). Branch on `retryable`, never on a list of codes.\n\n### No Public Record\n\nA claim whose central assertion no public record in the evidence settles (a private fact, an entity nothing records, a record that would carry it and was not found) completes with `verdict: \"No Public Record\"`, `lenz_score: null` and a `confidence`. It is an answer, charged like a verdict, never warranted and always private (`visibility` is ignored for it). It does not make the claim false. On a review it needs a closer look (`triage: \"review\"`, with no suggested edit; the review reads `result: \"needs_review\"` unless another finding has `triage: \"fix\"`).\n\n### Stopping a run\n\n`POST /verify/{task_id}/cancel` stops a verification that has not finished. A cancelled run is not charged and saves no verification; model work already under way is not billed to you, and the run stops at its next step. The call is safe to repeat and answers 200 in every state: `cancelled: true` with `status: \"cancelled\"`, or `cancelled: false` with `status: \"completed\"` (it finished first and was charged as usual) or `\"failed\"`. It needs no `Idempotency-Key`. An unknown task, another account's task and a task not submitted through the API answer 404 `not_found`; a task belonging to a `/review` answers 409 `use_review_cancel`. Each item of a `/verify/batch` has its own `task_id`, so cancel per task; there is no call for a whole batch. `POST /checks/{check_id}/cancel`, `POST /reviews/{review_id}/cancel`, and `POST /citechecks/{citecheck_id}/cancel` stop everything in a check, review, or citation check. They refund statement checks not yet served and citations not yet checked, and keep what was delivered charged.\n\nOne of those codes comes from framing rather than from a pipeline step and carries `failure_class: invalid_input`: `no_checkable_claim` (the input is not a checkable statement, or is too vague to have a checkable reading). A vague input that has a likely reading is verified on it, and the result's `claim` is that reading. On the webhook the same failure block rides in `verification.failure` on `verification.failed`.\n\n### What may change without notice\n\nNew keys may be added to status and webhook bodies at any time \u2014 ignore keys you do not recognise. Fields documented as **advisory** \u2014 `progress` and everything inside it \u2014 may also change or disappear without a version bump. The verdict fields under `result` may not: those change only with a versioned, announced release.\n\n## Common patterns\n\n- **Whole drafts & documents**: `POST /review` or `POST /review/file` (with optional `webhook_url`); handle `review.completed` (a `ReviewWebhookPayload`, deduped on `event_id`) and read `review.findings[]` (filter by `triage`, e.g. `triage == \"fix\"` or `\"review\"`) and the `suggestion` on each finding.\n- **Targeted statement or citation gates**: `POST /check` with `verifier: \"fact\"` or `\"citation\"`; settles synchronously (`200`) when the initial panel suffices or returns `202` for polling via `GET /checks/{check_id}`.\n- **Custom extraction pipelines**: `/extract` (`locate: true`) to pull checkable `statements[]` with positions, then batch selected items into `/check` (with optional `context` and `exclude_sources`).\n- **Private reference grounding**: pass `supplied_sources` on `/review`, `/review/file`, or `/check` to verify statements against internal reference documents alongside public web and registry sources.\n\n## What's in the response\n\nCanonical `FindingOut` fields across `/review` and `/check` (`findings[]`):\n\n- **`verifier`** \u2014 `\"fact\" | \"citation\" | \"math\" | \"visual\" | \"logic\"`.\n- **`verdict`** \u2014 `\"Accurate\" | \"Mostly accurate\" | \"Mixed\" | \"Mostly inaccurate\" | \"Inaccurate\" | \"No Public Record\"` for accuracy verifiers, or `\"Supported\" | \"Partly supported\" | \"Contradicted\" | \"Unsupported\" | \"Not checked\"` for `citation`.\n- **`triage`** \u2014 `\"fix\" | \"review\" | \"ok\" | \"not_checked\"`: `fix` needs a correction (Issues), `review` needs a closer look (Closer look), `ok` checks out (Checks out), and `not_checked` ran but could not be settled (Couldn't check). On `/review`, items that never ran are listed in `unchecked[]` (Unchecked).\n- **`confidence`** \u2014 `\"high\" | \"medium\" | \"low\"`; may be `null` on `citation` and `visual`.\n- **`rationale`** \u2014 concise explanation of what the verifier found.\n- **`suggestion`** \u2014 `rewrite` and `edits` when a correction is established.\n- **`fact` / `citation`** \u2014 verifier-specific detail (`fact.sources`, `fact.url`, and owner-only `fact.coverage`; `citation.cited`, `citation.resolved`, `citation.snippet`, `citation.reason`).\n\nLegacy claim-endpoint responses (`/verify`, `/verifications`, `/assess`) retain wire enum `\"True\" | \"Mostly True\" | \"Mixed\" | \"Mostly False\" | \"False\" | \"No Public Record\"`, `claim`, `lenz_score` (`null` for `\"No Public Record\"`), `executive_summary` (or `rationale` on `/assess`), `suggested_rewrite`, `sources`, and `audit`.\n\n## How the API is organized\n\n- **Review** \u2014 review a whole draft or file and get back `findings[]` with suggested edits.\n- **Extract** \u2014 pull checkable statements out of text, URLs, or files.\n- **Check** \u2014 run a specific verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20 items.\n- **Account** \u2014 your check balance, capability costs, and rate-limit usage.\n\n## Checks & usage\n\nOne pool of checks per account funds every billable call (`1 action = 1 check`):\n\n| Endpoint | Checks |\n|---|---|\n| `POST /review` (and `/review/file`) | 1 per uncached factual statement (automatic fact escalations cost 0 extra) + 1 per checked citation (unreadable or cached citations cost 0) + 1 per surfaced `math`/`visual`/`logic`/`reference` issue (0 extra when clean); all count toward `max_checks`; a completed clean review where at least one uncached verifier ran and no other checks were charged costs 1 in total |\n| `POST /extract` (and `/extract/file`) | 1 per uncached call returning \u22651 statement (0 when empty or cached; rate limit 1,000 calls/account/day) |\n| `POST /check` | 1 per item on every verifier (`fact`, `citation`, `math`, `logic`), whether or not an issue is found (automatic fact escalations cost 0 extra; cached answers, unreadable or unchecked citations, and error rows cost 0) |\n| `POST /verify` / `POST /assess` (legacy) | 1 / 1 per statement (error and cached rows cost 0) |\n\nAn answer served from your account cache costs 0 (verdict cache TTL is 24 hours by default, 1 hour for time-sensitive statements; citation judgments cache for 24 hours), so a tool that resends a request is not charged twice. The exception is a check that mints a new warranty certificate.\n\n`GET /me/usage` reports the check balance under the wire key `credits` and the capability weights under `costs`.\n\n## Authentication\n\n1. [Create a Lenz account](https://lenz.io/auth).\n2. Generate an API key on the [API credentials](https://lenz.io/api-credentials) page.\n3. Send it on every request:\n   ```\n   Authorization: Bearer lenz_...\n   ```\n\nOr skip steps 1\u20132: **[lenz.io/setup](https://lenz.io/setup)** issues a test key and generates setup instructions for your environment \u2014 MCP client, SDK or plain HTTP \u2014 that you paste into your coding agent to do the wiring.\n\n### One balance, whichever door you come through\n\nLenz also runs a remote MCP server at `https://lenz.io/mcp`, so an agent can verify claims inside a conversation. It is **not** part of this surface \u2014 there are no MCP endpoints below, and its tools are documented at [lenz.io/integrations/mcp-server](https://lenz.io/integrations/mcp-server).\n\nIt matters here for one reason: that server is a client of this API. It takes the same `lenz_...` key and forwards it to the endpoints below, so MCP traffic spends from the same check balance, counts against the same rate limits, and shows up in `GET /me/usage` \u2014 there is no separate MCP quota to check, and a 402 can just as easily be an agent as your own code.\n\n## Idempotency\n\nSend an `Idempotency-Key` header on `POST /review`, `POST /extract`, `POST /check`, `POST /assess`, `POST /verify`, `POST /verify/batch`, `POST /verify/{task_id}/select`, and `POST /citecheck` so retries after a network drop do not spawn duplicate tasks or double-debit quota. The server caches the response body and returns it on replay; a re-used key with a different body returns 422. The one exception: a review or citation check that failed with `insufficient_credits` charged nothing, so once your balance covers it the same request with the same key starts a new one with a new id ([errors](https://lenz.io/docs/errors)). The SDKs generate a key for `extract`, `assess`, `select`, `verify`, `verify_and_wait`, `verify_batch`, `verify_batch_and_wait`, `review` and `citecheck` and reuse it across their own retries. An error from a keyed call carries the key (`idempotency_key` in Python, `idempotencyKey` in Node): resend with that same key, never as a plain new call, which sends a new key and can run the work twice.\n\n## Errors\n\nThe status code says what to do next; the body says what happened. Every response carries an `X-Request-ID` header \u2014 quote it on a support ticket. The SDKs read the last column for you: `retryable` is set on every SDK error (true for a 429, a 5xx, a dropped connection, a request timeout and a 409 that means \"not yet\"; false for any other 4xx), so branch on it instead of the status.\n\n| Status | Condition | Retry? |\n|---|---|---|\n| 401 | Missing, malformed or unknown key | After fixing credentials |\n| 402 | Out of checks, or the plan is the limit | No \u2014 billing action |\n| 403 | Authenticated but not allowed (private verification, IP block) | No |\n| 409 | A request with the same `Idempotency-Key` is still running, or the work the call names is not in the state it needs (`no_selection_pending`, `verification_not_ready`, `verification_failed`, `use_review_cancel`) | Same-key conflict: yes, with the same key. `verification_not_ready`: poll, or choose the claims when it needs input. `no_selection_pending`: poll the status first. `use_review_cancel`: cancel the review instead |\n| 422 | Malformed input | No |\n| 429 | Rate limit: the per-account `/extract` daily cap, or too many reviews or citation checks running (`review_in_flight`, `citecheck_in_flight`) | Yes, after `Retry-After` |\n| 502 | A sync step (`/assess`, `/extract`) failed deterministically \u2014 a schema or parse failure | No \u2014 same input, same outcome |\n| 503 | Our model providers were rate-limited or down for the step and every fallback was exhausted (`code: upstream_unavailable`) or the pipeline has no capacity (`code: capacity`) | Yes, after `Retry-After` (body `retry_after` too) |\n\n**402** carries `detail`, `code` (always `no_credits`), `upgrade_url`, `docs_url`, `wall_id`, `cost` (what the rejected call would have taken), and \u2014 when resolvable \u2014 `remaining`, `credits_remaining` and `remaining` and `requested` are in the *capability's* unit; `credits_remaining` and `cost` report the pool balance and call cost in checks, so a client can tell \"not enough for a multi-item batch\" from \"empty\". The resolvable fields are omitted rather than sent as `null`, so an absent key means \"unknown\", not \"zero\".\n\n`wall_id` identifies this specific rejection and is already appended to `upgrade_url`, so sending a user to that URL is all that is needed \u2014 it exists as its own field only for clients that build their own upgrade link. Treat `upgrade_url` as opaque and follow it whole rather than matching it against a fixed string.\n\nThe `code` values are deliberately plan-agnostic: they name the condition, never the plan that would fix it. Send users to `upgrade_url` rather than mapping codes to plan names \u2014 the set of plans changes, the conditions do not.\n\nAn empty balance is deliberately **not** a 429: a 429 tells every client to retry, and an empty balance never succeeds on retry. Rate-limit **429**s (`extract_daily_limit`, `upload_limit`, `export_limit`) carry `code`, `limit`, `retry_after`, `upgrade_url` and the `Retry-After` header. In-flight concurrency 429s on `/review`, `/check`, and `/citecheck` (`review_in_flight`, `citecheck_in_flight`) carry `code`, `retry_after`, and `Retry-After` (without `limit` or `upgrade_url`). The daily cap is the same on every plan; only a key Lenz has marked unlimited for `/extract` bypasses it. Full error reference: [lenz.io/docs/errors](https://lenz.io/docs/errors#quota).\n\n## Webhooks\n\nOn `POST /review`, `POST /check`, `POST /verify`, and `POST /citecheck` you may supply a `webhook_url`. We POST an HMAC-SHA256-signed JSON payload to it when the job terminates. Signature header is `X-Lenz-Signature: sha256=<hex>`. Verify with your webhook secret (generate + rotate on [API credentials](https://lenz.io/api-credentials)). Retries: 10s, 60s, 600s (3 retries after the initial delivery, 4 attempts total). The SDKs ship a `LenzWebhooks` helper that verifies signatures and parses the payload into typed events. Events: `review.completed` / `review.failed` / `review.cancelled`, `check.completed` / `check.failed` / `check.cancelled`, `verification.completed` / `verification.failed` / `verification.cancelled`, `citecheck.completed` / `citecheck.failed` / `citecheck.cancelled`, and `certificate.timestamped` (switch on `event`; a review's own child checks fire no `verification.*` events).\n\nFor commercial use, volume pricing, or onboarding support, [get in touch](https://lenz.io/contact).",
     "termsOfService": "https://lenz.io/terms"
   },
   "paths": {
@@ -79,6 +79,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -170,6 +173,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -261,6 +267,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -352,6 +361,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -467,7 +479,7 @@
             }
           }
         },
-        "description": "Extract checkable statements from arbitrary text.\n\nRuns statement extraction on its own without verification. Enumerates every\ndistinct major checkable statement in the input (up to 100), ordered\nmost-check-worthy-first, in `statements` (one item for a single statement,\n`[]` for none). Statements returned here verify cleanly when submitted\nverbatim to `POST /check`.\n\nPass `focus` to narrow the result to the claims you care about \u2014 a short\ndescription such as `\"market size, growth and competitors\"`, at most 300\ncharacters. A focus selects from the claims the extractor found and\nnothing else: it cannot add a claim, reword one, reorder them, change the\nlanguage, or change what counts as a claim. Ordering stays\nmost-check-worthy-first.\n\n`status` is one of:\n\n- `ready` \u2014 claims were found (and, with a `focus`, at least one matched).\n- `no_checkable_claim` \u2014 no claim in the input could be checked against\n  public evidence.\n- `no_match` \u2014 claims were found but none fall within your `focus`. The\n  unfocused list is never substituted; widen the focus and call again.\n\n`text` can also be a single public web page URL (http or https, nothing\nelse in the field). Lenz reads the page, a Google Doc, a PDF (.pdf), a\nYouTube video's transcript, or an image (.png, .jpg, .jpeg, .webp), and\nextracts the claims from its first 50,000 characters. Pages behind a\nlogin (Facebook, Instagram, Threads, LinkedIn) can't be read. A URL call\ntypically takes 5-40 seconds, so give it a 90-second client timeout. A\npage that cannot be read answers 422 `page_unreadable`; when the services\nthat read pages are down, 503 `upstream_unavailable` with `Retry-After`.\nNeither uses a unit of the daily cap.\n\nPass `locate: true` to keep only the claims that can be traced directly\nback to your text, and get each claim's `positions`: the passages that\nmake it, with `start` / `end` offsets into `text` as you\nsent it, in Unicode code points. A claim the text does not make, or makes\nwith a different figure, is left out, so the list says what the author\nwrote and nothing else. Offsets count code points, not UTF-16 units: in\nJavaScript slice with `Array.from(text).slice(start, end).join('')`.\nFor a URL the offsets are `null` and each position carries its passage.\nLocating adds a few seconds, never more than 20. If it cannot run,\nevery `positions` is `null` and the claims are returned unfiltered. `locate`\ndefaults to `false`.\n\nAccepts up to 50,000 characters (longer input is truncated). Costs 1 check\nper uncached call returning at least one statement (0 when empty or cached),\ncapped at 1000 calls per ACCOUNT per day (resets at 00:00 UTC) regardless of\ninput length \u2014 a focused call costs the same one unit as an unfocused one.\nThe cap is shared across all of the account's keys.",
+        "description": "Extract checkable factual statements from arbitrary text.\n\nRuns statement extraction on its own without verification; to check a whole\ndocument across all verifiers, use `POST /review`. Enumerates every\ndistinct major checkable factual statement in the input (up to 100), ordered\nmost-check-worthy-first, in `statements` (one item for a single statement,\n`[]` for none). Statements returned here verify cleanly when submitted\nverbatim to `POST /check`.\n\nPass `focus` to narrow the result to the claims you care about \u2014 a short\ndescription such as `\"market size, growth and competitors\"`, at most 300\ncharacters. A focus selects from the claims the extractor found and\nnothing else: it cannot add a claim, reword one, reorder them, change the\nlanguage, or change what counts as a claim. Ordering stays\nmost-check-worthy-first.\n\n`status` is one of:\n\n- `ready` \u2014 claims were found (and, with a `focus`, at least one matched).\n- `no_checkable_claim` \u2014 no claim in the input could be checked against\n  public evidence.\n- `no_match` \u2014 claims were found but none fall within your `focus`. The\n  unfocused list is never substituted; widen the focus and call again.\n\n`text` can also be a single public web page URL (http or https, nothing\nelse in the field). Lenz reads the page, a Google Doc, a PDF (.pdf), a\nYouTube video's transcript, or an image (.png, .jpg, .jpeg, .webp), and\nextracts the claims from its first 50,000 characters. Pages behind a\nlogin (Facebook, Instagram, Threads, LinkedIn) can't be read. A URL call\ntypically takes 5-40 seconds, so give it a 90-second client timeout. A\npage that cannot be read answers 422 `page_unreadable`; when the services\nthat read pages are down, 503 `upstream_unavailable` with `Retry-After`.\nNeither uses a unit of the daily cap.\n\nPass `locate: true` to keep only the claims that can be traced directly\nback to your text, and get each claim's `positions`: the passages that\nmake it, with `start` / `end` offsets into `text` as you\nsent it, in Unicode code points. A claim the text does not make, or makes\nwith a different figure, is left out, so the list says what the author\nwrote and nothing else. Offsets count code points, not UTF-16 units: in\nJavaScript slice with `Array.from(text).slice(start, end).join('')`.\nFor a URL the offsets are `null` and each position carries its passage.\nLocating adds a few seconds, never more than 20. If it cannot run,\nevery `positions` is `null` and the claims are returned unfiltered. `locate`\ndefaults to `false`.\n\nAccepts up to 50,000 characters (longer input is truncated). Costs 1 check\nper uncached call returning at least one statement (0 when empty or cached),\ncapped at 1000 calls per ACCOUNT per day (resets at 00:00 UTC) regardless of\ninput length \u2014 a focused call costs the same one unit as an unfocused one.\nThe cap is shared across all of the account's keys.",
         "tags": [
           "Extract"
         ],
@@ -501,7 +513,7 @@
     "/api/v1/extract/file": {
       "post": {
         "operationId": "extractFile",
-        "summary": "Extract verifiable statements from a Word (.docx), PDF (.pdf), image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm) file",
+        "summary": "Extract verifiable factual statements from a Word (.docx), PDF (.pdf), HTML (.html, .htm), Markdown (.md, .markdown), plain text (.txt), image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm) file",
         "parameters": [
           {
             "$ref": "#/components/parameters/XLenzApiVersion"
@@ -523,6 +535,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -638,7 +653,7 @@
             }
           }
         },
-        "description": "Extract verifiable statements from an uploaded `.docx`, `.pdf`,\nimage (`.png`, `.jpg`, `.webp`), or audio (`.mp3`, `.m4a`, `.wav`, `.ogg`,\n`.webm`) file without running verification.\n\nSend `multipart/form-data` with:\n\n- **`file`** (required) \u2014 `.docx` (Word 2007+ OOXML), `.pdf` (up to 300\n  pages), `.png` / `.jpg` / `.webp` image, or `.mp3` / `.m4a` / `.wav` /\n  `.ogg` / `.webm` audio, up to 10 MB and 50,000 extracted characters.\n  Password-protected files, macro-enabled `.docm` files, scanned PDFs\n  without selectable text, and animated images are refused with 422.\n- **`language`** (optional, default `\"auto\"`) \u2014 output language for extracted\n  statements (`\"auto\"` detects the document's language; or `\"en\"`, `\"bg\"`,\n  `\"de\"`, `\"es\"`, `\"fr\"`, `\"pt\"`, `\"ru\"`).\n- **`focus`** (optional, max 300 chars) \u2014 narrow extraction to statements on a\n  specific topic or angle.\n- **`locate`** (optional, `\"true\"` or `\"false\"`, default `\"false\"`) \u2014 when\n  `\"true\"`, attach each statement's source passage in `statements[].positions[]`\n  (`text` carries the matched passage; `start` and `end` are `null` because\n  offsets apply to raw text submissions). Statements that cannot be traced back\n  to a passage in the document are dropped; if the locator step itself is\n  unavailable, extracted statements are returned unfiltered with `positions: null`.\n- **`start_page` / `end_page`** (optional, PDF only) \u2014 1-indexed inclusive\n  page range (`1` to `300`).\n\nCosts 1 check per uncached call returning at least one statement (0 when\nempty or cached). Shares the account's 1,000/day `/extract` allowance and\nthe 20/hour document upload allowance.",
+        "description": "Extract verifiable factual statements from an uploaded `.docx`, `.pdf`, HTML\n(`.html`, `.htm`), Markdown (`.md`, `.markdown`), plain text (`.txt`),\nimage (`.png`, `.jpg`, `.webp`), or audio (`.mp3`, `.m4a`, `.wav`, `.ogg`,\n`.webm`) file without running verification. To check a whole file across all\nverifiers, use `POST /review/file`.\n\nSend `multipart/form-data` with:\n\n- **`file`** (required) \u2014 `.docx` (Word 2007+ OOXML), `.pdf` (up to 300\n  pages), `.html` / `.htm`, `.md` / `.markdown`, `.txt`, `.png` / `.jpg` /\n  `.webp` image, or `.mp3` / `.m4a` / `.wav` / `.ogg` / `.webm` audio, up\n  to 10 MB and 50,000 extracted characters.\n  Password-protected files, macro-enabled `.docm` files, scanned PDFs\n  without selectable text, and animated images are refused with 422.\n- **`language`** (optional, default `\"auto\"`) \u2014 output language for extracted\n  statements (`\"auto\"` detects the document's language; or `\"en\"`, `\"bg\"`,\n  `\"de\"`, `\"es\"`, `\"fr\"`, `\"pt\"`, `\"ru\"`).\n- **`focus`** (optional, max 300 chars) \u2014 narrow extraction to statements on a\n  specific topic or angle.\n- **`locate`** (optional, `\"true\"` or `\"false\"`, default `\"false\"`) \u2014 when\n  `\"true\"`, attach each statement's source passage in `statements[].positions[]`\n  (`text` carries the matched passage; `start` and `end` are `null` because\n  offsets apply to raw text submissions). Statements that cannot be traced back\n  to a passage in the document are dropped; if the locator step itself is\n  unavailable, extracted statements are returned unfiltered with `positions: null`.\n- **`start_page` / `end_page`** (optional, PDF only) \u2014 1-indexed inclusive\n  page range (`1` to `300`).\n\nCosts 1 check per uncached call returning at least one statement (0 when\nempty or cached). Shares the account's 1,000/day `/extract` allowance and,\nfor `.docx`, `.pdf`, image, and audio files, the 60/hour document upload\nallowance. HTML, Markdown, and plain text files do not count toward the\nhourly allowance.",
         "tags": [
           "Extract"
         ],
@@ -754,6 +769,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -1364,6 +1382,9 @@
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
               },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
               "Location": {
                 "$ref": "#/components/headers/Location"
               },
@@ -1483,7 +1504,7 @@
             }
           }
         },
-        "description": "Review a draft across all five verifiers (`fact`, `citation`, `math`,\n`visual`, and `logic`; narrow optionally with `verifiers`), automatically\ninvestigating disputed or uncertain factual statements and returning\n`findings[]` with optional `suggest_edits`, `context`, `exclude_sources`,\nand `supplied_sources`.\n\nReturns 202 with a `review_id`; read the review at the `Location`\n(`GET /reviews/{review_id}`), or receive `review.completed` /\n`review.failed` at your webhook.\n\nIt spends 1 check per fresh statement or citation checked (at most\n`max_checks`, default 30; automatic factual escalations add 0 extra charge,\nclean `math` and `logic` checks pass silently at 0 checks, and cached\nfindings, `Not checked` citations, and failed items are not charged).\n\nCitations (markdown links, bare URLs, DOIs, legal citations, and `[n]`\nmarkers with a reference list) are verified within `max_checks` to confirm\neach cited source exists and supports what the draft attributes to it.\nPass `suggest_edits: true` to compute minimal draft span replacements on\nflagged issues (`findings[].suggestion.edits`) at 0 extra charge.\n\nOnly statements traced directly back to the draft are checked: a statement\nfound nowhere in it is left out (as `/extract` does with `locate: true`).\nEach finding's `positions` says where the draft makes it, and `unchecked[]`\n(`{verifier, index, statement, citation, positions}`) lists statements and\ncitations found beyond `max_checks` so they can be checked via `POST /check`\nwith `review_id` and `items[].review_index`. Statement and citation positions\nshare one shape, `{start, end, text}`: `start` / `end` in Unicode code\npoints of `text` as you sent it, half-open, and `text` the passage. For a\nURL draft `start` / `end` are `null` and `text` carries the passage.\n\nA `text` that is one URL (a web page, YouTube video, public Google Doc,\nPDF, image, or audio link) is read like `/extract` reads it and counts as\none `/extract` call: past the daily `/extract` limit it answers 429\n`extract_daily_limit`. The other 429 is `review_in_flight` (three reviews\nrunning on the account).",
+        "description": "Review a draft across all five verifiers (`fact`, `citation`, `math`,\n`visual`, and `logic`; narrow optionally with `verifiers`), automatically\ninvestigating disputed or uncertain factual statements and returning\n`findings[]` with optional `suggest_edits`, `context`, `exclude_sources`,\nand `supplied_sources`.\n\nReturns 202 with a `review_id`; read the review at the `Location`\n(`GET /reviews/{review_id}`), or receive `review.completed` /\n`review.failed` at your webhook.\n\nIt spends 1 check per fresh statement or citation checked (up to\n`max_checks`, or all extracted statements and citations when omitted;\nautomatic factual escalations add 0 extra charge,\nclean `math`, `logic`, and `reference` checks pass silently at 0 extra\nchecks when other checks are billed, and cached\nfindings, `Not checked` citations, and failed items are not charged).\nA completed clean review where at least one uncached verifier ran and no\nother checks were charged costs 1 check in total.\n\nCitations (markdown links, bare URLs, DOIs, legal citations, and `[n]`\nmarkers with a reference list) are verified within `max_checks` to confirm\neach cited source exists and supports what the draft attributes to it.\nPass `suggest_edits: true` to compute minimal draft span replacements on\nflagged issues (`findings[].suggestion.edits`) at 0 extra charge.\n\nOnly statements traced directly back to the draft are checked: a statement\nfound nowhere in it is left out (as `/extract` does with `locate: true`).\nEach finding's `positions` says where the draft makes it, and `unchecked[]`\n(`{verifier, index, statement, citation, positions}`) lists statements and\ncitations found beyond `max_checks` so they can be checked via `POST /check`\nwith `review_id` and `items[].review_index`. Statement and citation positions\nshare one shape, `{start, end, text}`: `start` / `end` in Unicode code\npoints of `text` as you sent it, half-open, and `text` the passage. For a\nURL draft `start` / `end` are `null` and `text` carries the passage.\n\nA `text` that is one URL (a web page, YouTube video, public Google Doc,\nPDF, image, or audio link) is read like `/extract` reads it and counts as\none `/extract` call: past the daily `/extract` limit it answers 429\n`extract_daily_limit`. The other 429 is `review_in_flight` (three reviews\nrunning on the account).",
         "tags": [
           "Review"
         ],
@@ -1514,7 +1535,7 @@
     "/api/v1/review/file": {
       "post": {
         "operationId": "reviewFile",
-        "summary": "Review a Word (.docx), PDF (.pdf), image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm) file",
+        "summary": "Review a Word (.docx), PDF (.pdf), HTML (.html, .htm), Markdown (.md, .markdown), plain text (.txt), image (.png, .jpg, .webp), or audio (.mp3, .m4a, .wav, .ogg, .webm) file",
         "parameters": [
           {
             "$ref": "#/components/parameters/XLenzApiVersion"
@@ -1536,6 +1557,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               },
               "Location": {
                 "$ref": "#/components/headers/Location"
@@ -1642,7 +1666,7 @@
             }
           }
         },
-        "description": "Upload a Word (`.docx`), PDF (`.pdf`), image (`.png`, `.jpg`,\n`.jpeg`, `.webp`), or audio (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`)\nfile up to 10 MB (up to 150,000 characters of extracted text and 300 PDF\npages) and run a full document review on it (`multipart/form-data`; counts\ntoward the 20 uploads/hour allowance).\n\nReturns 202 with `{review_id, status: \"queued\", kept}`. Poll\n`GET /reviews/{review_id}` until `completed`, then export the annotated\ndocument with comments and tracked changes at\n`GET /reviews/{review_id}/export?format=docx` (or a PDF sign-off report\nwith `format=pdf`).",
+        "description": "Upload a Word (`.docx`), PDF (`.pdf`), HTML (`.html`, `.htm`), Markdown\n(`.md`, `.markdown`), plain text (`.txt`), image (`.png`, `.jpg`, `.jpeg`,\n`.webp`), or audio (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) file up to\n10 MB (up to 150,000 characters of extracted text and 300 PDF pages) and\nrun a full document review on it (`multipart/form-data`; `.docx`, `.pdf`,\nimage, and audio files count toward the 60 uploads/hour allowance; HTML,\nMarkdown, and plain text files do not).\n\nReturns 202 with `{review_id, status: \"queued\", kept}`. Poll\n`GET /reviews/{review_id}` until `completed`, then export the annotated\ndocument with comments and tracked changes at\n`GET /reviews/{review_id}/export?format=docx` (or a PDF sign-off report\nwith `format=pdf`).",
         "tags": [
           "Review"
         ],
@@ -1652,7 +1676,7 @@
               "schema": {
                 "properties": {
                   "file": {
-                    "description": "The file to upload (`.docx`, `.pdf`, `.png`, `.jpg`, `.webp`, or audio up to 10 MB).",
+                    "description": "The file to upload (`.docx`, `.pdf`, `.html`, `.htm`, `.md`, `.markdown`, `.txt`, `.png`, `.jpg`, `.webp`, or audio up to 10 MB).",
                     "format": "binary",
                     "title": "File",
                     "type": "string"
@@ -1672,7 +1696,7 @@
                         "type": "null"
                       }
                     ],
-                    "description": "Integer string `0` to `100` (default `30`): maximum checks across enabled verifiers.",
+                    "description": "Non-negative integer string (`>= 0`; omit to check all extracted statements and citations): maximum checks across enabled verifiers.",
                     "title": "Max Checks"
                   },
                   "verifiers": {
@@ -2027,6 +2051,24 @@
             },
             "required": false,
             "description": "Repeatable triage filter (`fix`, `review`, `ok`, `not_checked`). Filters `findings[]` to matching buckets while keeping `stats` pre-filter."
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Continuation run to report in the `continuation` block; omit for the active or most recent one.",
+              "title": "Run Id"
+            },
+            "required": false,
+            "description": "Continuation run to report in the `continuation` block; omit for the active or most recent one."
           },
           {
             "$ref": "#/components/parameters/XLenzApiVersion"
@@ -2483,6 +2525,24 @@
             "required": true
           },
           {
+            "in": "query",
+            "name": "run_id",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cancel only this run (the `review_id` itself or a continuation's `run_id`), so a delayed retry never stops a newer continuation.",
+              "title": "Run Id"
+            },
+            "required": false,
+            "description": "Cancel only this run (the `review_id` itself or a continuation's `run_id`), so a delayed retry never stops a newer continuation."
+          },
+          {
             "$ref": "#/components/parameters/XLenzApiVersion"
           }
         ],
@@ -2547,6 +2607,21 @@
               }
             }
           },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewValidationErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
           "default": {
             "description": "An error",
             "content": {
@@ -2563,7 +2638,7 @@
             }
           }
         },
-        "description": "Stop a running review and all of its active verifier tasks. Returns the\nreview as it stands afterwards, `status: cancelled`.\n\nYou are charged only for checks delivered before the cancel; unserved work\nis refunded or never charged. A review that had already finished is\nreturned unchanged (`completed` or `failed`), so the body always says\nwhat happened; cancelling again is safe.",
+        "description": "Stop a running review and all of its active verifier tasks. Returns the\nreview as it stands afterwards, `status: cancelled`.\n\nTo cancel an active continuation, pass its `?run_id=` or call this on the\nfinished parent review. The parent's `status` stays unchanged, and the\ncancellation is reported in `continuation.status`.\n\nYou are charged only for checks delivered before the cancel; unserved work\nis refunded or never charged. A review that had already finished, with no\nactive continuation, is returned unchanged (`completed` or `failed`), so\nthe body always says what happened; cancelling again is safe.",
         "tags": [
           "Review"
         ],
@@ -2580,6 +2655,251 @@
           {
             "lang": "TypeScript",
             "source": "import { Lenz } from \"lenz-io\";\n\nconst client = new Lenz({ apiKey: \"lenz_...\" });\n// Stops the review and all running checks.\nconst review = await client.cancelReview(\"a1b2c3d4\"); // as getReview reads it\nconsole.log(review.status, review.credits.charged);\n"
+          }
+        ]
+      }
+    },
+    "/api/v1/reviews/{review_id}/continue": {
+      "post": {
+        "operationId": "continueReview",
+        "summary": "Continue a review",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "review_id",
+            "schema": {
+              "title": "Review Id",
+              "type": "string"
+            },
+            "required": true
+          },
+          {
+            "$ref": "#/components/parameters/XLenzApiVersion"
+          },
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFullOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              }
+            }
+          },
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewContinueAcceptedOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
+              },
+              "Location": {
+                "$ref": "#/components/headers/Location"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "410": {
+            "description": "Gone",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewValidationErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Retry-After": {
+                "$ref": "#/components/headers/RetryAfter"
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorOut"
+                }
+              }
+            },
+            "headers": {
+              "X-Lenz-API-Version": {
+                "$ref": "#/components/headers/XLenzApiVersion"
+              }
+            }
+          }
+        },
+        "description": "Check what a finished review left open, without resubmitting the document.\n\nWith no options, a continuation runs every `unchecked[]` item and resumes\ndiscovery for any verifier listed in `pending_verifiers`, across all six\nverifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`). Pass\n`verifiers` to limit it to some of them, or `item_ids` to run specific\nunchecked items or retry failed items that were not charged. Send one or the\nother, not both. `max_checks` (`>= 1`) caps the run.\n\nSettings come from the original review and can't be changed here:\n`webhook_url`, visibility, language, supplied sources, and source exclusions.\nIf the content needed to continue has expired, the call answers 410\n`content_expired`.\n\nReturns `202` with `Location: /api/v1/reviews/{review_id}`. Poll that same\n`GET /reviews/{review_id}`: the `continuation` block carries the run's status\nand progress, and new results join the review's `findings[]`. When nothing\neligible remains, the call returns `200` and costs 0 checks. Only one\ncontinuation can be active per review; a second answers 409 `review_running`.",
+        "tags": [
+          "Review"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ReviewContinueIn"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "security": [
+          {
+            "APIKeyBearerAuth": []
+          }
+        ],
+        "x-codeSamples": [
+          {
+            "lang": "cURL",
+            "source": "curl -X POST https://lenz.io/api/v1/reviews/rev_a1b2c3d4/continue \\\n  -H \"X-Lenz-API-Version: 2026-10-11\" \\\n  -H \"Authorization: Bearer lenz_...\" \\\n  -H \"Idempotency-Key: $(uuidgen)\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{}'\n"
+          },
+          {
+            "lang": "Python",
+            "source": "from lenz_io import Lenz\n\nclient = Lenz(api_key=\"lenz_...\")\nreview = client.continue_review_and_wait(\"rev_a1b2c3d4\")\nprint(review.continuation.status, len(review.findings), \"findings\")\n"
+          },
+          {
+            "lang": "TypeScript",
+            "source": "import { Lenz } from \"lenz-io\";\n\nconst client = new Lenz({ apiKey: \"lenz_...\" });\nconst review = await client.continueReviewAndWait(\"rev_a1b2c3d4\");\nconsole.log(review.continuation?.status, review.findings.length, \"findings\");\n"
           }
         ]
       }
@@ -2609,6 +2929,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               }
             }
           },
@@ -2624,6 +2947,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               },
               "Location": {
                 "$ref": "#/components/headers/Location"
@@ -2775,7 +3101,7 @@
             }
           }
         },
-        "description": "Run a verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20\nstructured statements and return unified `findings[]`.\n\nAdaptive `fact` verification settles synchronously (`200`) when the initial\npanel suffices or continues source research asynchronously (`202` with\n`Location: /api/v1/checks/{check_id}`) at 1 check per item with 0 extra\ncharge on escalation. Set `wait: false` to always return `202`, or\n`wait: true` to wait within the request window (defaults to `true` for\n`fact`, `math`, and `logic`; `false` for `citation`).\n\nPass `review_id` with `items[].review_index` to check overflow items from a\nparent review's `unchecked[]`, inheriting its language, context,\n`exclude_sources`, and `supplied_sources`, and folding completed findings\nback into `GET /reviews/{review_id}`.",
+        "description": "Run a verifier (`fact`, `citation`, `math`, or `logic`) on 1 to 20\nstructured statements and return unified `findings[]`.\n\n`fact` returns `200` when the check completes within the request window,\nor `202` with `Location: /api/v1/checks/{check_id}` when it continues\nasynchronously, at 1 check per item. Set `wait: false` to always return\n`202`, or `wait: true` to wait within the request window (defaults to\n`true` for `fact`, `math`, and `logic`; `false` for `citation`).\n\nPass `review_id` with `items[].review_index` to check overflow items from a\nparent review's `unchecked[]`, inheriting its language, context,\n`exclude_sources`, and `supplied_sources`, and folding completed findings\nback into `GET /reviews/{review_id}`.",
         "tags": [
           "Check"
         ],
@@ -3626,6 +3952,9 @@
             "headers": {
               "X-Lenz-API-Version": {
                 "$ref": "#/components/headers/XLenzApiVersion"
+              },
+              "Idempotent-Replayed": {
+                "$ref": "#/components/headers/IdempotentReplayed"
               },
               "Location": {
                 "$ref": "#/components/headers/Location"
@@ -4944,6 +5273,31 @@
             ],
             "title": "Review Id"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Ids"
+          },
           "purged_at": {
             "anyOf": [
               {
@@ -6134,7 +6488,7 @@
       },
       "EscalationPolicyIn": {
         "additionalProperties": false,
-        "description": "Deprecated legacy escalation options (`escalate`); prefer top-level\n`max_checks` and `suggest_edits` (escalation is automatic on the `fact`\nverifier).",
+        "description": "Deprecated legacy options (`escalate`); use top-level `max_checks` and\n`suggest_edits` instead.",
         "properties": {
           "verdicts": {
             "anyOf": [
@@ -6148,7 +6502,7 @@
                 "type": "null"
               }
             ],
-            "description": "Deprecated: initial verdict labels that trigger full factual investigation. Accepts canonical (`Inaccurate`, `Mostly inaccurate`, `Mixed`, `Mostly accurate`, `Accurate`, `No Public Record`) or legacy (`False`, `Mostly False`, `Mixed`, `Mostly True`, `True`, `No Public Record`) labels.",
+            "description": "Deprecated and ignored; accepted for compatibility. Accepts canonical (`Inaccurate`, `Mostly inaccurate`, `Mixed`, `Mostly accurate`, `Accurate`, `No Public Record`) or legacy (`False`, `Mostly False`, `Mixed`, `Mostly True`, `True`, `No Public Record`) labels.",
             "title": "Verdicts"
           },
           "confidence": {
@@ -6163,7 +6517,7 @@
                 "type": "null"
               }
             ],
-            "description": "Deprecated: confidence bands that trigger full factual investigation (`low`, `medium`, `high`). Default `[\"low\"]`.",
+            "description": "Deprecated and ignored; accepted for compatibility (`low`, `medium`, `high`).",
             "title": "Confidence"
           },
           "max_verifications": {
@@ -6177,13 +6531,12 @@
                 "type": "null"
               }
             ],
-            "description": "Deprecated compatibility cap (0..20) for limiting escalated fact investigations below `max_checks`. Omit so `max_checks` governs.",
+            "description": "Deprecated and ignored; accepted for compatibility (0..20). Use `max_checks` instead.",
             "title": "Max Verifications"
           },
           "max_assessments": {
             "anyOf": [
               {
-                "maximum": 100,
                 "minimum": 0,
                 "type": "integer"
               },
@@ -6191,7 +6544,7 @@
                 "type": "null"
               }
             ],
-            "description": "Deprecated: use top-level `max_checks` instead. Default 30 (`0` runs citation checks only).",
+            "description": "Deprecated: use top-level `max_checks` instead (`0` runs citation checks only).",
             "title": "Max Assessments"
           },
           "depth": {
@@ -6289,12 +6642,11 @@
               }
             ],
             "deprecated": true,
-            "description": "Deprecated: use top-level max_checks instead. Escalation is decided automatically by the fact verifier."
+            "description": "Deprecated: use top-level max_checks and suggest_edits instead."
           },
           "max_checks": {
             "anyOf": [
               {
-                "maximum": 100,
                 "minimum": 0,
                 "type": "integer"
               },
@@ -6302,7 +6654,7 @@
                 "type": "null"
               }
             ],
-            "description": "Maximum number of checks to run across all verifiers. Default 30.",
+            "description": "Maximum number of checks to run across all verifiers (>= 1; passing 0 is deprecated \u2014 use POST /extract for statement extraction). Omit to check all extracted statements and citations.",
             "title": "Max Checks"
           },
           "verifiers": {
@@ -6314,7 +6666,8 @@
                     "citation",
                     "math",
                     "visual",
-                    "logic"
+                    "logic",
+                    "reference"
                   ],
                   "type": "string"
                 },
@@ -6641,7 +6994,7 @@
         "properties": {
           "verdicts": {
             "deprecated": true,
-            "description": "Deprecated: escalation is automatic on the `fact` verifier.",
+            "description": "Deprecated and ignored; returned for compatibility.",
             "items": {
               "enum": [
                 "True",
@@ -6658,7 +7011,7 @@
           },
           "confidence": {
             "deprecated": true,
-            "description": "Deprecated: escalation is automatic on the `fact` verifier.",
+            "description": "Deprecated and ignored; returned for compatibility.",
             "items": {
               "enum": [
                 "low",
@@ -6704,7 +7057,7 @@
                 "type": "null"
               }
             ],
-            "description": "Maximum number of checks across all enabled verifiers (0 to 100).",
+            "description": "Maximum number of checks across all enabled verifiers (`null` when checking all statements and citations).",
             "title": "Max Checks"
           },
           "verifiers": {
@@ -6715,7 +7068,8 @@
                 "citation",
                 "math",
                 "visual",
-                "logic"
+                "logic",
+                "reference"
               ],
               "type": "string"
             },
@@ -6759,7 +7113,7 @@
             "title": "Claims Selected"
           },
           "claim_limit": {
-            "description": "The resolved max_assessments.",
+            "description": "Maximum number of statement checks for this review.",
             "title": "Claim Limit",
             "type": "integer"
           },
@@ -6964,7 +7318,7 @@
           },
           "unchecked": {
             "default": 0,
-            "description": "Number of unchecked statements and citations past the check budget.",
+            "description": "Number of extracted statements and citations that were not checked (past `max_checks` or unassessed when the review stopped early).",
             "minimum": 0,
             "title": "Unchecked",
             "type": "integer"
@@ -7309,15 +7663,28 @@
         "type": "object"
       },
       "FindingOut": {
-        "description": "One verification finding produced by running a verifier (`fact`, `citation`, `math`, `visual`, `logic`) on a statement.",
+        "description": "One verification finding produced by running a verifier (`fact`, `citation`, `math`, `visual`, `logic`, `reference`) on a statement.",
         "properties": {
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable opaque identifier (`itm_...`) for this finding within its parent review; pass in `item_ids` to `POST /reviews/{review_id}/continue` to retry an unbilled failed item.",
+            "title": "Item Id"
+          },
           "index": {
             "description": "0-based index of this finding across the review or check.",
             "title": "Index",
             "type": "integer"
           },
           "review_index": {
-            "description": "0-based index within the parent review for this verifier (statement index for `fact`/`math`/`logic` and citation/figure occurrence index for `citation`/`visual`, or the 0-based input item index on standalone `/check`). For checkable verifiers (`fact`, `citation`, `math`, `logic`), pass as `items[].review_index` on `POST /api/v1/check` with `review_id` (`visual` figure references cannot be checked individually via `/check`).",
+            "deprecated": true,
+            "description": "Deprecated: use `item_id` with `POST /reviews/{review_id}/continue` instead.",
             "title": "Review Index",
             "type": "integer"
           },
@@ -7328,7 +7695,8 @@
               "citation",
               "math",
               "visual",
-              "logic"
+              "logic",
+              "reference"
             ],
             "title": "Verifier",
             "type": "string"
@@ -7383,7 +7751,7 @@
                 "type": "null"
               }
             ],
-            "description": "Where the statement appears in the submitted document (`null` when not applicable or unlocated).",
+            "description": "Where the statement appears in the submitted document (`null` when not applicable or unlocated). `positions[0]` is always the primary anchor; for `logic` contradictions, subsequent entries locate the conflicting passage(s).",
             "title": "Positions"
           },
           "verdict": {
@@ -7413,7 +7781,7 @@
                 "type": "null"
               }
             ],
-            "description": "Verdict label: `Accurate`, `Mostly accurate`, `Mixed`, `Mostly inaccurate`, `Inaccurate`, or `No Public Record` (for `fact`, `math`, `logic`); `Supported`, `Partly supported`, `Contradicted`, `Unsupported`, or `Not checked` (for `citation`, `visual`).",
+            "description": "Verdict label: `Accurate`, `Mostly accurate`, `Mixed`, `Mostly inaccurate`, `Inaccurate`, or `No Public Record` (for `fact`, `math`, `logic`, `visual`); `Supported`, `Partly supported`, `Contradicted`, `Unsupported`, or `Not checked` (for `citation`, and historical citation-backed `visual` rows).",
             "title": "Verdict"
           },
           "confidence": {
@@ -7478,6 +7846,28 @@
             ],
             "description": "Populated when `verifier` is `'citation'`."
           },
+          "math": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MathFindingDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Populated when `verifier` is `'math'` and reported/computed values are available."
+          },
+          "visual": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VisualFindingDetailOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Populated when `verifier` is `'visual'` and exhibit details are available."
+          },
           "failure": {
             "anyOf": [
               {
@@ -7499,6 +7889,61 @@
           "is_issue"
         ],
         "title": "FindingOut",
+        "type": "object"
+      },
+      "MathFindingDetailOut": {
+        "description": "Math-verifier (`verifier == 'math'`) reported vs. computed values.",
+        "properties": {
+          "reported": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value reported in the draft.",
+            "title": "Reported"
+          },
+          "computed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value computed from the draft operands.",
+            "title": "Computed"
+          },
+          "difference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Discrepancy between reported and computed values (magnitude or conflicting value summary).",
+            "title": "Difference"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Arithmetic check family (e.g. `sum`, `pct_of_total`, `pct_sum_100`, `rate_or_ratio`, `weighted_avg`, `cross_ref`).",
+            "title": "Kind"
+          }
+        },
+        "title": "MathFindingDetailOut",
         "type": "object"
       },
       "MoreClaimLocationOut": {
@@ -8478,6 +8923,90 @@
         "title": "ReviewClaimOut",
         "type": "object"
       },
+      "ReviewContinuationOut": {
+        "description": "Status and progress of a continuation run on a document review.",
+        "properties": {
+          "run_id": {
+            "description": "Identifier of this continuation run (pass to `?run_id=` on `GET` or `POST /cancel`).",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "Current lifecycle status of this continuation run.",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "progress": {
+            "$ref": "#/components/schemas/ReviewContinuationProgressOut",
+            "description": "Item completion counters for this continuation run."
+          },
+          "credits": {
+            "$ref": "#/components/schemas/ReviewCreditsOut",
+            "description": "Net checks billed by this continuation run."
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FailureOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the continuation run failed."
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "progress",
+          "credits"
+        ],
+        "title": "ReviewContinuationOut",
+        "type": "object"
+      },
+      "ReviewContinuationProgressOut": {
+        "description": "Progress counters for a review continuation run.",
+        "properties": {
+          "total": {
+            "default": 0,
+            "description": "Number of targeted items in this continuation run.",
+            "minimum": 0,
+            "title": "Total",
+            "type": "integer"
+          },
+          "completed": {
+            "default": 0,
+            "description": "Number of items completed in this continuation run.",
+            "minimum": 0,
+            "title": "Completed",
+            "type": "integer"
+          },
+          "failed": {
+            "default": 0,
+            "description": "Number of items failed in this continuation run.",
+            "minimum": 0,
+            "title": "Failed",
+            "type": "integer"
+          },
+          "remaining": {
+            "default": 0,
+            "description": "Number of items still pending or running in this continuation run.",
+            "minimum": 0,
+            "title": "Remaining",
+            "type": "integer"
+          }
+        },
+        "title": "ReviewContinuationProgressOut",
+        "type": "object"
+      },
       "ReviewEscalationOut": {
         "properties": {
           "matched_rules": {
@@ -8655,6 +9184,33 @@
             ],
             "title": "Poll After Seconds"
           },
+          "continuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewContinuationOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status and progress of the active continuation run (or the most recent continuation run, or the specific run requested via `?run_id=`). Null when the review has not been continued."
+          },
+          "pending_verifiers": {
+            "description": "Enabled verifiers whose discovery stage did not finish before the review stopped. Calling `POST /reviews/{review_id}/continue` resumes discovery for these verifiers.",
+            "items": {
+              "enum": [
+                "fact",
+                "citation",
+                "math",
+                "visual",
+                "logic",
+                "reference"
+              ],
+              "type": "string"
+            },
+            "title": "Pending Verifiers",
+            "type": "array"
+          },
           "progress": {
             "anyOf": [
               {
@@ -8744,7 +9300,7 @@
                 "type": "null"
               }
             ],
-            "description": "Statements, citations, and figure references found past `max_checks`, in document order. Send any `fact` or `citation` item to `POST /check` with `review_id`, `verifier: item.verifier`, and `items: [{\"review_index\": item.index}]` to check it (`visual` items cannot be checked via `/check`). Null until the draft is read.",
+            "description": "Items found in the document that were not checked (past `max_checks`, or unassessed when a review stopped early), in document order. Call `POST /reviews/{review_id}/continue` (with `item_ids` or without arguments to check all remaining items) to check them. Null until the draft is read.",
             "title": "Unchecked"
           },
           "more_claims": {
@@ -9151,6 +9707,33 @@
             ],
             "title": "Poll After Seconds"
           },
+          "continuation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewContinuationOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status and progress of the active continuation run (or the most recent continuation run, or the specific run requested via `?run_id=`). Null when the review has not been continued."
+          },
+          "pending_verifiers": {
+            "description": "Enabled verifiers whose discovery stage did not finish before the review stopped. Calling `POST /reviews/{review_id}/continue` resumes discovery for these verifiers.",
+            "items": {
+              "enum": [
+                "fact",
+                "citation",
+                "math",
+                "visual",
+                "logic",
+                "reference"
+              ],
+              "type": "string"
+            },
+            "title": "Pending Verifiers",
+            "type": "array"
+          },
           "progress": {
             "anyOf": [
               {
@@ -9240,7 +9823,7 @@
                 "type": "null"
               }
             ],
-            "description": "Statements, citations, and figure references found past `max_checks`, in document order. Send any `fact` or `citation` item to `POST /check` with `review_id`, `verifier: item.verifier`, and `items: [{\"review_index\": item.index}]` to check it (`visual` items cannot be checked via `/check`). Null until the draft is read.",
+            "description": "Items found in the document that were not checked (past `max_checks`, or unassessed when a review stopped early), in document order. Call `POST /reviews/{review_id}/continue` (with `item_ids` or without arguments to check all remaining items) to check them. Null until the draft is read.",
             "title": "Unchecked"
           },
           "more_claims": {
@@ -9868,7 +10451,8 @@
                   "citation",
                   "math",
                   "visual",
-                  "logic"
+                  "logic",
+                  "reference"
                 ],
                 "type": "string"
               },
@@ -9993,22 +10577,45 @@
         "type": "object"
       },
       "UncheckedItemOut": {
-        "description": "An unchecked statement, citation, or figure reference found past the review's `max_checks` budget.",
+        "description": "An unchecked item found in the document (past `max_checks` or unassessed when the review stopped early).",
         "properties": {
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stable opaque identifier (`itm_...`) for this unchecked item; pass in `item_ids` to `POST /reviews/{review_id}/continue` to check it.",
+            "title": "Item Id"
+          },
           "verifier": {
-            "description": "Which verifier this unchecked item belongs to (`fact` for statements, `citation` for paired citations, `visual` for figure references past budget; `visual` items cannot be checked individually via `POST /check`).",
+            "description": "Which verifier this unchecked item belongs to (`fact`, `citation`, `math`, `visual`, `logic`, or `reference`).",
             "enum": [
               "fact",
               "citation",
-              "visual"
+              "math",
+              "visual",
+              "logic",
+              "reference"
             ],
             "title": "Verifier",
             "type": "string"
           },
           "index": {
-            "description": "0-based index within the parent review for this verifier; pass as `items[].review_index` to `POST /check` with `review_id` (for `fact` and `citation` items).",
-            "title": "Index",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "deprecated": true,
+            "description": "Deprecated: use `item_id` with `POST /reviews/{review_id}/continue` instead.",
+            "title": "Index"
           },
           "statement": {
             "description": "The extracted statement text.",
@@ -10024,7 +10631,7 @@
                 "type": "null"
               }
             ],
-            "description": "For `verifier=\"citation\"`, the URL, DOI, or legal citation string paired with the statement; for `verifier=\"visual\"`, the figure reference (for example, `Figure 1`); null for `verifier=\"fact\"`.",
+            "description": "For `verifier=\"citation\"`, the URL, DOI, or legal citation string paired with the statement; for `verifier=\"visual\"`, the figure reference (for example, `Figure 1`); null for other verifiers.",
             "title": "Citation"
           },
           "positions": {
@@ -10038,10 +10645,144 @@
         },
         "required": [
           "verifier",
-          "index",
           "statement"
         ],
         "title": "UncheckedItemOut",
+        "type": "object"
+      },
+      "VisualFindingDetailOut": {
+        "description": "Visual-verifier (`verifier == 'visual'`) exhibit vs. prose details.",
+        "properties": {
+          "figure_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Label of the figure, chart, or table (e.g. `Figure 3`).",
+            "title": "Figure Label"
+          },
+          "figure_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Value or excerpt shown in the visual exhibit.",
+            "title": "Figure Value"
+          },
+          "prose_claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Conflicting value or assertion stated in the draft prose.",
+            "title": "Prose Claim"
+          }
+        },
+        "title": "VisualFindingDetailOut",
+        "type": "object"
+      },
+      "ReviewContinueAcceptedOut": {
+        "description": "Receipt returned by ``POST /api/v1/reviews/{review_id}/continue`` (``202 Accepted``).",
+        "properties": {
+          "review_id": {
+            "description": "Parent review identifier (poll `GET /reviews/{review_id}`).",
+            "title": "Review Id",
+            "type": "string"
+          },
+          "continuation": {
+            "$ref": "#/components/schemas/ReviewContinuationOut",
+            "description": "Status summary for the admitted continuation run."
+          },
+          "poll_after_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Suggested polling interval in seconds for `GET /reviews/{review_id}`; null once terminal.",
+            "title": "Poll After Seconds"
+          }
+        },
+        "required": [
+          "review_id",
+          "continuation"
+        ],
+        "title": "ReviewContinueAcceptedOut",
+        "type": "object"
+      },
+      "ReviewContinueIn": {
+        "additionalProperties": false,
+        "description": "Request body for ``POST /api/v1/reviews/{review_id}/continue``.",
+        "properties": {
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Specific `item_id` values (`itm_...`) from `unchecked[]` (or unbilled failed `findings[]`) to check. Cannot be combined with `verifiers`.",
+            "title": "Item Ids"
+          },
+          "verifiers": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "fact",
+                    "citation",
+                    "math",
+                    "visual",
+                    "logic",
+                    "reference"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional subset of verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`) to continue. Cannot be combined with `item_ids`.",
+            "title": "Verifiers"
+          },
+          "max_checks": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Maximum number of checks to run in this continuation (>= 1). Omit to run all eligible items.",
+            "title": "Max Checks"
+          }
+        },
+        "title": "ReviewContinueIn",
         "type": "object"
       },
       "CheckOut": {
@@ -10336,6 +11077,31 @@
             ],
             "title": "Review Id"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Ids"
+          },
           "purged_at": {
             "anyOf": [
               {
@@ -10384,7 +11150,7 @@
         "properties": {
           "verifier": {
             "default": "fact",
-            "description": "Which verifier to run: 'fact', 'citation', 'math', or 'logic'.",
+            "description": "Which verifier to run: 'fact' or 'citation' ('math' and 'logic' on /check are deprecated \u2014 use POST /review with verifiers=['math'] or ['logic']).",
             "enum": [
               "fact",
               "citation",
@@ -10404,7 +11170,8 @@
                 "type": "null"
               }
             ],
-            "description": "Optional `review_id` of an existing `/review` owned by the caller. When set, `/check` inherits the review's `language`, `exclude_sources`, entity glossary `context`, `supplied_sources`, and statement `positions`, and records the completed findings on the review.",
+            "deprecated": true,
+            "description": "Deprecated: use `POST /api/v1/reviews/{review_id}/continue` to check remaining items on a review.",
             "title": "Review Id"
           },
           "suggest_edits": {
@@ -10557,7 +11324,8 @@
                 "type": "null"
               }
             ],
-            "description": "With `review_id`: 0-based statement index (`unchecked[].index` for `fact`, `math`, and `logic`) or citation occurrence index (`unchecked[].index` for `citation`) in the parent review.",
+            "deprecated": true,
+            "description": "Deprecated: use `POST /api/v1/reviews/{review_id}/continue` with `item_ids` instead.",
             "title": "Review Index"
           },
           "positions": {
@@ -10632,7 +11400,8 @@
                 "type": "null"
               }
             ],
-            "description": "With `review_id` and `verifier=\"citation\"`: optional citation string from `unchecked[].citation`.",
+            "deprecated": true,
+            "description": "Deprecated: use `POST /api/v1/reviews/{review_id}/continue` with `item_ids` instead.",
             "title": "Citation"
           },
           "quotes": {
@@ -11140,6 +11909,31 @@
               }
             ],
             "title": "Review Id"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Ids"
           },
           "purged_at": {
             "anyOf": [
@@ -12027,6 +12821,68 @@
         "title": "ReviewWebhookPayload",
         "type": "object"
       },
+      "ReviewContinuationWebhookPayload": {
+        "description": "Body of ``review.continuation.completed`` / ``review.continuation.failed`` / ``review.continuation.cancelled``.",
+        "properties": {
+          "event": {
+            "enum": [
+              "review.continuation.completed",
+              "review.continuation.failed",
+              "review.continuation.cancelled"
+            ],
+            "title": "Event",
+            "type": "string"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "review_id": {
+            "title": "Review Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "continuation": {
+            "$ref": "#/components/schemas/ReviewContinuationOut"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewFullOut"
+          },
+          "attempt": {
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "delivered_at": {
+            "title": "Delivered At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event",
+          "event_id",
+          "review_id",
+          "run_id",
+          "status",
+          "continuation",
+          "review",
+          "attempt",
+          "delivered_at"
+        ],
+        "title": "ReviewContinuationWebhookPayload",
+        "type": "object"
+      },
       "CitecheckWebhookPayload": {
         "description": "Body of ``citecheck.completed`` / ``citecheck.failed`` / ``citecheck.cancelled``.\n\n``event_id`` is stable per (check, event): dedupe on it.",
         "properties": {
@@ -12761,7 +13617,7 @@
           "type": "string",
           "maxLength": 255
         },
-        "description": "Use a unique key for each request. Reuse it with the same input to retry safely. Responses are normally cached for 24 hours. Concurrent submissions can return `409 idempotency_conflict`. Reusing a cached key with different input returns `422 idempotency_body_mismatch`."
+        "description": "Use a unique key for each request. Reuse it with the same input to retry safely. Responses are normally cached for 24 hours; replayed responses include the `Idempotent-Replayed: true` header (this response was stored; this request started no new work). Concurrent submissions can return `409 idempotency_conflict`. Reusing a cached key with different input returns `422 idempotency_body_mismatch`."
       }
     },
     "headers": {
@@ -12783,6 +13639,15 @@
         "schema": {
           "type": "string",
           "format": "uri-reference"
+        }
+      },
+      "IdempotentReplayed": {
+        "description": "Present with value `\"true\"` on replayed responses. This response was stored; this request started no new work.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "true"
+          ]
         }
       }
     }
@@ -12993,6 +13858,69 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ReviewWebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Your endpoint should return 2xx within 5 seconds. Non-2xx triggers retries at 10s / 60s / 600s (3 retries after the initial delivery, 4 attempts total)."
+          }
+        }
+      }
+    },
+    "review.continuation.completed": {
+      "post": {
+        "summary": "review.continuation.completed",
+        "description": "Fires once when a continuation (POST /reviews/{review_id}/continue) ends with every planned check done; switch on `event` and dedupe on `event_id`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewContinuationWebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Your endpoint should return 2xx within 5 seconds. Non-2xx triggers retries at 10s / 60s / 600s (3 retries after the initial delivery, 4 attempts total)."
+          }
+        }
+      }
+    },
+    "review.continuation.failed": {
+      "post": {
+        "summary": "review.continuation.failed",
+        "description": "Fires once when a continuation ends without a result (not enough checks, an outage).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewContinuationWebhookPayload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "Your endpoint should return 2xx within 5 seconds. Non-2xx triggers retries at 10s / 60s / 600s (3 retries after the initial delivery, 4 attempts total)."
+          }
+        }
+      }
+    },
+    "review.continuation.cancelled": {
+      "post": {
+        "summary": "review.continuation.cancelled",
+        "description": "Fires once when POST /reviews/{review_id}/cancel stopped a continuation; what was not delivered was not charged.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewContinuationWebhookPayload"
               }
             }
           }

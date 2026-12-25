@@ -4,23 +4,28 @@
 
 Three canonical calls check the statements, figures, logic, visuals, and
 citations in your work — ``review`` (a whole document), ``extract`` (pull
-verifiable statements out of text or a file), and ``check`` (run one verifier
-on 1-20 items):
+verifiable factual statements out of text or a file), and ``check`` (run one
+verifier on 1-20 items). ``continue_review`` checks what a finished review left
+open:
 
     from lenz_io import Lenz
     client = Lenz()  # reads LENZ_API_KEY
 
     # 1. /review — whole document across fact, citation, math, visual, logic, and reference verifiers
-    review = client.review_and_wait(text=draft)
+    review = client.review_and_wait(text=draft, max_checks=25)
     for finding in review.findings:
         if finding.is_issue:
             print(finding.verifier, finding.verdict, finding.statement)
 
-    # 2. /extract — pull verifiable statements out of text (1 check when ≥1 returned, 0 cached/empty)
+    # Check what the review left open, without resubmitting the document
+    if review.unchecked or review.pending_verifiers:
+        review = client.continue_review_and_wait(review.review_id)
+
+    # 2. /extract — pull verifiable factual statements out of text (1 check when ≥1 returned, 0 cached/empty)
     out = client.extract(text=llm_output)
     statements = [s.statement for s in out.statements]
 
-    # 3. /check — run one verifier ('fact' | 'citation' | 'math' | 'logic') on up to 20 items
+    # 3. /check — run one verifier ('fact' | 'citation') on up to 20 items
     checked = client.check_and_wait(verifier="fact", items=statements[:20])
     for finding in checked.findings:
         print(finding.verdict, finding.statement)
@@ -155,6 +160,9 @@ from .models import (
     ReviewCitationFailure,
     ReviewCitationIssue,
     ReviewClaim,
+    ReviewContinuation,
+    ReviewContinuationProgress,
+    ReviewContinueAccepted,
     ReviewEscalateInput,
     ReviewExport,
     ReviewExportFormat,
@@ -202,12 +210,15 @@ from .models import (
     VisualFindingDetail,
 )
 from .webhooks import (
+    REVIEW_CONTINUATION_EVENTS,
     CertificateTimestamped,
     CertificateWithdrawn,
     CheckEvent,
     CheckWebhookPayload,
     CitecheckEvent,
     LenzWebhooks,
+    ReviewContinuationEvent,
+    ReviewContinuationWebhookPayload,
     ReviewEvent,
     VerificationCancelled,
     VerificationCompleted,
@@ -223,6 +234,7 @@ __all__ = [
     "DEFAULT_BASE_URL",
     "MAX_RETRY_AFTER_SLEEP",
     "NOT_GIVEN",
+    "REVIEW_CONTINUATION_EVENTS",
     "USAGE_ERROR_CODES",
     "AccuracyVerdict",
     "AssessClaim",
@@ -325,6 +337,11 @@ __all__ = [
     "ReviewCitationFailure",
     "ReviewCitationIssue",
     "ReviewClaim",
+    "ReviewContinuation",
+    "ReviewContinuationEvent",
+    "ReviewContinuationProgress",
+    "ReviewContinuationWebhookPayload",
+    "ReviewContinueAccepted",
     "ReviewEscalateInput",
     "ReviewEvent",
     "ReviewExport",

@@ -373,6 +373,8 @@ NEW_NESTED_FIELDS = {
     "stats",
     "warnings",
     "result",
+    "continuation",
+    "pending_verifiers",
 }
 
 
@@ -515,6 +517,9 @@ def test_model_schemas_match_the_previous_release() -> None:
         "stats",
         "math",
         "visual",
+        "item_id",
+        "continuation",
+        "pending_verifiers",
     }
     # ``language`` is a field of other models too, so it is dropped from
     # ``ExtractedClaims`` alone; ``test_extract_result_exposes_language`` pins it.
@@ -556,6 +561,9 @@ def test_model_schemas_match_the_previous_release() -> None:
         "Stats",
         "TriageCounts",
         "RunWarning",
+        "ReviewContinuation",
+        "ReviewContinuationProgress",
+        "ReviewContinueAccepted",
     }
     retired_since_frozen = {"similar_claims", "domain", "entities", "key_entities"}
     retired_from_models: dict[str, set[str]] = {}

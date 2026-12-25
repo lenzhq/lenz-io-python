@@ -117,6 +117,16 @@ ADDENDA = {
             job_id="review id",
         ),
     ],
+    ("AsyncLenz", "continue_review_and_wait"): [
+        _CALLBACK.format(name="on_update"),
+        _ABORT.format(
+            job="continuation",
+            cancel="cancel_review(review_id, run_id=run_id)",
+            per="",
+            charge=_JOB_CHARGE.format(job="continuation"),
+            job_id="run id",
+        ),
+    ],
     ("AsyncLenz", "citecheck_and_wait"): [
         _CALLBACK.format(name="on_update"),
         _ABORT.format(

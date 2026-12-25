@@ -145,6 +145,7 @@ PARITY: dict[str, tuple[str, str]] = {
     "cancel": ("cancel", "call"),
     "review": ("review", "call"),
     "review_file": ("reviewFile", "call"),
+    "continue_review": ("continueReview", "call"),
     "get_review": ("getReview", "call"),
     "export_review": ("exportReview", "call"),
     "cancel_review": ("cancelReview", "call"),
@@ -166,6 +167,7 @@ PARITY: dict[str, tuple[str, str]] = {
     "verify_batch_and_wait": ("verifyBatchAndWait", "submit_wait"),
     "review_and_wait": ("reviewAndWait", "submit_wait"),
     "review_file_and_wait": ("reviewFileAndWait", "submit_wait"),
+    "continue_review_and_wait": ("continueReviewAndWait", "submit_wait"),
     "citecheck_and_wait": ("citecheckAndWait", "submit_wait"),
     "check_and_wait": ("checkAndWait", "submit_wait"),
     "list_reviews": ("listReviews", "call"),
@@ -295,6 +297,26 @@ CALLS: dict[str, tuple[Run, Answers]] = {
         lambda c, o: c.review_file(b"PK\x03\x04fake", filename="test.docx", idempotency_key=PINNED, **o),
         {("POST", "/review/file"): [S503, (202, {"review_id": RID, "status": "queued"})]},
     ),
+    "continue_review": (
+        lambda c, o: c.continue_review(RID, idempotency_key=PINNED, **o),
+        {
+            ("POST", f"/reviews/{RID}/continue"): [
+                S503,
+                (
+                    202,
+                    {
+                        "review_id": RID,
+                        "continuation": {
+                            "run_id": "run_1",
+                            "status": "queued",
+                            "progress": {"total": 2, "completed": 0, "failed": 0, "remaining": 2},
+                        },
+                        "poll_after_seconds": 3,
+                    },
+                ),
+            ]
+        },
+    ),
     "get_review": (
         lambda c, o: c.get_review(RID, view="issues", **o),
         {("GET", f"/reviews/{RID}"): [S503, (200, REVIEW_DONE)]},
@@ -374,6 +396,51 @@ CALLS: dict[str, tuple[Run, Answers]] = {
         {
             ("POST", "/review/file"): [S503, (202, {"review_id": RID, "status": "queued"})],
             ("GET", f"/reviews/{RID}"): [(200, REVIEW_RUNNING), S503, (200, REVIEW_DONE)],
+        },
+    ),
+    "continue_review_and_wait": (
+        lambda c, o: c.continue_review_and_wait(RID, idempotency_key=PINNED, **o),
+        {
+            ("POST", f"/reviews/{RID}/continue"): [
+                S503,
+                (
+                    202,
+                    {
+                        "review_id": RID,
+                        "continuation": {
+                            "run_id": "run_1",
+                            "status": "queued",
+                            "progress": {"total": 1, "completed": 0, "failed": 0, "remaining": 1},
+                        },
+                        "poll_after_seconds": 3,
+                    },
+                ),
+            ],
+            ("GET", f"/reviews/{RID}"): [
+                (
+                    200,
+                    {
+                        **REVIEW_DONE,
+                        "continuation": {
+                            "run_id": "run_1",
+                            "status": "running",
+                            "progress": {"total": 1, "completed": 0, "failed": 0, "remaining": 1},
+                        },
+                    },
+                ),
+                S503,
+                (
+                    200,
+                    {
+                        **REVIEW_DONE,
+                        "continuation": {
+                            "run_id": "run_1",
+                            "status": "completed",
+                            "progress": {"total": 1, "completed": 1, "failed": 0, "remaining": 0},
+                        },
+                    },
+                ),
+            ],
         },
     ),
     "citecheck_and_wait": (

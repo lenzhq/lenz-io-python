@@ -40,7 +40,7 @@ from rich.markup import escape
 from lenz_io import Lenz
 from lenz_io._core import _is_bare_url
 from lenz_io.errors import LenzError, ReviewFailed, ReviewTimeout
-from lenz_io.models import Finding, ReviewFull, ReviewIssues, RunProgress
+from lenz_io.models import Finding, ReviewContinueAccepted, ReviewFull, ReviewIssues, RunProgress
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
@@ -88,7 +88,19 @@ def review(
         "--max-checks",
         metavar="N",
         min=0,
-        help="Check at most N items across all verifiers (>= 0; checks all when omitted).",
+        help="Check at most N items across all verifiers (>= 1; checks all when omitted). 0 is deprecated.",
+    ),
+    verifiers: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--verifier",
+        metavar="VERIFIER",
+        help="Run only this verifier: fact | citation | math | visual | logic | reference. Repeatable.",
+    ),
+    item_ids: list[str] | None = typer.Option(  # noqa: B008
+        None,
+        "--item-id",
+        metavar="ITEM_ID",
+        help="With --continue: run only this item (itm_...). Repeatable, up to 200; not with --verifier.",
     ),
     max_assessments: int = typer.Option(
         None,
@@ -126,6 +138,12 @@ def review(
     ),
     detach: bool = typer.Option(False, "--detach", help="Submit and exit; print the review_id to resume."),
     resume: str = typer.Option(None, "--resume", metavar="REVIEW_ID", help="Pick up a review started earlier."),
+    continue_id: str | None = typer.Option(
+        None,
+        "--continue",
+        metavar="REVIEW_ID",
+        help="Check what a finished review left open, without resubmitting the draft.",
+    ),
     timeout: float = typer.Option(600.0, "--timeout", help="Max seconds to wait."),
     source_file: list[str] | None = typer.Option(  # noqa: B008
         None,
@@ -200,7 +218,57 @@ def review(
             if draft and _URL.match(draft.strip()):
                 raise CLIError("--export is not supported for URL drafts.", code="invalid_usage", exit_code=2)
 
-        if resume:
+        if continue_id:
+            if resume:
+                raise CLIError("Cannot combine --continue with --resume.", code="invalid_usage", exit_code=2)
+            if draft or source_file:
+                raise CLIError("Pass either a draft or --continue, not both.", code="invalid_usage", exit_code=2)
+            if start_page is not None or end_page is not None:
+                raise CLIError(
+                    "Cannot combine --start-page or --end-page with --continue.", code="invalid_usage", exit_code=2
+                )
+            if context is not None:
+                raise CLIError("Cannot combine --context with --continue.", code="invalid_usage", exit_code=2)
+            if exclude_sources:
+                raise CLIError("Cannot combine --exclude-sources with --continue.", code="invalid_usage", exit_code=2)
+            if language is not None:
+                raise CLIError("Cannot combine --language with --continue.", code="invalid_usage", exit_code=2)
+            if max_assessments is not None or max_verifications is not None or max_citations is not None:
+                raise CLIError(
+                    "Cannot combine --max-assessments, --max-verifications, or --max-citations with --continue.",
+                    code="invalid_usage",
+                    exit_code=2,
+                )
+            if item_ids and verifiers:
+                raise CLIError("Cannot combine --item-id with --verifier.", code="invalid_usage", exit_code=2)
+            if max_checks is not None and max_checks < 1:
+                raise CLIError("--max-checks must be at least 1 with --continue.", code="invalid_usage", exit_code=2)
+            review_id = continue_id
+            cont_kw: dict[str, Any] = {}
+            if item_ids:
+                cont_kw["item_ids"] = list(item_ids)
+            if verifiers:
+                cont_kw["verifiers"] = [v.strip().lower() for v in verifiers]
+            if max_checks is not None:
+                cont_kw["max_checks"] = max_checks
+            cont_res = client.continue_review(review_id, **cont_kw)
+            if isinstance(cont_res, ReviewContinueAccepted):
+                run_id = cont_res.continuation.run_id
+                if detach:
+                    _emit_continuation_detached(out, review_id, run_id)
+                    return
+                try:
+                    final = _wait_continuation(client, out, review_id, run_id, timeout)
+                except LenzError as exc:
+                    exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
+                    raise
+            else:
+                final = cont_res
+        elif resume:
+            if item_ids or verifiers:
+                raise CLIError(
+                    "Cannot combine --item-id or --verifier with --resume.", code="invalid_usage", exit_code=2
+                )
             if start_page is not None or end_page is not None:
                 raise CLIError(
                     "Cannot combine --start-page or --end-page with --resume.", code="invalid_usage", exit_code=2
@@ -212,7 +280,15 @@ def review(
             if draft or source_file:
                 raise CLIError("Pass either a draft or --resume, not both.", code="invalid_usage", exit_code=2)
             review_id = resume
+            try:
+                final = _wait(client, out, review_id, timeout)
+            except LenzError as exc:
+                # The review was accepted and may still finish: say how to get it.
+                exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
+                raise
         else:
+            if item_ids:
+                raise CLIError("--item-id requires --continue.", code="invalid_usage", exit_code=2)
             if start_page is not None and end_page is not None and start_page > end_page:
                 raise CLIError(
                     "--start-page must be less than or equal to --end-page.", code="invalid_usage", exit_code=2
@@ -257,6 +333,8 @@ def review(
                 review_file_kw: dict[str, Any] = {}
                 if exclude_sources:
                     review_file_kw["exclude_sources"] = list(exclude_sources)
+                if verifiers:
+                    review_file_kw["verifiers"] = [v.strip().lower() for v in verifiers]
                 started = client.review_file(
                     file_path,
                     max_checks=max_checks,
@@ -277,6 +355,8 @@ def review(
                     review_kw["context"] = context
                 if exclude_sources:
                     review_kw["exclude_sources"] = list(exclude_sources)
+                if verifiers:
+                    review_kw["verifiers"] = [v.strip().lower() for v in verifiers]
                 started = client.review(
                     text,
                     max_checks=max_checks,
@@ -292,12 +372,12 @@ def review(
             if detach:
                 _emit_detached(out, review_id)
                 return
-        try:
-            final = _wait(client, out, review_id, timeout)
-        except LenzError as exc:
-            # The review was accepted and may still finish: say how to get it.
-            exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
-            raise
+            try:
+                final = _wait(client, out, review_id, timeout)
+            except LenzError as exc:
+                # The review was accepted and may still finish: say how to get it.
+                exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
+                raise
 
         if export_path and export_fmt:
             if final.status != "completed":
@@ -442,6 +522,54 @@ def _emit_detached(out: Output, review_id: str) -> None:
     else:
         out.console.print(f"Review started (review {review_id}).")
         out.console.print(f"[dim]Read it with:[/dim] lenz review --resume {review_id}")
+
+
+def _emit_continuation_detached(out: Output, review_id: str, run_id: str) -> None:
+    if out.json_mode:
+        out.emit_json({"status": "submitted", "review_id": review_id, "run_id": run_id})
+    else:
+        out.console.print(f"Continuation started (review {review_id}, run {run_id}).")
+        out.console.print(f"[dim]Read the review with:[/dim] lenz review --resume {review_id}")
+
+
+def _wait_continuation(client: Lenz, out: Output, review_id: str, run_id: str, timeout: float) -> ReviewFull:
+    """Poll a review continuation to the end, with a live per-finding view on a terminal."""
+    live_ok = not out.json_mode and sys.stderr.isatty()
+    try:
+        if live_ok:
+            from rich.live import Live
+
+            with Live(render_progress(None), console=out.err, refresh_per_second=8, transient=True) as live:
+                return _wait_continuation_quiet(
+                    client, review_id, run_id, timeout, on_update=lambda rv: live.update(render_progress(rv))
+                )
+        return _wait_continuation_quiet(client, review_id, run_id, timeout, on_update=None)
+    except KeyboardInterrupt:
+        if out.json_mode:
+            out.emit_json({"status": "interrupted", "review_id": review_id, "run_id": run_id})
+        else:
+            out.err.print(
+                f"\n[yellow]Still running server-side.[/yellow] Resume with:\n  lenz review --resume {review_id}"
+            )
+        raise SystemExit(130) from None
+    except ReviewTimeout:
+        raise CLIError(
+            f"Timed out after {timeout:g}s; the review keeps running server-side.",
+            code="timeout",
+            fix=f"lenz review --resume {review_id}",
+            exit_code=EXIT_OTHER,
+        ) from None
+
+
+def _wait_continuation_quiet(
+    client: Lenz, review_id: str, run_id: str, timeout: float, *, on_update: Any
+) -> ReviewFull:
+    try:
+        return client._wait_review_continuation(review_id, run_id, timeout=timeout, on_update=on_update)
+    except ReviewFailed as exc:
+        if exc.review is None:
+            raise
+        return exc.review
 
 
 def _wait(client: Lenz, out: Output, review_id: str, timeout: float) -> ReviewFull:
