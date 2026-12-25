@@ -1375,7 +1375,7 @@ if checked.status == "completed":
 review = client.wait_for_review("rev_abc123")
 ```
 
-A continuation that outlives its `timeout` keeps running too. Read that run by
+A continuation that outlives its `timeout` keeps running too. Resume that run by
 its `run_id`; don't submit it again:
 
 ```python
@@ -1384,8 +1384,12 @@ from lenz_io import ReviewTimeout
 try:
     review = client.continue_review_and_wait("rev_abc123", timeout=30)
 except ReviewTimeout as exc:
+    # Read the run once, without waiting:
     review = client.get_review(exc.review_id, run_id=exc.run_id)
     print(review.continuation.status if review.continuation else review.status)
+
+    # Or resume waiting until it ends:
+    review = client.wait_for_review(exc.review_id, run_id=exc.run_id)
 ```
 
 ## Stopping a run

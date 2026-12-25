@@ -117,6 +117,13 @@ ADDENDA = {
             job_id="review id",
         ),
     ],
+    ("AsyncLenz", "wait_for_review"): [
+        _CALLBACK.format(name="on_update"),
+        "``cancel_on_abort`` (default ``False``, async only): when the task awaiting this call is cancelled, "
+        "also cancel the review on the server or, when ``run_id`` is given, only that continuation run. "
+        "This call's own ``timeout`` running out never cancels anything. Without the flag, a cancelled "
+        "await only stops waiting: the run continues and is charged as usual.",
+    ],
     ("AsyncLenz", "continue_review_and_wait"): [
         _CALLBACK.format(name="on_update"),
         _ABORT.format(

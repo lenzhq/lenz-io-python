@@ -1828,12 +1828,12 @@ class AsyncLenz:
         headers = _key_header(job_key)
         path = f"/reviews/{rid}/continue"
         body = await self._recovering(
-            _continue_started_by_conflict,
+            lambda exc: _continue_started_by_conflict(exc, review_id),
             "POST",
             path,
             json=payload,
             headers=headers,
-            conflict_settles=_names_the_continuation,
+            conflict_settles=_names_the_continuation(review_id),
             options=options,
         )
         if isinstance(body, ReviewContinueAccepted):
@@ -2055,17 +2055,52 @@ class AsyncLenz:
         self,
         review_id: str,
         *,
+        run_id: str | None = None,
         timeout: float = 600.0,
         on_update: Callable[[ReviewFull], Awaitable[object] | None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
         cancel_on_abort: bool = False,
     ) -> ReviewFull:
-        """Poll an existing review until it reaches a terminal state.
+        """Poll an existing review, or one continuation of it, until it reaches a
+        terminal state. Returns the updated ``ReviewFull``.
 
-        Returns the completed ``ReviewFull``.
+        With no ``run_id``, polls the review until its ``status`` is
+        ``completed``, ``failed``, or ``cancelled``.
+
+        ``run_id`` (optional): wait for that continuation run instead. Polls
+        ``GET /reviews/{review_id}?run_id={run_id}`` until
+        ``review.continuation.status`` is ``completed``, ``failed``, or
+        ``cancelled``. Use it to resume a wait after
+        :meth:`continue_review_and_wait` timed out, or to wait for a run started
+        with :meth:`continue_review`.
+
+        ``timeout`` is the total seconds to wait (default 600), and ``on_update``
+        is called on each intermediate poll.
+
+        Raises :class:`ReviewFailed` when the review or continuation fails or is
+        cancelled, and :class:`ReviewTimeout` when ``timeout`` expires. The run
+        keeps going server-side after a timeout.
+
+        ``on_update`` may also be a coroutine function, or return an awaitable: it is awaited before
+        the poll continues.
+
+        ``cancel_on_abort`` (default ``False``, async only): when the task awaiting this call is
+        cancelled, also cancel the review on the server or, when ``run_id`` is given, only that
+        continuation run. This call's own ``timeout`` running out never cancels anything. Without
+        the flag, a cancelled await only stops waiting: the run continues and is charged as usual.
         """
         timeout = _wait_budget(timeout, 600.0, "wait_for_review()")
         options = _call_options(None, None, extra_headers, "wait_for_review()")
+        checked_run_id = _optional_query_str(run_id, "run_id")
+        if checked_run_id is not None:
+            return await self._wait_review_continuation(
+                review_id,
+                checked_run_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+                cancel_on_abort=cancel_on_abort,
+            )
         return await self._wait_review(
             review_id,
             timeout=timeout,
@@ -2999,6 +3034,7 @@ class AsyncLenz:
             timed_out=timed_out,
             options=_call_options(None, None, extra_headers, "review_and_wait()"),
             abort=("review", review_id) if cancel_on_abort else None,
+            abort_run_id=review_id if cancel_on_abort else None,
             replayed=replayed,
         )
 
@@ -3289,6 +3325,8 @@ class AsyncLenz:
         job's end) is logged at WARNING with its id, nothing else."""
 
         async def one(job_id: str) -> None:
+            is_continuation = kind == "review" and run_id is not None and run_id != job_id
+            log_id = run_id if is_continuation else job_id
             try:
                 if kind == "task":
                     task = await self.cancel(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
@@ -3299,8 +3337,11 @@ class AsyncLenz:
                             job_id, run_id=run_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0
                         )
                         cont = review.continuation
-                        stopped = (cont is not None and cont.status == "cancelled") or review.status == "cancelled"
-                        status = cont.status if cont is not None else review.status
+                        if run_id == job_id:
+                            stopped, status = review.status == "cancelled", review.status
+                        else:
+                            stopped = cont is not None and cont.status == "cancelled"
+                            status = cont.status if cont is not None else review.status
                     else:
                         review = await self.cancel_review(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                         stopped, status = review.status == "cancelled", review.status
@@ -3314,7 +3355,7 @@ class AsyncLenz:
                 logger.warning(
                     "cancel_on_abort: cancelling %s %s failed (%s); it may still finish and be charged",
                     kind,
-                    job_id,
+                    log_id,
                     type(exc).__name__,
                 )
                 return
@@ -3322,7 +3363,7 @@ class AsyncLenz:
                 logger.warning(
                     "cancel_on_abort: %s %s was not cancelled (it is %s); it is charged as usual",
                     kind,
-                    job_id,
+                    log_id,
                     status,
                 )
 

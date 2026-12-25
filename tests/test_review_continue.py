@@ -1,5 +1,6 @@
-"""Wave A tests: ``continue_review``, ``continue_review_and_wait``, ``run_id``,
-``item_id``, ``pending_verifiers``, continuation webhooks, and CLI ``--continue``.
+"""Review continuation tests: ``continue_review``, ``continue_review_and_wait``,
+``wait_for_review(run_id=...)``, ``run_id``, ``item_id``, ``pending_verifiers``,
+continuation webhooks, and CLI ``--continue`` / ``--resume --run-id``.
 
 Most client tests run against BOTH ``Lenz`` and ``AsyncLenz`` via ``any_client``.
 """
@@ -228,6 +229,34 @@ class TestContinueReview:
         assert res.settled_by_conflict is True
         assert res.idempotent_replayed is False
 
+    def test_409_flat_run_id_settles_and_mismatched_review_id_does_not(self, c: Any) -> None:
+        flat_body = {
+            "detail": "Request with this Idempotency-Key is already in progress.",
+            "code": "idempotency_conflict",
+            "review_id": "rev_1",
+            "run_id": "run_flat",
+        }
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_1/continue").respond(409, json=flat_body)
+            res = c.continue_review("rev_1", idempotency_key="same-flat")
+        assert isinstance(res, ReviewContinueAccepted)
+        assert res.review_id == "rev_1"
+        assert res.run_id == "run_flat"
+        assert res.settled_by_conflict is True
+
+        mismatched = {
+            "detail": "Request with this Idempotency-Key is already in progress.",
+            "code": "idempotency_conflict",
+            "review_id": "rev_OTHER",
+            "run_id": "run_other",
+        }
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_1/continue").respond(409, json=mismatched)
+            with pytest.raises(LenzError) as exc_info:
+                c.continue_review("rev_1", idempotency_key="same-other", max_retries=0)
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.code == "idempotency_conflict"
+
     def test_409_review_running_raises_non_retryable_error(self, c: Any) -> None:
         with respx.mock(base_url=BASE) as r:
             r.post("/reviews/rev_1/continue").respond(
@@ -274,6 +303,7 @@ class TestContinueReview:
             ("rev_1", {"item_ids": "itm_1"}, "invalid_argument", "item_ids"),
             ("rev_1", {"item_ids": [123]}, "invalid_argument", "item_ids[0]"),
             ("rev_1", {"item_ids": ["itm_1", "   "]}, "blank_item", "item_ids[1]"),
+            ("rev_1", {"item_ids": [f"itm_{i}" for i in range(201)]}, "invalid_argument", "item_ids"),
             ("rev_1", {"verifiers": []}, "empty_list", "verifiers"),
             ("rev_1", {"verifiers": "fact"}, "invalid_argument", "verifiers"),
             ("rev_1", {"verifiers": ["bogus"]}, "invalid_argument", "verifiers"),
@@ -507,6 +537,61 @@ class TestContinueReviewAndWait:
         assert get_route.call_count == 2
         assert res.continuation is not None and res.continuation.status == "completed"
 
+    def test_poll_rejects_missing_or_mismatched_continuation_run_id(self, c: Any) -> None:
+        missing_run = _review_payload(
+            review_id="rev_1",
+            status="completed",
+            continuation={"status": "completed", "progress": {"total": 1, "completed": 1, "failed": 0, "remaining": 0}},
+        )
+        wrong_run = _review_payload(
+            review_id="rev_1",
+            status="completed",
+            continuation=_cont_payload(run_id="run_OTHER", status="completed", total=1, completed=1),
+        )
+        right_run = _review_payload(
+            review_id="rev_1",
+            status="completed",
+            continuation=_cont_payload(run_id="run_expected", status="completed", total=1, completed=1),
+        )
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_1/continue").respond(
+                202, json=_accepted_payload(review_id="rev_1", run_id="run_expected", poll_after_seconds=1)
+            )
+            get_route = r.get("/reviews/rev_1").mock(
+                side_effect=[
+                    httpx.Response(200, json=missing_run),
+                    httpx.Response(200, json=wrong_run),
+                    httpx.Response(200, json=right_run),
+                ]
+            )
+            res = c.continue_review_and_wait("rev_1", timeout=10.0)
+        assert get_route.call_count == 3
+        assert res.continuation is not None and res.continuation.run_id == "run_expected"
+
+    def test_wait_for_review_with_run_id_polls_continuation(self, c: Any) -> None:
+        running = _review_payload(
+            review_id="rev_1",
+            status="completed",
+            continuation=_cont_payload(run_id="run_res_1", status="running", total=2, completed=1),
+        )
+        done = _review_payload(
+            review_id="rev_1",
+            status="completed",
+            continuation=_cont_payload(run_id="run_res_1", status="completed", total=2, completed=2),
+        )
+        with respx.mock(base_url=BASE) as r:
+            get_route = r.get("/reviews/rev_1").mock(
+                side_effect=[httpx.Response(200, json=running), httpx.Response(200, json=done)]
+            )
+            res = c.wait_for_review("rev_1", run_id="run_res_1", timeout=10.0)
+        assert get_route.call_count == 2
+        assert all(call.request.url.params.get("run_id") == "run_res_1" for call in get_route.calls)
+        assert res.continuation is not None and res.continuation.status == "completed"
+
+        with pytest.raises(LenzUsageError) as exc_info:
+            c.wait_for_review("rev_1", run_id="  ")
+        assert exc_info.value.code == "invalid_argument" and exc_info.value.param == "run_id"
+
     def test_404_during_poll_fails_fast(self, c: Any) -> None:
         with respx.mock(base_url=BASE) as r:
             r.post("/reviews/rev_1/continue").respond(
@@ -564,6 +649,83 @@ def test_async_continue_review_and_wait_cancel_on_abort_sends_run_id() -> None:
     reqs = asyncio.run(run())
     assert len(reqs) == 1
     assert reqs[0].url.params.get("run_id") == "run_abort"
+
+
+def test_async_cancel_on_abort_logs_run_id_when_continuation_lost_race(caplog: pytest.LogCaptureFixture) -> None:
+    import logging
+
+    async def run() -> None:
+        poll_started = asyncio.Event()
+
+        def handle_get(_request: httpx.Request) -> httpx.Response:
+            poll_started.set()
+            return httpx.Response(
+                200,
+                json=_review_payload(
+                    review_id="rev_1",
+                    status="cancelled",  # even if parent status is cancelled, continuation completed!
+                    continuation=_cont_payload(run_id="run_race", status="running", total=1, completed=0),
+                ),
+            )
+
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_1/continue").respond(
+                202, json=_accepted_payload(review_id="rev_1", run_id="run_race", poll_after_seconds=30)
+            )
+            r.get("/reviews/rev_1").mock(side_effect=handle_get)
+            r.post("/reviews/rev_1/cancel").respond(
+                200,
+                json=_review_payload(
+                    review_id="rev_1",
+                    status="cancelled",
+                    continuation=_cont_payload(run_id="run_race", status="completed", total=1, completed=1),
+                ),
+            )
+            async with AsyncLenz(api_key="lenz_test_key") as client:
+                task = asyncio.create_task(client.continue_review_and_wait("rev_1", cancel_on_abort=True))
+                await poll_started.wait()
+                await asyncio.sleep(0.01)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+
+    caplog.set_level(logging.WARNING, logger="lenz_io")
+    asyncio.run(run())
+    warnings = [rec.message for rec in caplog.records if "cancel_on_abort" in rec.message]
+    assert len(warnings) == 1
+    assert "run_race" in warnings[0]
+    assert "completed" in warnings[0]
+
+
+def test_async_original_review_cancel_on_abort_scopes_run_id_to_review_id() -> None:
+    async def run() -> list[httpx.Request]:
+        cancelled_reqs: list[httpx.Request] = []
+        poll_started = asyncio.Event()
+
+        def handle_get(_request: httpx.Request) -> httpx.Response:
+            poll_started.set()
+            return httpx.Response(200, json=_review_payload(review_id="rev_orig", status="running"))
+
+        def handle_cancel(request: httpx.Request) -> httpx.Response:
+            cancelled_reqs.append(request)
+            return httpx.Response(200, json=_review_payload(review_id="rev_orig", status="cancelled"))
+
+        with respx.mock(base_url=BASE) as r:
+            r.post("/review").respond(202, json={"review_id": "rev_orig", "status": "queued"})
+            r.get("/reviews/rev_orig").mock(side_effect=handle_get)
+            r.post("/reviews/rev_orig/cancel").mock(side_effect=handle_cancel)
+            async with AsyncLenz(api_key="lenz_test_key") as client:
+                task = asyncio.create_task(client.review_and_wait("Draft.", cancel_on_abort=True))
+                await poll_started.wait()
+                await asyncio.sleep(0.01)
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+        return cancelled_reqs
+
+    reqs = asyncio.run(run())
+    assert len(reqs) == 1
+    assert reqs[0].url.params.get("run_id") == "rev_orig"
 
 
 # ── get_review / cancel_review run_id + models ─────────────────────────────
@@ -675,10 +837,12 @@ class TestRunIdAndModels:
         assert review.unchecked[1].index is None
         assert review.pending_verifiers == ["visual", "reference"]
 
-        # Passing an UncheckedItem with index=None to legacy check() omits review_index cleanly.
+        # Omitted `index` defaults to None and omits `review_index` on legacy check().
+        omitted_item = UncheckedItem.model_validate({"item_id": "itm_u_1", "verifier": "fact", "statement": "Test."})
+        assert omitted_item.index is None
         with respx.mock(base_url=BASE) as r:
             route = r.post("/check").respond(200, json={"check_id": "chk_1", "status": "completed", "findings": []})
-            c.check(items=[UncheckedItem(item_id="itm_u_1", verifier="fact", statement="Test.")], verifier="fact")
+            c.check(items=[omitted_item], verifier="fact")
         assert json.loads(route.calls.last.request.content)["items"] == [{"statement": "Test."}]
 
     def test_public_exports_present(self) -> None:
@@ -880,7 +1044,153 @@ class TestCliReviewContinue:
             res_human = self._invoke("review", "--continue", "rev_cli_3", "--detach")
         assert res_human.exit_code == 0, res_human.output
         assert "rev_cli_3" in res_human.output
-        assert "run_det_2" in res_human.output
+        assert "--resume rev_cli_3 --run-id run_det_2" in res_human.output
+
+    def test_continue_failed_and_cancelled_exit_2_render_and_block_export(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        from rich.console import Console
+
+        class _Pretty(Output):
+            def __init__(self, *, json_mode: bool, no_color: bool) -> None:
+                super().__init__(json_mode=json_mode, no_color=True)
+                self.json_mode = json_mode
+                self.console = Console(file=None, no_color=True, width=200, highlight=False)
+
+        monkeypatch.setattr(app_mod, "Output", _Pretty)
+
+        failed_clean_parent = _review_payload(
+            review_id="rev_clean",
+            status="completed",
+            result="clean",
+            findings=[],
+            continuation=_cont_payload(
+                run_id="run_fail_cli",
+                status="failed",
+                total=2,
+                completed=0,
+                failed=2,
+                failure={"code": "upstream_unavailable", "hint": "Provider down."},
+            ),
+        )
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_clean/continue").respond(
+                202, json=_accepted_payload(review_id="rev_clean", run_id="run_fail_cli", poll_after_seconds=1)
+            )
+            r.get("/reviews/rev_clean").respond(200, json=failed_clean_parent)
+            res_fail = self._invoke("review", "--continue", "rev_clean", "--issues")
+        assert res_fail.exit_code == 2, res_fail.output
+        assert "Continuation failed: Provider down." in res_fail.output
+        assert "No issues." not in res_fail.output
+
+        # Export must be blocked when continuation failed.
+        export_out = tmp_path / "annotated.docx"
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_clean/continue").respond(
+                202, json=_accepted_payload(review_id="rev_clean", run_id="run_fail_cli", poll_after_seconds=1)
+            )
+            r.get("/reviews/rev_clean").respond(200, json=failed_clean_parent)
+            res_exp = self._invoke("review", "--continue", "rev_clean", "--export", str(export_out))
+        assert res_exp.exit_code == 2
+        assert not export_out.exists()
+
+        cancelled_clean_parent = _review_payload(
+            review_id="rev_clean",
+            status="completed",
+            result="clean",
+            findings=[],
+            continuation=_cont_payload(run_id="run_can_cli", status="cancelled", total=2, completed=0),
+        )
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_clean/continue").respond(
+                202, json=_accepted_payload(review_id="rev_clean", run_id="run_can_cli", poll_after_seconds=1)
+            )
+            r.get("/reviews/rev_clean").respond(200, json=cancelled_clean_parent)
+            res_can = self._invoke("review", "--continue", "rev_clean")
+        assert res_can.exit_code == 2, res_can.output
+        assert "Continuation cancelled." in res_can.output
+
+    def test_continue_issues_json_preserves_run_id_and_resume_with_run_id_polls(self) -> None:
+        running = _review_payload(
+            review_id="rev_r1",
+            status="completed",
+            result="clean",
+            findings=[],
+            continuation=_cont_payload(run_id="run_42", status="running", total=1, completed=0),
+        )
+        done = _review_payload(
+            review_id="rev_r1",
+            status="completed",
+            result="issues_found",
+            continuation=_cont_payload(run_id="run_42", status="completed", total=1, completed=1),
+        )
+        issues_view = _review_payload(
+            review_id="rev_r1",
+            view="issues",
+            status="completed",
+            result="issues_found",
+            continuation=_cont_payload(run_id="run_42", status="completed", total=1, completed=1),
+        )
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_r1/continue").respond(
+                202, json=_accepted_payload(review_id="rev_r1", run_id="run_42", poll_after_seconds=1)
+            )
+            get_route = r.get("/reviews/rev_r1").mock(
+                side_effect=[httpx.Response(200, json=done), httpx.Response(200, json=issues_view)]
+            )
+            res = self._invoke("review", "--continue", "rev_r1", "--issues", "--json")
+        assert res.exit_code == 1, res.output
+        assert get_route.calls[1].request.url.params.get("view") == "issues"
+        assert get_route.calls[1].request.url.params.get("run_id") == "run_42"
+
+        # `--resume rev_r1 --run-id run_42` polls until continuation completes even though parent is already completed.
+        with respx.mock(base_url=BASE) as r:
+            get_route = r.get("/reviews/rev_r1").mock(
+                side_effect=[httpx.Response(200, json=running), httpx.Response(200, json=done)]
+            )
+            res_resume = self._invoke("review", "--resume", "rev_r1", "--run-id", "run_42", "--json")
+        assert res_resume.exit_code == 1, res_resume.output
+        assert get_route.call_count == 2
+        assert all(c.request.url.params.get("run_id") == "run_42" for c in get_route.calls)
+
+    def test_continue_timeout_includes_run_id_hint(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        now = [0.0]
+
+        def fake_sleep(s: float) -> None:
+            now[0] += s
+
+        monkeypatch.setattr("lenz_io.client.time.monotonic", lambda: now[0])
+        monkeypatch.setattr("lenz_io.client.time.sleep", fake_sleep)
+        running = _review_payload(
+            review_id="rev_to",
+            status="completed",
+            continuation=_cont_payload(run_id="run_to", status="running", total=3, completed=0),
+        )
+        with respx.mock(base_url=BASE) as r:
+            r.post("/reviews/rev_to/continue").respond(
+                202, json=_accepted_payload(review_id="rev_to", run_id="run_to", poll_after_seconds=5)
+            )
+            r.get("/reviews/rev_to").respond(200, json=running)
+            res = self._invoke("review", "--continue", "rev_to", "--timeout", "1", "--json")
+        assert res.exit_code == 2
+        err = json.loads(res.stdout)["error"]
+        assert err["code"] == "timeout"
+        assert "--resume rev_to --run-id run_to" in res.stdout
+
+    def test_empty_continue_and_resume_ids_do_not_submit_new_review(self) -> None:
+        with respx.mock(base_url=BASE, assert_all_called=False) as r:
+            post_route = r.post("/review").respond(202, json={"review_id": "should_not_happen", "status": "queued"})
+            res_empty = runner.invoke(
+                app, normalize_argv(["review", "--continue", "", "--json"]), input="Some draft.\n"
+            )
+            res_blank = runner.invoke(
+                app, normalize_argv(["review", "--continue", "   ", "--json"]), input="Some draft.\n"
+            )
+            res_resume = runner.invoke(app, normalize_argv(["review", "--resume", "", "--json"]), input="Some draft.\n")
+        assert res_empty.exit_code == 2
+        assert res_blank.exit_code == 2
+        assert res_resume.exit_code == 2
+        assert post_route.call_count == 0
 
     def test_continue_live_human_progress(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from rich.console import Console
@@ -892,6 +1202,7 @@ class TestCliReviewContinue:
                 self.console = Console(file=None, no_color=True, width=200, highlight=False)
 
         monkeypatch.setattr(app_mod, "Output", _Pretty)
+        monkeypatch.setattr("lenz_io.cli.review.sys.stderr.isatty", lambda: True)
         running = _review_payload(
             review_id="rev_cli_4",
             status="completed",
@@ -921,14 +1232,20 @@ class TestCliReviewContinue:
         draft = tmp_path / "draft.md"
         draft.write_text("Hello world.\n", encoding="utf-8")
 
-        r1 = self._invoke("review", str(draft), "--continue", "rev_1", "--json")
-        assert r1.exit_code == 2
-
-        r2 = self._invoke("review", "--continue", "rev_1", "--resume", "rev_1", "--json")
-        assert r2.exit_code == 2
-
-        r3 = self._invoke("review", "--continue", "rev_1", "--verifier", "fact", "--item-id", "itm_1", "--json")
-        assert r3.exit_code == 2
-
-        r4 = self._invoke("review", "--continue", "rev_1", "--max-checks", "0", "--json")
-        assert r4.exit_code == 2
+        for args in (
+            ("review", str(draft), "--continue", "rev_1", "--json"),
+            ("review", "--continue", "rev_1", "--resume", "rev_1", "--json"),
+            ("review", "--continue", "rev_1", "--run-id", "run_1", "--json"),
+            ("review", "--continue", "rev_1", "--verifier", "fact", "--item-id", "itm_1", "--json"),
+            ("review", "--continue", "rev_1", "--max-checks", "0", "--json"),
+            ("review", "--continue", "rev_1", "--context", "ctx", "--json"),
+            ("review", "--continue", "rev_1", "--language", "de", "--json"),
+            ("review", "--continue", "rev_1", "--exclude-sources", "example.com", "--json"),
+            ("review", "--continue", "rev_1", "--start-page", "1", "--json"),
+            ("review", "--continue", "rev_1", "--max-assessments", "5", "--json"),
+            ("review", str(draft), "--item-id", "itm_1", "--json"),
+            ("review", str(draft), "--run-id", "run_1", "--json"),
+            ("review", "--resume", "rev_1", "--run-id", "   ", "--json"),
+        ):
+            res = self._invoke(*args)
+            assert res.exit_code == 2, args

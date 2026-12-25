@@ -137,7 +137,13 @@ def review(
         help="Write the results in this language (ISO 639-1, e.g. de). Default English.",
     ),
     detach: bool = typer.Option(False, "--detach", help="Submit and exit; print the review_id to resume."),
-    resume: str = typer.Option(None, "--resume", metavar="REVIEW_ID", help="Pick up a review started earlier."),
+    resume: str | None = typer.Option(None, "--resume", metavar="REVIEW_ID", help="Pick up a review started earlier."),
+    run_id: str | None = typer.Option(
+        None,
+        "--run-id",
+        metavar="RUN_ID",
+        help="With --resume: wait for this continuation run, by its run_id.",
+    ),
     continue_id: str | None = typer.Option(
         None,
         "--continue",
@@ -218,9 +224,14 @@ def review(
             if draft and _URL.match(draft.strip()):
                 raise CLIError("--export is not supported for URL drafts.", code="invalid_usage", exit_code=2)
 
-        if continue_id:
-            if resume:
+        awaited_run_id: str | None = None
+        if continue_id is not None:
+            if not continue_id.strip():
+                raise CLIError("--continue requires a non-empty review ID.", code="invalid_usage", exit_code=2)
+            if resume is not None:
                 raise CLIError("Cannot combine --continue with --resume.", code="invalid_usage", exit_code=2)
+            if run_id is not None:
+                raise CLIError("Cannot combine --run-id with --continue.", code="invalid_usage", exit_code=2)
             if draft or source_file:
                 raise CLIError("Pass either a draft or --continue, not both.", code="invalid_usage", exit_code=2)
             if start_page is not None or end_page is not None:
@@ -243,7 +254,7 @@ def review(
                 raise CLIError("Cannot combine --item-id with --verifier.", code="invalid_usage", exit_code=2)
             if max_checks is not None and max_checks < 1:
                 raise CLIError("--max-checks must be at least 1 with --continue.", code="invalid_usage", exit_code=2)
-            review_id = continue_id
+            review_id = continue_id.strip()
             cont_kw: dict[str, Any] = {}
             if item_ids:
                 cont_kw["item_ids"] = list(item_ids)
@@ -253,18 +264,23 @@ def review(
                 cont_kw["max_checks"] = max_checks
             cont_res = client.continue_review(review_id, **cont_kw)
             if isinstance(cont_res, ReviewContinueAccepted):
-                run_id = cont_res.continuation.run_id
+                cont_run_id = cont_res.continuation.run_id
+                awaited_run_id = cont_run_id
                 if detach:
-                    _emit_continuation_detached(out, review_id, run_id)
+                    _emit_continuation_detached(out, review_id, cont_run_id)
                     return
                 try:
-                    final = _wait_continuation(client, out, review_id, run_id, timeout)
+                    final = _wait_continuation(client, out, review_id, cont_run_id, timeout)
                 except LenzError as exc:
-                    exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
+                    exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id} --run-id {cont_run_id}".strip()
                     raise
             else:
                 final = cont_res
-        elif resume:
+        elif resume is not None:
+            if not resume.strip():
+                raise CLIError("--resume requires a non-empty review ID.", code="invalid_usage", exit_code=2)
+            if run_id is not None and not run_id.strip():
+                raise CLIError("--run-id requires a non-empty run ID.", code="invalid_usage", exit_code=2)
             if item_ids or verifiers:
                 raise CLIError(
                     "Cannot combine --item-id or --verifier with --resume.", code="invalid_usage", exit_code=2
@@ -279,14 +295,25 @@ def review(
                 raise CLIError("Cannot combine --exclude-sources with --resume.", code="invalid_usage", exit_code=2)
             if draft or source_file:
                 raise CLIError("Pass either a draft or --resume, not both.", code="invalid_usage", exit_code=2)
-            review_id = resume
-            try:
-                final = _wait(client, out, review_id, timeout)
-            except LenzError as exc:
-                # The review was accepted and may still finish: say how to get it.
-                exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
-                raise
+            review_id = resume.strip()
+            if run_id is not None:
+                cont_run_id = run_id.strip()
+                awaited_run_id = cont_run_id
+                try:
+                    final = _wait_continuation(client, out, review_id, cont_run_id, timeout)
+                except LenzError as exc:
+                    exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id} --run-id {cont_run_id}".strip()
+                    raise
+            else:
+                try:
+                    final = _wait(client, out, review_id, timeout)
+                except LenzError as exc:
+                    # The review was accepted and may still finish: say how to get it.
+                    exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
+                    raise
         else:
+            if run_id is not None:
+                raise CLIError("--run-id requires --resume.", code="invalid_usage", exit_code=2)
             if item_ids:
                 raise CLIError("--item-id requires --continue.", code="invalid_usage", exit_code=2)
             if start_page is not None and end_page is not None and start_page > end_page:
@@ -386,6 +413,16 @@ def review(
                     code="export_failed",
                     exit_code=2,
                 )
+            if (
+                awaited_run_id is not None
+                and final.continuation is not None
+                and final.continuation.status != "completed"
+            ):
+                raise CLIError(
+                    f"Continuation ended with status '{final.continuation.status}'; cannot export annotated document.",
+                    code="export_failed",
+                    exit_code=2,
+                )
             target_path = Path(export_path)
             try:
                 export_res = client.export_review(review_id, format=export_fmt)
@@ -410,7 +447,9 @@ def review(
 
         if out.json_mode:
             if issues:
-                out.emit_json(client.get_review(review_id, view="issues").model_dump(mode="json"))
+                out.emit_json(
+                    client.get_review(review_id, view="issues", run_id=awaited_run_id).model_dump(mode="json")
+                )
             else:
                 out.emit_json(final.model_dump(mode="json"))
         else:
@@ -436,7 +475,10 @@ def opening_line(max_assessments: int | None, max_citations: int) -> str:
 
 
 def exit_code_for_review(review: ReviewFull) -> int:
-    """0 clean, 1 issues_found/needs_review, 2 for every other result (or none)."""
+    """0 clean, 1 issues_found/needs_review, 2 for every other result (or none),
+    or when an awaited continuation ended failed/cancelled."""
+    if review.continuation is not None and review.continuation.status in ("failed", "cancelled"):
+        return EXIT_OTHER
     return _EXIT_BY_RESULT.get(review.result or "", EXIT_OTHER)
 
 
@@ -529,7 +571,7 @@ def _emit_continuation_detached(out: Output, review_id: str, run_id: str) -> Non
         out.emit_json({"status": "submitted", "review_id": review_id, "run_id": run_id})
     else:
         out.console.print(f"Continuation started (review {review_id}, run {run_id}).")
-        out.console.print(f"[dim]Read the review with:[/dim] lenz review --resume {review_id}")
+        out.console.print(f"[dim]Read the review with:[/dim] lenz review --resume {review_id} --run-id {run_id}")
 
 
 def _wait_continuation(client: Lenz, out: Output, review_id: str, run_id: str, timeout: float) -> ReviewFull:
@@ -549,14 +591,15 @@ def _wait_continuation(client: Lenz, out: Output, review_id: str, run_id: str, t
             out.emit_json({"status": "interrupted", "review_id": review_id, "run_id": run_id})
         else:
             out.err.print(
-                f"\n[yellow]Still running server-side.[/yellow] Resume with:\n  lenz review --resume {review_id}"
+                f"\n[yellow]Still running server-side.[/yellow] Resume with:\n"
+                f"  lenz review --resume {review_id} --run-id {run_id}"
             )
         raise SystemExit(130) from None
     except ReviewTimeout:
         raise CLIError(
-            f"Timed out after {timeout:g}s; the review keeps running server-side.",
+            f"Timed out after {timeout:g}s; the continuation keeps running server-side.",
             code="timeout",
-            fix=f"lenz review --resume {review_id}",
+            fix=f"lenz review --resume {review_id} --run-id {run_id}",
             exit_code=EXIT_OTHER,
         ) from None
 
@@ -565,7 +608,7 @@ def _wait_continuation_quiet(
     client: Lenz, review_id: str, run_id: str, timeout: float, *, on_update: Any
 ) -> ReviewFull:
     try:
-        return client._wait_review_continuation(review_id, run_id, timeout=timeout, on_update=on_update)
+        return client.wait_for_review(review_id, run_id=run_id, timeout=timeout, on_update=on_update)
     except ReviewFailed as exc:
         if exc.review is None:
             raise
@@ -868,6 +911,13 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
             out.console.print(f"  [dim]{_PASTE_THE_TEXT}[/dim]")
     elif review.status == "cancelled":
         out.console.print("[red]Cancelled.[/red]")
+    cont = review.continuation
+    cont_unhealthy = cont is not None and cont.status in ("failed", "cancelled")
+    if cont is not None and cont.status == "failed":
+        reason = (cont.failure.hint or cont.failure.code) if cont.failure is not None else None
+        out.console.print(f"[red]Continuation failed:[/red] {escape(reason or 'no reason given')}")
+    elif cont is not None and cont.status == "cancelled":
+        out.console.print("[red]Continuation cancelled.[/red]")
     render_run_warnings(out, review.warnings)
 
     findings = review.findings
@@ -895,7 +945,14 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
             for f in unchecked_items:
                 out.console.print()
                 _render_finding(out, f, total)
-        if not fix_items and not review_items and not failed_items and not unchecked_items and review.failure is None:
+        if (
+            not fix_items
+            and not review_items
+            and not failed_items
+            and not unchecked_items
+            and review.failure is None
+            and not cont_unhealthy
+        ):
             out.console.print("\n[green]No issues.[/green]")
         _rewrite_note(out, findings)
         _unchecked_note(out, review)

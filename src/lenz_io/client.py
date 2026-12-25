@@ -1831,12 +1831,12 @@ class Lenz:
         headers = _key_header(job_key)
         path = f"/reviews/{rid}/continue"
         body = self._recovering(
-            _continue_started_by_conflict,
+            lambda exc: _continue_started_by_conflict(exc, review_id),
             "POST",
             path,
             json=payload,
             headers=headers,
-            conflict_settles=_names_the_continuation,
+            conflict_settles=_names_the_continuation(review_id),
             options=options,
         )
         if isinstance(body, ReviewContinueAccepted):
@@ -2024,16 +2024,42 @@ class Lenz:
         self,
         review_id: str,
         *,
+        run_id: str | None = None,
         timeout: float = 600.0,
         on_update: Callable[[ReviewFull], None] | None = None,
         extra_headers: Mapping[str, str | None] | None = None,
     ) -> ReviewFull:
-        """Poll an existing review until it reaches a terminal state.
+        """Poll an existing review, or one continuation of it, until it reaches a
+        terminal state. Returns the updated ``ReviewFull``.
 
-        Returns the completed ``ReviewFull``.
+        With no ``run_id``, polls the review until its ``status`` is
+        ``completed``, ``failed``, or ``cancelled``.
+
+        ``run_id`` (optional): wait for that continuation run instead. Polls
+        ``GET /reviews/{review_id}?run_id={run_id}`` until
+        ``review.continuation.status`` is ``completed``, ``failed``, or
+        ``cancelled``. Use it to resume a wait after
+        :meth:`continue_review_and_wait` timed out, or to wait for a run started
+        with :meth:`continue_review`.
+
+        ``timeout`` is the total seconds to wait (default 600), and ``on_update``
+        is called on each intermediate poll.
+
+        Raises :class:`ReviewFailed` when the review or continuation fails or is
+        cancelled, and :class:`ReviewTimeout` when ``timeout`` expires. The run
+        keeps going server-side after a timeout.
         """
         timeout = _wait_budget(timeout, 600.0, "wait_for_review()")
         options = _call_options(None, None, extra_headers, "wait_for_review()")
+        checked_run_id = _optional_query_str(run_id, "run_id")
+        if checked_run_id is not None:
+            return self._wait_review_continuation(
+                review_id,
+                checked_run_id,
+                timeout=timeout,
+                on_update=on_update,
+                extra_headers=dict(options.headers),
+            )
         return self._wait_review(
             review_id,
             timeout=timeout,

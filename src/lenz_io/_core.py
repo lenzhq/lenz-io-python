@@ -866,14 +866,17 @@ def _conflict_continuation_run_id(body: Any) -> str | None:
     return flat if isinstance(flat, str) and flat else None
 
 
-def _names_the_continuation(body: Any) -> bool:
-    """Whether a 409 ``idempotency_conflict`` body names the continuation run
-    the first request created (both ``review_id`` and ``run_id``, either flat
-    or nested under ``continuation``)."""
-    if not isinstance(body, dict):
-        return False
-    review_id = body.get("review_id")
-    return isinstance(review_id, str) and bool(review_id) and _conflict_continuation_run_id(body) is not None
+def _names_the_continuation(review_id: str) -> Callable[[Any], bool]:
+    """Whether a 409 ``idempotency_conflict`` body names this review's
+    continuation run (matching ``review_id`` and a non-empty ``run_id``,
+    either flat or nested under ``continuation``)."""
+
+    def check(body: Any) -> bool:
+        if not isinstance(body, dict):
+            return False
+        return body.get("review_id") == review_id and _conflict_continuation_run_id(body) is not None
+
+    return check
 
 
 def _unexpected_answer(method: str, path: str, body: Any = None) -> LenzInvalidResponseError:
@@ -962,8 +965,7 @@ def _is_review_continuation_body(body: Any, review_id: str, run_id: str) -> bool
     cont = body.get("continuation")
     if not isinstance(cont, dict) or not isinstance(cont.get("status"), str):
         return False
-    cont_run_id = cont.get("run_id")
-    return not (isinstance(cont_run_id, str) and cont_run_id and cont_run_id != run_id)
+    return cont.get("run_id") == run_id
 
 
 def _unreadable_continuation_end(exc: Exception, review_id: str, run_id: str) -> bool:
@@ -975,10 +977,7 @@ def _unreadable_continuation_end(exc: Exception, review_id: str, run_id: str) ->
     if body.get("review_id") != review_id:
         return False
     cont = body.get("continuation")
-    if not isinstance(cont, dict):
-        return False
-    cont_run_id = cont.get("run_id")
-    if isinstance(cont_run_id, str) and cont_run_id and cont_run_id != run_id:
+    if not isinstance(cont, dict) or cont.get("run_id") != run_id:
         return False
     return cont.get("status") in ("completed", "failed", "cancelled")
 
@@ -1824,6 +1823,12 @@ def _continue_review_payload(
                 code="empty_list",
                 param="item_ids",
             )
+        if len(item_ids) > 200:
+            raise LenzUsageError(
+                f"item_ids accepts at most 200 items (got {len(item_ids)}).",
+                code="invalid_argument",
+                param="item_ids",
+            )
         cleaned_ids: list[str] = []
         for idx, item in enumerate(item_ids):
             if not isinstance(item, str):
@@ -2321,18 +2326,17 @@ def _check_started_by_conflict(exc: LenzError) -> Check | None:
     return None
 
 
-def _continue_started_by_conflict(exc: LenzError) -> ReviewContinueAccepted | None:
+def _continue_started_by_conflict(exc: LenzError, review_id: str) -> ReviewContinueAccepted | None:
     """A retried continue submit (same key) that lands while the first attempt's
-    continuation is still being created answers 409 naming the review and run:
+    continuation is still being created answers 409 naming this review and run:
     it exists, so this call started it."""
     conflict = exc.body if isinstance(exc.body, dict) else {}
-    review_id = conflict.get("review_id")
+    body_review_id = conflict.get("review_id")
     run_id = _conflict_continuation_run_id(conflict)
     if (
         exc.status_code == 409
         and exc.code == "idempotency_conflict"
-        and isinstance(review_id, str)
-        and review_id
+        and body_review_id == review_id
         and run_id is not None
     ):
         cont_raw = conflict.get("continuation")

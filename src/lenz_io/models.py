@@ -2976,7 +2976,7 @@ class UncheckedItem(_Lax):
 
     item_id: str | None = None
     verifier: str = "fact"
-    index: int | None = Field(default=0, json_schema_extra={"deprecated": True})
+    index: int | None = Field(default=None, json_schema_extra={"deprecated": True})
     statement: str = ""
     citation: str | None = None
     positions: list[Position] = Field(default_factory=list)
