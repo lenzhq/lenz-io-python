@@ -31,7 +31,7 @@ regen:
 	@if [ ! -d "$(LENZ_REPO)" ]; then \
 		echo "Set LENZ_REPO=/path/to/Lenz (currently '$(LENZ_REPO)')"; exit 1; \
 	fi
-	cd $(LENZ_REPO) && uv run python manage.py emit_openapi --output $(CURDIR)/openapi.json --pretty
+	cd $(LENZ_REPO) && uv run python manage.py emit_openapi --canonical --output $(CURDIR)/openapi.json --pretty
 	@echo "Refreshed openapi.json from $(LENZ_REPO)"
 	@echo "Inspect with: git diff openapi.json"
 

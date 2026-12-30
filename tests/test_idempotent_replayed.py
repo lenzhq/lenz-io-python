@@ -11,8 +11,8 @@ import pytest
 import respx
 from conftest import make_client
 
-from lenz_io import CheckFailed, CheckTimeout, Lenz, ReviewFailed, ReviewTimeout
-from lenz_io.models import AssessResponse, Check, ReviewFull, ReviewStarted, _meta_of
+from lenz_io import CheckFailed, CheckTimeout, ReviewFailed, ReviewTimeout
+from lenz_io.models import Check, ExtractedClaims, ReviewFull, ReviewStarted, _meta_of
 
 pytestmark = pytest.mark.usefixtures("any_client")
 
@@ -22,39 +22,35 @@ KEY = "lenz_test_abc123"
 _REVIEW_DONE = {
     "review_id": "rev_1",
     "status": "completed",
+    "result": "clean",
     "findings": [],
-    "issues": [],
-    "failures": [],
-    "claims": [],
 }
 _REVIEW_RUNNING = {
     "review_id": "rev_1",
     "status": "running",
     "poll_after_seconds": 5,
     "findings": [],
-    "issues": [],
-    "failures": [],
-    "claims": [],
 }
 _REVIEW_FAILED = {
     "review_id": "rev_1",
     "status": "failed",
     "findings": [],
-    "issues": [],
-    "failures": [],
-    "claims": [],
-    "failure": {"code": "internal", "failure_reason": "internal", "retryable": False},
+    "failure": {"code": "internal", "retryable": False},
 }
 _CHECK_QUEUED = {"check_id": "chk_1", "status": "queued", "poll_after_seconds": 5}
 _CHECK_DONE = {
     "check_id": "chk_1",
     "status": "completed",
     "verifier": "fact",
+    "result": "clean",
     "findings": [
         {
+            "index": 0,
             "verifier": "fact",
+            "status": "completed",
+            "triage": "ok",
             "statement": "Water boils at 100 C.",
-            "verdict": "True",
+            "verdict": "Supported",
             "confidence": "high",
         }
     ],
@@ -64,28 +60,12 @@ _CHECK_FAILED = {
     "status": "failed",
     "verifier": "fact",
     "findings": [],
-    "failure": {"code": "internal", "failure_reason": "internal", "retryable": False},
-}
-_CITECHECK_DONE = {
-    "citecheck_id": "cc_1",
-    "status": "completed",
-    "citations": [],
-    "citation_issues": [],
-    "citation_failures": [],
-}
-_ASSESS_BODY = {
-    "claims": [{"claim": "Water boils at 100 C.", "verdict": "True", "confidence": "high"}],
-    "more_claims": [],
+    "failure": {"code": "internal", "retryable": False},
 }
 _EXTRACT_BODY = {
-    "status": "ok",
-    "claims": ["Water boils at 100 C."],
+    "status": "ready",
     "statements": [{"statement": "Water boils at 100 C."}],
-}
-_VERIFY_DONE_STATUS = {
-    "task_id": "t_1",
-    "status": "completed",
-    "result": {"verification_id": "v_1", "claim": "Water boils at 100 C.", "verdict": "True", "confidence": "high"},
+    "language": "en",
 }
 
 
@@ -125,7 +105,7 @@ def test_header_parsing_on_direct_post(client: Any, headers: dict[str, str], exp
     assert res.idempotent_replayed is expected
 
 
-# ── 2. Every idempotent POST endpoint ─────────────────────────────────────
+# ── 2. Every canonical idempotent POST endpoint ───────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -138,6 +118,16 @@ def test_header_parsing_on_direct_post(client: Any, headers: dict[str, str], exp
             {"review_id": "rev_1", "status": "queued"},
             lambda c: c.review_file(b"%PDF-1.4\n", filename="doc.pdf", idempotency_key="k"),
         ),
+        (
+            "/reviews/rev_1/continue",
+            202,
+            {
+                "review_id": "rev_1",
+                "continuation": {"run_id": "run_1", "status": "queued", "progress": {"total": 1, "remaining": 1}},
+                "poll_after_seconds": 3,
+            },
+            lambda c: c.continue_review("rev_1", idempotency_key="k"),
+        ),
         ("/check", 200, _CHECK_DONE, lambda c: c.check("Water boils at 100 C.", idempotency_key="k")),
         ("/check", 202, _CHECK_QUEUED, lambda c: c.check("Water boils at 100 C.", wait=False, idempotency_key="k")),
         ("/extract", 200, _EXTRACT_BODY, lambda c: c.extract(text="Water boils at 100 C.", idempotency_key="k")),
@@ -146,26 +136,6 @@ def test_header_parsing_on_direct_post(client: Any, headers: dict[str, str], exp
             200,
             _EXTRACT_BODY,
             lambda c: c.extract_file(b"%PDF-1.4\n", filename="doc.pdf", idempotency_key="k"),
-        ),
-        ("/verify", 202, {"task_id": "t_1", "status": "processing"}, lambda c: c.verify("Water.", idempotency_key="k")),
-        (
-            "/verify/batch",
-            202,
-            {"batch_id": "b_1", "items": [{"task_id": "t_1", "claim": "Water."}]},
-            lambda c: c.verify_batch(claims=[{"claim": "Water."}], idempotency_key="k"),
-        ),
-        (
-            "/verify/t_0/select",
-            202,
-            {"batch_id": "b_1", "items": [{"task_id": "t_1", "claim": "Water."}]},
-            lambda c: c.select("t_0", claims=["Water."], idempotency_key="k"),
-        ),
-        ("/assess", 200, _ASSESS_BODY, lambda c: c.assess("Water boils at 100 C.", idempotency_key="k")),
-        (
-            "/citecheck",
-            202,
-            {"citecheck_id": "cc_1", "status": "queued"},
-            lambda c: c.citecheck("Draft https://example.com.", idempotency_key="k"),
         ),
     ],
 )
@@ -253,151 +223,6 @@ def test_check_and_wait_fresh_is_false(client: Any, clock: list[float]) -> None:
     assert out.idempotent_replayed is False
 
 
-def test_citecheck_and_wait_preserves_idempotent_replayed(client: Any, clock: list[float]) -> None:
-    with respx.mock(base_url=BASE) as r:
-        r.post("/citecheck").respond(
-            202,
-            json={"citecheck_id": "cc_1", "status": "queued"},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/citechecks/cc_1").respond(200, json=_CITECHECK_DONE)
-        out = client.citecheck_and_wait("Draft https://example.com.", idempotency_key="k")
-    assert out.idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/citecheck").respond(202, json={"citecheck_id": "cc_1", "status": "queued"})
-        r.get("/citechecks/cc_1").respond(200, json=_CITECHECK_DONE)
-        fresh = client.citecheck_and_wait("Draft https://example.com.", idempotency_key="k2")
-    assert fresh.idempotent_replayed is False
-
-
-def test_verify_and_wait_and_wait_preserve_idempotent_replayed(client: Any, clock: list[float]) -> None:
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify").respond(
-            202,
-            json={"task_id": "t_1", "status": "processing"},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        out = client.verify_and_wait("Water boils at 100 C.", idempotency_key="k")
-    assert out.idempotent_replayed is True
-    assert out.http_status is None
-    assert pickle.loads(pickle.dumps(out)).idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify").respond(
-            202,
-            json={"task_id": "t_1", "status": "processing"},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        accepted = client.verify("Water boils at 100 C.", idempotency_key="k")
-        waited = client.wait(accepted)
-    assert accepted.idempotent_replayed is True
-    assert waited.idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify").respond(202, json={"task_id": "t_1", "status": "processing"})
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        fresh = client.verify_and_wait("Water boils at 100 C.", idempotency_key="k2")
-    assert fresh.idempotent_replayed is False
-
-
-def test_verify_batch_and_wait_preserves_idempotent_replayed(client: Any, clock: list[float]) -> None:
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/batch").respond(
-            202,
-            json={"batch_id": "b_1", "items": [{"task_id": "t_1", "claim": "Water boils at 100 C."}]},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        items = client.verify_batch_and_wait(claims=[{"claim": "Water boils at 100 C."}], idempotency_key="k")
-    assert len(items) == 1
-    assert items[0].idempotent_replayed is True
-    assert items[0].http_status is None
-    assert items[0].verification is not None
-    assert items[0].verification.idempotent_replayed is True
-    assert items[0].status_detail is not None
-    assert items[0].status_detail.idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/batch").respond(
-            202,
-            json={"batch_id": "b_1", "items": [{"task_id": "t_1", "claim": "Water boils at 100 C."}]},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        fresh = client.verify_batch_and_wait(claims=[{"claim": "Water boils at 100 C."}], idempotency_key="k2")
-    assert fresh[0].idempotent_replayed is False
-    assert fresh[0].verification is not None and fresh[0].verification.idempotent_replayed is False
-
-
-def test_wait_on_replayed_batch_and_select_items_preserves_idempotent_replayed(client: Any, clock: list[float]) -> None:
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/batch").respond(
-            202,
-            json={"batch_id": "b_1", "items": [{"task_id": "t_1", "claim": "Water boils at 100 C."}]},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        batch = client.verify_batch(claims=[{"claim": "Water boils at 100 C."}], idempotency_key="k")
-        assert batch.idempotent_replayed is True
-        assert batch.items[0].idempotent_replayed is True
-        waited = client.wait(batch.items[0])
-    assert waited.idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/t_0/select").respond(
-            202,
-            json={"batch_id": "b_2", "items": [{"task_id": "t_1", "claim": "Water boils at 100 C."}]},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        selected = client.select("t_0", claims=["Water boils at 100 C."], idempotency_key="k2")
-        assert selected.idempotent_replayed is True
-        assert selected.items[0].idempotent_replayed is True
-        waited_select = client.wait(selected.items[0])
-    assert waited_select.idempotent_replayed is True
-
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/batch").respond(
-            202,
-            json={"batch_id": "b_3", "items": [{"task_id": "t_1", "claim": "Water boils at 100 C."}]},
-        )
-        r.get("/verify/status/t_1").respond(200, json=_VERIFY_DONE_STATUS)
-        fresh_batch = client.verify_batch(claims=[{"claim": "Water boils at 100 C."}], idempotency_key="k3")
-        assert fresh_batch.idempotent_replayed is False
-        assert fresh_batch.items[0].idempotent_replayed is False
-        assert client.wait(fresh_batch.items[0]).idempotent_replayed is False
-
-
-def test_verify_batch_and_wait_preserves_replayed_on_failed_and_timeout_items(client: Any, clock: list[float]) -> None:
-    with respx.mock(base_url=BASE) as r:
-        r.post("/verify/batch").respond(
-            202,
-            json={
-                "batch_id": "b_1",
-                "items": [
-                    {"task_id": "t_fail", "claim": "A."},
-                    {"task_id": "t_slow", "claim": "B."},
-                ],
-            },
-            headers={"Idempotent-Replayed": "true"},
-        )
-        r.get("/verify/status/t_fail").respond(
-            200,
-            json={"task_id": "t_fail", "status": "failed", "failure": {"code": "internal", "retryable": False}},
-        )
-        r.get("/verify/status/t_slow").respond(200, json={"task_id": "t_slow", "status": "processing"})
-        items = client.verify_batch_and_wait(
-            claims=[{"claim": "A."}, {"claim": "B."}],
-            idempotency_key="k",
-            timeout=0,
-        )
-    assert [it.status for it in items] == ["failed", "timeout"]
-    assert all(it.idempotent_replayed is True for it in items)
-    assert items[0].status_detail is not None and items[0].status_detail.idempotent_replayed is True
-
-
 def test_and_wait_timeout_preserves_idempotent_replayed_on_partial(client: Any, clock: list[float]) -> None:
     with respx.mock(base_url=BASE) as r:
         r.post("/review").respond(
@@ -439,21 +264,6 @@ def test_409_settled_by_conflict_has_idempotent_replayed_false(client: Any) -> N
         started = client.review("Draft.", idempotency_key="k")
     assert started.settled_by_conflict is True
     assert started.idempotent_replayed is False
-
-
-@pytest.mark.sync_only
-def test_overridden_wait_returning_none_does_not_crash_on_replay() -> None:
-    class _CustomLenz(Lenz):
-        def wait(self, *args: Any, **kwargs: Any) -> Any:
-            return None
-
-    with _CustomLenz(api_key=KEY, max_retries=0) as custom, respx.mock(base_url=BASE) as r:
-        r.post("/verify").respond(
-            202,
-            json={"task_id": "t_1", "status": "processing"},
-            headers={"Idempotent-Replayed": "true"},
-        )
-        assert custom.verify_and_wait("Water.", idempotency_key="k") is None
 
 
 def test_meta_pickle_reduce_stays_three_args_for_direct_responses(client: Any, clock: list[float]) -> None:
@@ -501,27 +311,22 @@ def test_and_wait_failure_preserves_idempotent_replayed_on_error_payload(client:
 
 def test_metadata_invariants(client: Any) -> None:
     with respx.mock(base_url=BASE) as r:
-        r.post("/assess").respond(200, json=_ASSESS_BODY, headers={"Idempotent-Replayed": "true"})
-        replayed = client.assess("Water boils at 100 C.", idempotency_key="k")
+        r.post("/extract").respond(200, json=_EXTRACT_BODY, headers={"Idempotent-Replayed": "true"})
+        replayed = client.extract(text="Water boils at 100 C.", idempotency_key="k")
     with respx.mock(base_url=BASE) as r:
-        r.post("/assess").respond(200, json=_ASSESS_BODY)
-        fresh = client.assess("Water boils at 100 C.", idempotency_key="k2")
+        r.post("/extract").respond(200, json=_EXTRACT_BODY)
+        fresh = client.extract(text="Water boils at 100 C.", idempotency_key="k2")
 
     assert replayed.idempotent_replayed is True
     assert fresh.idempotent_replayed is False
-    # Nested models do not inherit top-level replay metadata.
-    assert replayed.claims[0].idempotent_replayed is False
-    # Outside model_dump(), like http_status and headers.
+    assert replayed.statements[0].idempotent_replayed is False
     assert "idempotent_replayed" not in replayed.model_dump()
-    # Body equality holds regardless of replay header.
     assert replayed == fresh
-    # Pickling and copying preserve idempotent_replayed.
     assert pickle.loads(pickle.dumps(replayed)).idempotent_replayed is True
     assert replayed.model_copy(deep=True).idempotent_replayed is True
-    # Hand-built and plain-dict validated models default to False.
     assert ReviewStarted(review_id="r").idempotent_replayed is False
     assert Check(check_id="c").idempotent_replayed is False
-    assert AssessResponse.model_validate(_ASSESS_BODY).idempotent_replayed is False
+    assert ExtractedClaims.model_validate(_EXTRACT_BODY).idempotent_replayed is False
 
 
 def test_get_endpoints_and_wait_for_review_default_to_false(client: Any, clock: list[float]) -> None:

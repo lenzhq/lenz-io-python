@@ -1,21 +1,21 @@
-"""``lenz check``: the request body each flag produces, and the flag
-combinations refused before anything is sent.
-
-The client is the real SDK client with only the network stubbed (respx), so
-the assertions read the body that would reach the server.
-"""
+"""``lenz check``: canonical 2027-02-01 flags, validation, and rendering."""
 
 from __future__ import annotations
 
+import io
 import json
+from pathlib import Path
+from typing import Any
 
 import pytest
 import respx
+from rich.console import Console
 from typer.testing import CliRunner
 
-from lenz_io import Lenz
+from lenz_io import Check, Lenz
 from lenz_io.cli import _run, config as cfg, normalize_argv
 from lenz_io.cli.app import app
+from lenz_io.cli.render import Output, render_check
 
 BASE = "https://lenz.io/api/v1"
 runner = CliRunner()
@@ -24,9 +24,9 @@ _COMPLETED = {
     "check_id": "chk_cli",
     "verifier": "fact",
     "status": "completed",
-    "outcome": "clean",
-    "created_at": "2026-10-12T10:00:00Z",
-    "completed_at": "2026-10-12T10:00:12Z",
+    "result": "clean",
+    "created_at": "2027-02-01T10:00:00Z",
+    "completed_at": "2027-02-01T10:00:12Z",
     "language": "en",
     "poll_after_seconds": None,
     "credits": {"charged": 1},
@@ -36,7 +36,7 @@ _COMPLETED = {
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch, tmp_path):
+def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv("LENZ_BASE_URL", raising=False)
     monkeypatch.setenv("LENZ_API_KEY", "lenz_test_key")
     monkeypatch.setattr(cfg, "config_path", lambda: tmp_path / "config.json")
@@ -44,11 +44,11 @@ def _isolate(monkeypatch, tmp_path):
     monkeypatch.setattr(_run, "build_client", lambda **kw: Lenz(api_key="lenz_test_key"))
 
 
-def _invoke(*args: str):
+def _invoke(*args: str) -> Any:
     return runner.invoke(app, normalize_argv(list(args)))
 
 
-def _sent(*args: str, verifier: str = "fact") -> dict:
+def _sent(*args: str, verifier: str = "fact") -> dict[str, Any]:
     with respx.mock(base_url=BASE) as r:
         post = r.post("/check").respond(200, json=dict(_COMPLETED, verifier=verifier))
         result = _invoke("--json", "check", *args)
@@ -56,34 +56,43 @@ def _sent(*args: str, verifier: str = "fact") -> dict:
     return json.loads(post.calls.last.request.content)
 
 
-def test_plain_check_sends_statement_only():
+def test_plain_check_sends_statement_only() -> None:
     body = _sent("The EU AI Act entered into force on 1 August 2024.")
     assert body["verifier"] == "fact"
     assert body["items"] == [{"statement": "The EU AI Act entered into force on 1 August 2024."}]
-    for key in ("context", "exclude_sources", "supplied_sources", "review_id"):
+    for key in ("context", "exclude_sources", "supplied_sources"):
         assert key not in body
 
 
-def test_context_is_sent():
-    body = _sent("It entered into force in 2024.", "--context", "EU Regulation 2024/1689 (the AI Act)")
+def test_context_and_exclude_sources() -> None:
+    body = _sent(
+        "It entered into force in 2024.",
+        "--context",
+        "EU Regulation 2024/1689 (the AI Act)",
+        "--exclude-sources",
+        "example.com",
+        "--exclude-sources",
+        "10.1000/xyz",
+    )
     assert body["context"] == "EU Regulation 2024/1689 (the AI Act)"
-
-
-def test_exclude_sources_is_repeatable():
-    body = _sent("A claim.", "--exclude-sources", "example.com", "--exclude-sources", "10.1000/xyz")
     assert body["exclude_sources"] == ["example.com", "10.1000/xyz"]
 
 
-def test_exclude_sources_is_refused_for_a_non_fact_verifier():
+def test_non_fact_check_verifier_and_removed_verifiers_rejected() -> None:
     with respx.mock(base_url=BASE, assert_all_called=False) as r:
         post = r.post("/check").respond(200, json=_COMPLETED)
-        result = _invoke("--json", "check", "2 + 2 = 5", "--verifier", "math", "--exclude-sources", "example.com")
-    assert result.exit_code == 2
-    assert not post.called
+        for bad_v in ("math", "logic", "visual", "reference"):
+            result = _invoke("--json", "check", "2 + 2 = 5", "--verifier", bad_v)
+            assert result.exit_code == 2, bad_v
+        res_ex = _invoke(
+            "--json", "check", "A cited statement.", "--verifier", "citation", "--exclude-sources", "a.com"
+        )
+        assert res_ex.exit_code == 2
+        assert not post.called
 
 
 @pytest.mark.parametrize("flag", ["--source-file", "--supplied-source"])
-def test_supplied_source_files_are_sent(tmp_path, flag):
+def test_supplied_source_files_are_sent(tmp_path: Path, flag: str) -> None:
     a = tmp_path / "report.txt"
     a.write_text("Revenue was 10M in 2025.", encoding="utf-8")
     b = tmp_path / "memo.txt"
@@ -95,87 +104,17 @@ def test_supplied_source_files_are_sent(tmp_path, flag):
     ]
 
 
-def test_review_id_is_sent_with_the_statement():
-    body = _sent("A claim.", "--review-id", "rev_abc")
-    assert body["review_id"] == "rev_abc"
-    assert body["items"] == [{"statement": "A claim."}]
-
-
-def test_review_index_alone_checks_the_review_statement():
-    body = _sent("--review-id", "rev_abc", "--review-index", "3", "--review-index", "5")
-    assert body["review_id"] == "rev_abc"
-    assert body["items"] == [{"review_index": 3}, {"review_index": 5}]
-
-
-def test_review_index_pairs_with_statements_in_order():
-    body = _sent("First.", "Second.", "--review-id", "rev_abc", "--review-index", "0", "--review-index", "2")
-    assert body["items"] == [{"statement": "First.", "review_index": 0}, {"statement": "Second.", "review_index": 2}]
-
-
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["A claim.", "--review-index", "1"],
-        ["A claim.", "--review-id", ""],
-        ["--review-id", "   ", "--review-index", "0"],
-        ["One.", "Two.", "--review-id", "rev_abc", "--review-index", "1"],
-        ["A claim.", "--review-id", "rev_abc", "--context", "x"],
-        ["A claim.", "--review-id", "rev_abc", "--exclude-sources", "example.com"],
-    ],
-)
-def test_conflicting_review_flags_are_refused_before_sending(args):
-    with respx.mock(base_url=BASE, assert_all_called=False) as r:
-        post = r.post("/check").respond(200, json=_COMPLETED)
-        result = _invoke("--json", "check", *args)
-    assert result.exit_code == 2, result.output
-    assert not post.called
-
-
-def test_review_id_conflicts_with_source_file(tmp_path):
-    doc = tmp_path / "source.txt"
-    doc.write_text("Some text.", encoding="utf-8")
-    with respx.mock(base_url=BASE, assert_all_called=False) as r:
-        post = r.post("/check").respond(200, json=_COMPLETED)
-        result = _invoke("--json", "check", "A claim.", "--review-id", "rev_abc", "--source-file", str(doc))
-    assert result.exit_code == 2, result.output
-    assert not post.called
-
-
-def test_math_verifier_passes_context():
-    body = _sent("2 + 2 = 5", "--verifier", "math", "--context", "Arithmetic", verifier="math")
-    assert body["verifier"] == "math"
-    assert body["context"] == "Arithmetic"
-
-
-def test_help_banner_leads_with_review_extract_check():
+def test_help_banner_lists_canonical_commands_without_legacy() -> None:
     result = _invoke("--help")
     assert result.exit_code == 0
     out = result.output
-    assert out.index("lenz review") < out.index("lenz extract") < out.index("lenz check") < out.index("assess")
+    assert out.index("lenz review") < out.index("lenz extract") < out.index("lenz check")
+    for removed in ("lenz assess", "lenz verify", "lenz citecheck"):
+        assert removed not in out
 
 
-def test_verify_step_labels_cover_four_stages_and_tolerate_legacy_debate():
-    from lenz_io.cli.verify import _step_label
-
-    assert _step_label("framing", 1, 4) == "Verifying… Framing the claim (1/4)"
-    assert _step_label("research", 2, 4) == "Verifying… Gathering evidence (2/4)"
-    assert _step_label("adjudication", 3, 4) == "Verifying… Panel review (3/4)"
-    assert _step_label("panel_review", 3, 4) == "Verifying… Panel review (3/4)"
-    assert _step_label("conclusion", 4, 4) == "Verifying… Writing the verdict (4/4)"
-    # An older server reporting `debate` renders neutrally without crashing or naming a retired stage.
-    label = _step_label("debate", 3, 5)
-    assert "debate" not in label.lower() and "weighing" not in label.lower()
-
-
-def test_render_check_displays_warnings_and_stats_footer():
-    import io
-
-    from rich.console import Console
-
-    from lenz_io import Check
-    from lenz_io.cli.render import Output, render_check
-
-    def _render(payload: dict) -> str:
+def test_render_check_displays_warnings_verdicts_and_stats_footer() -> None:
+    def _render(payload: dict[str, Any]) -> str:
         buf = io.StringIO()
         out = Output(json_mode=False, no_color=True)
         out.json_mode = False
@@ -190,14 +129,24 @@ def test_render_check_displays_warnings_and_stats_footer():
                 "index": 0,
                 "verifier": "fact",
                 "status": "completed",
-                "is_issue": False,
+                "triage": "ok",
                 "statement": "Water boils at 100°C at sea level.",
-                "verdict": "Accurate",
+                "verdict": "Supported",
                 "confidence": "high",
                 "rationale": "Standard boiling point at 1 atm.",
-            }
+            },
+            {
+                "index": 1,
+                "verifier": "fact",
+                "status": "completed",
+                "triage": "review",
+                "statement": "Private internal figure.",
+                "verdict": "Insufficient evidence",
+                "confidence": "medium",
+                "rationale": "No public record available.",
+            },
         ],
-        stats={"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 6, "domains": 4},
+        stats={"completed": 2, "failed": 0, "unchecked": 0, "sources": 6, "domains": 4},
         warnings=[
             {"code": "partial_sources", "verifier": "fact", "message": "One source timed out."},
             {"code": "run_notice", "verifier": None, "message": "Checked in fallback mode."},
@@ -205,23 +154,23 @@ def test_render_check_displays_warnings_and_stats_footer():
         ],
     )
     text = _render(body)
+    assert "Supported" in text
+    assert "Insufficient evidence" in text
+    assert "/10" not in text
     assert "Warning: fact: One source timed out." in text
     assert "Warning: Checked in fallback mode." in text
     assert "blank_code" not in text
     assert "6 sources · 4 domains" in text
 
-    # Zero-retention case: domains=None omits domains.
-    body_zr = dict(body, stats={"checked": 1, "issues": 0, "failed": 0, "unchecked": 0, "sources": 1, "domains": None})
+    body_zr = dict(body, stats={"completed": 1, "failed": 0, "unchecked": 0, "sources": 1, "domains": None})
     text_zr = _render(body_zr)
-    assert "1 source\n" in text_zr
-    assert "domain" not in text_zr
+    assert "1 source\n" in text_zr and "domain" not in text_zr
 
-    # Empty findings still displays warnings and stats footer.
     text_empty = _render(
         dict(
             _COMPLETED,
             findings=[],
-            stats={"checked": 0, "issues": 0, "failed": 0, "unchecked": 1, "sources": 3, "domains": 2},
+            stats={"completed": 0, "failed": 0, "unchecked": 1, "sources": 3, "domains": 2},
             warnings=[{"code": "unchecked_item", "verifier": "fact", "message": "Item could not be checked."}],
         )
     )
@@ -229,7 +178,74 @@ def test_render_check_displays_warnings_and_stats_footer():
     assert "No findings returned." in text_empty
     assert "3 sources · 2 domains" in text_empty
 
-    # Legacy check without stats/warnings omits footer and warning lines.
-    text_legacy = _render(dict(body, stats=None, warnings=[]))
-    assert "Warning:" not in text_legacy
-    assert "source" not in text_legacy
+
+def test_cli_check_rejects_over_20_statements() -> None:
+    stmts = [f"Statement {i}." for i in range(21)]
+    with respx.mock(base_url=BASE, assert_all_called=False) as r:
+        post = r.post("/check").respond(200, json=_COMPLETED)
+        res = _invoke("--json", "check", *stmts)
+    assert res.exit_code == 2, res.output
+    assert json.loads(res.stdout)["error"]["code"] == "invalid_usage"
+    assert not post.called
+
+
+def test_render_check_citation_details_and_markup_escaping() -> None:
+    def _render(payload: dict[str, Any]) -> str:
+        buf = io.StringIO()
+        out = Output(json_mode=False, no_color=True)
+        out.json_mode = False
+        out.console = Console(file=buf, no_color=True, width=200, highlight=False)
+        render_check(out, Check.model_validate(payload))
+        return buf.getvalue()
+
+    body = dict(
+        _COMPLETED,
+        verifier="citation",
+        result="issues_found",
+        findings=[
+            {
+                "index": 0,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "See quote [sic] at [/docs] for the 2015 study.",
+                "verdict": "Contradicted",
+                "rationale": "The quoted excerpt does not appear in the source.",
+                "citation": {
+                    "cited": {
+                        "reference": "Kucsko et al. (2015)",
+                        "url": "https://doi.org/10.1038/nature12373",
+                        "doi": "10.1038/nature12373",
+                        "quotes": ["exact missing phrase"],
+                    },
+                    "source": {"url": "https://doi.org/10.1038/nature12373", "title": "Thermometry"},
+                    "reason": "quote_not_in_source",
+                    "snippet": "We demonstrate nanometre-scale thermometry [in vivo].",
+                    "missing_quote": "exact missing phrase",
+                    "registry": {
+                        "differences": [{"field": "year", "cited": "2015", "registered": "2013"}],
+                    },
+                },
+            },
+            {
+                "index": 1,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "not_checked",
+                "statement": "Paywalled claim [/closing].",
+                "verdict": "Not checked",
+                "citation": {
+                    "cited": {"url": "https://paywalled.example/article"},
+                    "reason": "login_required",
+                },
+            },
+        ],
+    )
+    text = _render(body)
+    assert "See quote [sic] at [/docs] for the 2015 study." in text
+    assert "Paywalled claim [/closing]." in text
+    assert "https://doi.org/10.1038/nature12373" in text
+    assert "We demonstrate nanometre-scale thermometry [in vivo]." in text
+    assert "exact missing phrase" in text
+    assert "Your reference says 2015; the record says 2013." in text
+    assert "The page needs a login." in text

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import os
+import typing
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
 
-from lenz_io import AsyncLenz
+from lenz_io import VERDICT_TO_TRIAGE, AsyncLenz, FindingVerdict
+
+_VALID_VERDICTS = set(typing.get_args(FindingVerdict))
 
 pytestmark = pytest.mark.smoke
 
@@ -39,7 +42,10 @@ async def test_quick_check(client: AsyncLenz) -> None:
         items=[{"statement": "The Great Wall of China is visible from space with the naked eye."}],
         timeout=180,
     )
-    assert out.findings and out.findings[0].verdict
+    assert out.findings
+    first = out.findings[0]
+    assert first.verdict in _VALID_VERDICTS
+    assert first.triage == VERDICT_TO_TRIAGE[first.verdict]
 
 
 async def test_a_gather_of_two_quick_checks(client: AsyncLenz) -> None:
@@ -53,7 +59,9 @@ async def test_a_gather_of_two_quick_checks(client: AsyncLenz) -> None:
             items=[{"statement": "Mount Everest is the tallest mountain above sea level."}],
         ),
     )
-    assert a.findings[0].verdict and b.findings[0].verdict
+    assert a.findings[0].verdict in _VALID_VERDICTS and b.findings[0].verdict in _VALID_VERDICTS
+    assert a.findings[0].triage == VERDICT_TO_TRIAGE[a.findings[0].verdict]
+    assert b.findings[0].triage == VERDICT_TO_TRIAGE[b.findings[0].verdict]
 
 
 async def test_check_and_wait_at_deep_depth(client: AsyncLenz) -> None:
@@ -62,7 +70,10 @@ async def test_check_and_wait_at_deep_depth(client: AsyncLenz) -> None:
         items=[{"statement": "Sharks don't get cancer"}],
         timeout=180,
     )
-    assert res.findings and res.findings[0].verdict
+    assert res.findings
+    first = res.findings[0]
+    assert first.verdict in _VALID_VERDICTS
+    assert first.triage == VERDICT_TO_TRIAGE[first.verdict]
 
 
 async def test_a_check_can_be_cancelled(client: AsyncLenz) -> None:

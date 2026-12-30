@@ -40,7 +40,6 @@ from lenz_io import (
     ReviewContinueAccepted,
     ReviewFailed,
     ReviewFull,
-    ReviewIssues,
     ReviewTimeout,
     UncheckedItem,
     parse_webhook,
@@ -103,7 +102,6 @@ def _review_payload(
     review_id: str = "rev_1",
     status: str = "completed",
     result: str = "issues_found",
-    view: str = "full",
     continuation: dict[str, Any] | None = None,
     pending_verifiers: list[str] | None = None,
     findings: list[dict[str, Any]] | None = None,
@@ -111,7 +109,6 @@ def _review_payload(
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "review_id": review_id,
-        "view": view,
         "status": status,
         "result": result,
         "credits": {"charged": 2},
@@ -125,7 +122,7 @@ def _review_payload(
                 "status": "completed",
                 "triage": "fix",
                 "statement": "The treaty entered into force in 2020.",
-                "verdict": "Inaccurate",
+                "verdict": "Contradicted",
                 "confidence": "high",
                 "rationale": "It entered into force on 1 January 2021.",
             }
@@ -374,16 +371,16 @@ class TestContinueReviewAndWait:
                     "status": "completed",
                     "triage": "ok",
                     "statement": "S0",
-                    "verdict": "Accurate",
+                    "verdict": "Supported",
                 },
                 {
                     "item_id": "itm_cit_1",
                     "index": 1,
                     "verifier": "citation",
                     "status": "completed",
-                    "triage": "fix",
+                    "triage": "review",
                     "statement": "S1",
-                    "verdict": "Unsupported",
+                    "verdict": "Insufficient evidence",
                 },
             ],
         )
@@ -738,44 +735,24 @@ class TestRunIdAndModels:
         with make_client(api_key="lenz_test_key") as client:
             yield client
 
-    def test_get_review_with_run_id_full_and_issues(self, c: Any) -> None:
+    def test_get_review_with_run_id_and_triage(self, c: Any) -> None:
         cont = _cont_payload(run_id="run_7", status="running", total=4, completed=2)
         with respx.mock(base_url=BASE) as r:
-            route = r.get("/reviews/rev_1").mock(
-                side_effect=[
-                    httpx.Response(
-                        200,
-                        json=_review_payload(
-                            review_id="rev_1",
-                            continuation=cont,
-                            pending_verifiers=["math", "reference"],
-                        ),
-                    ),
-                    httpx.Response(
-                        200,
-                        json=_review_payload(
-                            review_id="rev_1",
-                            view="issues",
-                            continuation=cont,
-                            pending_verifiers=["logic"],
-                        ),
-                    ),
-                ]
+            route = r.get("/reviews/rev_1").respond(
+                200,
+                json=_review_payload(
+                    review_id="rev_1",
+                    continuation=cont,
+                    pending_verifiers=["math", "reference"],
+                ),
             )
             full = c.get_review("rev_1", run_id="run_7", triage=["fix"])
-            issues = c.get_review("rev_1", view="issues", run_id="run_7")
 
         assert isinstance(full, ReviewFull)
         assert full.continuation is not None and full.continuation.run_id == "run_7"
         assert full.pending_verifiers == ["math", "reference"]
         assert route.calls[0].request.url.params.get("run_id") == "run_7"
         assert route.calls[0].request.url.params.get("triage") == "fix"
-
-        assert isinstance(issues, ReviewIssues)
-        assert issues.continuation is not None and issues.continuation.run_id == "run_7"
-        assert issues.pending_verifiers == ["logic"]
-        assert route.calls[1].request.url.params.get("view") == "issues"
-        assert route.calls[1].request.url.params.get("run_id") == "run_7"
 
     def test_cancel_review_with_run_id(self, c: Any) -> None:
         with respx.mock(base_url=BASE) as r:
@@ -803,7 +780,7 @@ class TestRunIdAndModels:
             c.cancel_review("rev_1", run_id="")
         assert e2.value.code == "invalid_argument" and e2.value.param == "run_id"
 
-    def test_item_id_across_all_six_verifiers_and_null_unchecked_index(self, c: Any) -> None:
+    def test_item_id_across_all_six_verifiers(self, c: Any) -> None:
         verifiers = ("fact", "citation", "math", "visual", "logic", "reference")
         review = ReviewFull.model_validate(
             _review_payload(
@@ -813,9 +790,9 @@ class TestRunIdAndModels:
                         "index": i,
                         "verifier": v,
                         "status": "completed",
-                        "triage": "fix",
+                        "triage": "ok" if v == "citation" else "fix",
                         "statement": f"Finding for {v}",
-                        "verdict": "Supported" if v == "citation" else "Inaccurate",
+                        "verdict": "Supported" if v == "citation" else "Contradicted",
                     }
                     for i, v in enumerate(verifiers)
                 ],
@@ -823,7 +800,6 @@ class TestRunIdAndModels:
                     {
                         "item_id": f"itm_u_{i}",
                         "verifier": v,
-                        "index": None if i % 2 else i,
                         "statement": f"Unchecked for {v}",
                     }
                     for i, v in enumerate(verifiers)
@@ -834,12 +810,9 @@ class TestRunIdAndModels:
         assert [f.item_id for f in review.findings] == [f"itm_f_{i}" for i in range(6)]
         assert review.unchecked is not None
         assert [u.item_id for u in review.unchecked] == [f"itm_u_{i}" for i in range(6)]
-        assert review.unchecked[1].index is None
         assert review.pending_verifiers == ["visual", "reference"]
 
-        # Omitted `index` defaults to None and omits `review_index` on legacy check().
         omitted_item = UncheckedItem.model_validate({"item_id": "itm_u_1", "verifier": "fact", "statement": "Test."})
-        assert omitted_item.index is None
         with respx.mock(base_url=BASE) as r:
             route = r.post("/check").respond(200, json={"check_id": "chk_1", "status": "completed", "findings": []})
             c.check(items=[omitted_item], verifier="fact")
@@ -901,7 +874,6 @@ class TestContinuationWebhooks:
         assert event.event_id == "evt_cont_1"
         assert event.review_id == "rev_wh_1"
         assert event.run_id == "run_wh_1"
-        assert event.task_id == "run_wh_1"
         assert event.status == status
         assert isinstance(event.continuation, ReviewContinuation)
         assert event.continuation.run_id == "run_wh_1"
@@ -1126,7 +1098,6 @@ class TestCliReviewContinue:
         )
         issues_view = _review_payload(
             review_id="rev_r1",
-            view="issues",
             status="completed",
             result="issues_found",
             continuation=_cont_payload(run_id="run_42", status="completed", total=1, completed=1),
@@ -1140,7 +1111,7 @@ class TestCliReviewContinue:
             )
             res = self._invoke("review", "--continue", "rev_r1", "--issues", "--json")
         assert res.exit_code == 1, res.output
-        assert get_route.calls[1].request.url.params.get("view") == "issues"
+        assert get_route.calls[1].request.url.params.get_list("triage") == ["fix", "review", "not_checked"]
         assert get_route.calls[1].request.url.params.get("run_id") == "run_42"
 
         # `--resume rev_r1 --run-id run_42` polls until continuation completes even though parent is already completed.
@@ -1242,7 +1213,6 @@ class TestCliReviewContinue:
             ("review", "--continue", "rev_1", "--language", "de", "--json"),
             ("review", "--continue", "rev_1", "--exclude-sources", "example.com", "--json"),
             ("review", "--continue", "rev_1", "--start-page", "1", "--json"),
-            ("review", "--continue", "rev_1", "--max-assessments", "5", "--json"),
             ("review", str(draft), "--item-id", "itm_1", "--json"),
             ("review", str(draft), "--run-id", "run_1", "--json"),
             ("review", "--resume", "rev_1", "--run-id", "   ", "--json"),

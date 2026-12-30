@@ -1,14 +1,5 @@
-"""Error mapping — the single place the CLI turns any failure into either a
-friendly stderr message or the locked ``--json`` error contract.
-
-``--json`` failures emit ``{"error": {"code", "message", "status"}}`` (plus an
-optional ``fix``) to **stdout** and exit nonzero, so a consumer (the future
-Claude Code skill / MCP server) always parses valid JSON and branches on the
-``error`` key. Human mode prints a friendly block to stderr. Never a traceback.
-
-Status codes match the real server: out-of-credits is **402** (it was 403
-until August 2026), extract rate-limit **429**, bad key **401**.
-"""
+"""Error mapping — turns handled failures into either friendly stderr text or the
+``--json`` error payload ``{"error": {"code", "message", "status"}}``."""
 
 from __future__ import annotations
 
@@ -18,13 +9,11 @@ from lenz_io.errors import (
     LenzAuthError,
     LenzError,
     LenzGoneError,
-    LenzNeedsInputError,
     LenzPipelineError,
     LenzQuotaExceededError,
     LenzRateLimitError,
     LenzTimeoutError,
     LenzValidationError,
-    LenzVerificationNotReadyError,
 )
 
 from .config import ConfigError
@@ -50,17 +39,22 @@ class CLIError(Exception):
         self.exit_code = exit_code
 
 
-_CODE_BY_TYPE: dict[type, str] = {
-    LenzAuthError: "unauthorized",
-    LenzQuotaExceededError: "no_credits",
-    LenzRateLimitError: "rate_limited",
-    LenzValidationError: "invalid_request",
-    LenzTimeoutError: "timeout",
-    LenzPipelineError: "pipeline_failed",
-    LenzNeedsInputError: "needs_input",
-    LenzVerificationNotReadyError: "not_ready",
-    LenzGoneError: "gone",
-}
+_CODE_BY_TYPE: tuple[tuple[type[LenzError], str], ...] = (
+    (LenzAuthError, "unauthorized"),
+    (LenzQuotaExceededError, "no_credits"),
+    (LenzRateLimitError, "rate_limited"),
+    (LenzValidationError, "invalid_request"),
+    (LenzTimeoutError, "timeout"),
+    (LenzPipelineError, "pipeline_failed"),
+    (LenzGoneError, "gone"),
+)
+
+
+def _code_for_error(exc: LenzError) -> str:
+    for cls, code in _CODE_BY_TYPE:
+        if isinstance(exc, cls):
+            return code
+    return "api_error"
 
 
 def no_api_key_error() -> CLIError:
@@ -78,20 +72,14 @@ def to_payload(exc: Exception) -> dict[str, Any]:
     if isinstance(exc, CLIError):
         code, message, status, fix = exc.code, exc.message, exc.status, exc.fix
     elif isinstance(exc, LenzQuotaExceededError):
-        # Checked explicitly, and before the generic LenzError branch, so an
-        # out-of-credits run can never be reported as "unauthorized" again —
-        # which is what happened while the server sent 403 for quota and the
-        # exact-type lookup below landed on LenzAuthError.
         code = "no_credits"
         message = exc.message or str(exc)
         status = exc.status_code
         fix = exc.fix
         upgrade_url = exc.upgrade_url
     elif isinstance(exc, LenzError):
-        code = _CODE_BY_TYPE.get(type(exc), "api_error")
+        code = _code_for_error(exc)
         if getattr(exc, "code", "") == "page_unreadable":
-            # /extract on a link whose page could not be read (a 422): its own
-            # code, so a script can tell it from a malformed request.
             code = "page_unreadable"
         message = exc.message or str(exc)
         status = exc.status_code
@@ -116,9 +104,6 @@ def friendly_text(exc: Exception) -> str:
     """A single human-readable block for stderr (pretty mode)."""
     message = getattr(exc, "message", None) or str(exc)
     fix = getattr(exc, "fix", "")
-    # Quota first: it is NOT a LenzAuthError, but telling someone who is
-    # simply out of credits to "run `lenz login`" sends them to re-auth a
-    # key that works fine.
     if isinstance(exc, LenzQuotaExceededError):
         if not fix:
             fix = "Top up or upgrade at https://lenz.io/plans."

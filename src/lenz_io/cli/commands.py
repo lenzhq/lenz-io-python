@@ -1,7 +1,4 @@
-"""The thin verbs — each one resolves input, calls a single SDK method, and
-renders. All error/exit handling lives in :func:`._run.execute`; ``verify``
-(the only stateful lifecycle) lives in :mod:`.verify`.
-"""
+"""Canonical CLI commands — extract, check, usage, login, logout, config, help."""
 
 from __future__ import annotations
 
@@ -13,33 +10,18 @@ from urllib.parse import urlsplit, urlunsplit
 import typer
 
 from lenz_io import Lenz
-from lenz_io._core import _is_bare_url, _validate_review_context
-from lenz_io.errors import LenzError, LenzUsageError, LenzVerificationNotReadyError
+from lenz_io._core import CHECK_ITEMS_MAX, _is_bare_url, _validate_review_context
+from lenz_io.errors import LenzUsageError
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .config import ENV_API_KEY, clear_api_key, config_path, mask_key, save_api_key
 from .context import CLIState
 from .errors import CLIError
-from .render import (
-    deprecation_notice,
-    render_assess,
-    render_check,
-    render_config,
-    render_extract,
-    render_task_status,
-    render_usage,
-    render_verification_full,
-)
+from .render import render_check, render_config, render_extract, render_usage
 from .review import _is_binary_document
 
 
 def _is_existing_binary_file(text: str | None) -> bool:
-    """Return True if *text* names an existing binary document, image, or audio file on disk.
-
-    Catches ``OSError`` (such as ``ENAMETOOLONG`` when *text* is a long literal
-    paragraph that happens to end in ``.pdf``) so literal text falls through to
-    ``read_text_arg``.
-    """
     if text is None or not _is_binary_document(text):
         return False
     try:
@@ -54,29 +36,27 @@ def extract(
         None,
         help=(
             "Text, document, image, or audio file (.docx, .pdf, .png, .jpg, .webp, "
-            ".mp3, .m4a, .wav, .ogg, .webm) to extract claims from ('-' or pipe = stdin)."
+            ".mp3, .m4a, .wav, .ogg, .webm) to extract statements from ('-' or pipe = stdin)."
         ),
     ),
     focus: str = typer.Option(
         "",
         "--focus",
-        help='Narrow to the claims that matter, e.g. "market size and competitors".',
+        help='Narrow to the statements that matter, e.g. "market size and competitors".',
     ),
     language: str = typer.Option(
         None,
         "--language",
         metavar="CODE",
         help=(
-            "Write the claims in this language (ISO 639-1, e.g. de), or 'auto' for the input's own. "
+            "Write statements in this language (ISO 639-1, e.g. de), or 'auto' for the input's own. "
             "Default English for text, 'auto' for files."
         ),
     ),
-    # ``Optional`` rather than ``bool | None``: typer evaluates the
-    # annotation at runtime, and the CLI still runs on Python 3.9.
     locate: Optional[bool] = typer.Option(  # noqa: UP045
         None,
         "--locate/--no-locate",
-        help="Keep only the claims traced back to the input, with where it makes each. Default: server decides (off).",
+        help="Keep only statements traced back to the input, with where it makes each. Default: server decides (off).",
     ),
     start_page: Optional[int] = typer.Option(  # noqa: UP045
         None,
@@ -84,7 +64,7 @@ def extract(
         metavar="PAGE",
         min=1,
         max=300,
-        help="First PDF page to extract claims from (1-indexed, inclusive; PDF files only).",
+        help="First PDF page to extract from (1-indexed, inclusive; PDF files only).",
     ),
     end_page: Optional[int] = typer.Option(  # noqa: UP045
         None,
@@ -92,7 +72,7 @@ def extract(
         metavar="PAGE",
         min=1,
         max=300,
-        help="Last PDF page to extract claims from (1-indexed, inclusive; PDF files only).",
+        help="Last PDF page to extract from (1-indexed, inclusive; PDF files only).",
     ),
     context: Optional[str] = typer.Option(  # noqa: UP045
         None,
@@ -101,8 +81,8 @@ def extract(
         help="Surrounding text for disambiguation only (1-1,500 chars; text inputs only, not URLs or files).",
     ),
 ) -> None:
-    """Pull verifiable factual statements out of text or document files. Needs a key; 1 check per call that
-    returns statements (0 when none are found or the result is cached), up to 1000 calls a day."""
+    """Pull verifiable factual statements out of text or document files. Needs a key; 1 check per uncached call that
+    returns statements (0 when empty or cached), up to 1,000 calls a day."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -124,10 +104,10 @@ def extract(
                 raise CLIError(
                     f"File is empty: {text}",
                     code="no_input",
-                    fix="Pass a non-empty document or image file (.docx, .pdf, .png, .jpg, .webp).",
+                    fix="Pass a non-empty document, image, or audio file.",
                     exit_code=2,
                 )
-            with out.working("Extracting claims…"):
+            with out.working("Extracting statements…"):
                 result = client.extract_file(
                     path,
                     language=(language or "").strip().lower(),
@@ -158,7 +138,7 @@ def extract(
             except LenzUsageError as exc:
                 raise CLIError(str(exc), code="invalid_usage", exit_code=2) from None
             extract_kw["context"] = context
-        with out.working("Extracting claims…"):
+        with out.working("Extracting statements…"):
             result = client.extract(
                 text=payload,
                 language=(language or "").strip().lower(),
@@ -180,7 +160,7 @@ def check(
     verifier: str = typer.Option(
         "fact",
         "--verifier",
-        help="Verifier to run: fact | citation. math and logic are deprecated here; use lenz review --verifier.",
+        help="Verifier to run: fact | citation. For math, visual, logic, or reference, use `lenz review --verifier`.",
     ),
     url: Optional[str] = typer.Option(  # noqa: UP045
         None,
@@ -211,74 +191,43 @@ def check(
         metavar="[META:]PATH",
         help="Supplied source document to check against. Repeatable.",
     ),
-    review_id: Optional[str] = typer.Option(  # noqa: UP045
-        None,
-        "--review-id",
-        metavar="REVIEW_ID",
-        help="Deprecated: use lenz review --continue REVIEW_ID. Checks in the context of an earlier review.",
-    ),
-    review_index: Optional[list[int]] = typer.Option(  # noqa: B008, UP045
-        None,
-        "--review-index",
-        metavar="N",
-        min=0,
-        help=(
-            "Deprecated: use lenz review --continue REVIEW_ID --item-id ITEM_ID. With --review-id: the review's "
-            "statement N (0-based). Repeatable; pairs with statements in order."
-        ),
-    ),
     timeout: float = typer.Option(180.0, "--timeout", help="Max seconds to wait."),
 ) -> None:
     """Run a verifier (fact or citation) on 1-20 statements. Needs a key.
 
-    Costs 1 check per statement, whether or not an issue is found (cached answers, unchecked citations and
-    failed items cost 0). For math and logic, use lenz review --verifier math or --verifier logic.
+    Costs 1 check per statement (cached answers, unchecked citations, and failed items cost 0).
+    Exits 0 when the check completes (including when findings are surfaced; inspect `--json`
+    `result` / `findings[].triage` to gate CI), 1 on API/auth errors, and 2 on invalid usage.
+    For math, visual, logic, or reference checks, use `lenz review --verifier`.
     """
     state: CLIState = ctx.obj
     out = state.output
 
     def work(client: Lenz) -> None:
         v_norm = verifier.strip().lower()
-        indices = list(review_index or [])
-        if review_id is not None and (not review_id.strip() or len(review_id.strip()) > 64):
+        if v_norm not in ("fact", "citation"):
             raise CLIError(
-                "--review-id must be a non-empty string of at most 64 characters.",
+                f"Unsupported verifier {verifier!r} for `lenz check`; use 'fact' or 'citation' "
+                "(for math, visual, logic, or reference, use `lenz review --verifier`).",
                 code="invalid_usage",
                 exit_code=2,
             )
-        if indices and review_id is None:
-            raise CLIError("--review-index needs --review-id.", code="invalid_usage", exit_code=2)
         if exclude_source and v_norm != "fact":
             raise CLIError("--exclude-sources works with --verifier fact only.", code="invalid_usage", exit_code=2)
-        if review_id is not None and (context is not None or exclude_source or source_file):
-            raise CLIError(
-                "--review-id reuses the review's context and sources; "
-                "drop --context, --exclude-sources and --source-file.",
-                code="invalid_usage",
-                exit_code=2,
-            )
-        raw_items: list[str | None] = list(statement or [])
-        if not raw_items and indices:
-            # The review already holds the statement text.
-            raw_items = [None] * len(indices)
-        elif not raw_items:
+        raw_items: list[str] = list(statement or [])
+        if not raw_items:
             raw_items = [read_text_arg(None)]
         elif len(raw_items) == 1 and raw_items[0] == "-":
             raw_items = [read_text_arg("-")]
-        if indices and len(indices) != len(raw_items):
+        if len(raw_items) > CHECK_ITEMS_MAX:
             raise CLIError(
-                f"Got {len(raw_items)} statements and {len(indices)} --review-index values; "
-                "pass one index per statement.",
+                f"`lenz check` accepts at most {CHECK_ITEMS_MAX} statements per call (got {len(raw_items)}).",
                 code="invalid_usage",
                 exit_code=2,
             )
         items_payload: list[dict[str, Any]] = []
-        for pos, s in enumerate(raw_items):
-            item_dict: dict[str, Any] = {}
-            if s is not None:
-                item_dict["statement"] = s
-            if indices:
-                item_dict["review_index"] = indices[pos]
+        for s in raw_items:
+            item_dict: dict[str, Any] = {"statement": s}
             if url:
                 item_dict["url"] = url
             if doi:
@@ -292,117 +241,14 @@ def check(
         sources = parse_source_file_args(source_file)
         if sources is not None:
             options["supplied_sources"] = sources
-        if review_id:
-            options["review_id"] = review_id
         with out.working(f"Checking ({v_norm})…"):
-            if v_norm in ("fact", "citation"):
-                result = client.check_and_wait(
-                    verifier=v_norm,
-                    items=items_payload,
-                    timeout=timeout,
-                    **options,
-                )
-            else:
-                result = client.check(
-                    verifier=v_norm,
-                    items=items_payload,
-                    timeout=timeout,
-                    **options,
-                )
+            result = client.check_and_wait(
+                verifier=v_norm,
+                items=items_payload,
+                timeout=timeout,
+                **options,
+            )
         render_check(out, result)
-
-    execute(state, needs_key=True, work=work)
-
-
-def assess(
-    ctx: typer.Context,
-    claim: list[str] = typer.Argument(  # noqa: B008 — typer declares defaults this way
-        None,
-        help="Claim to assess ('-' or pipe = stdin). Several claims = one call, one verdict per claim (up to 20).",
-    ),
-) -> None:
-    """Legacy: a fast verdict on 1-20 claims (prefer `lenz check`). Needs a key; 1 check per claim."""
-    state: CLIState = ctx.obj
-    out = state.output
-    deprecation_notice(out, "assess")
-
-    def work(client: Lenz) -> None:
-        items = list(claim or [])
-        if len(items) > 1:
-            # Several positionals → the list form: one row per claim, in
-            # order, from a single call.
-            with out.working(f"Checking {len(items)} statements…"):
-                result = client.assess(claims=items)
-        else:
-            payload = read_text_arg(items[0] if items else None)
-            with out.working("Checking…"):
-                result = client.assess(claim=payload)
-        render_assess(out, result)
-
-    execute(state, needs_key=True, work=work)
-
-
-def status(
-    ctx: typer.Context,
-    task_id: str = typer.Argument(..., help="The task_id from `lenz verify` (e.g. a `--detach` submission)."),
-) -> None:
-    """Check a verify task's status, non-interactively (a single, non-blocking poll). Needs a key."""
-    state: CLIState = ctx.obj
-    out = state.output
-
-    def work(client: Lenz) -> None:
-        try:
-            with out.working("Checking status…"):
-                st = client.get_status(task_id)
-        except LenzError as exc:
-            if exc.status_code == 404:
-                raise CLIError(
-                    f"No live task found for {task_id!r}. Tasks expire ~10 min after they finish — "
-                    "if it completed, view the report with `lenz show <verification_id>` "
-                    "(the 8-char id printed when it finished).",
-                    code="not_found",
-                    status=404,
-                ) from None
-            raise
-        render_task_status(out, st, task_id=task_id)
-
-    execute(state, needs_key=True, work=work)
-
-
-def show(
-    ctx: typer.Context,
-    verification_id: str = typer.Argument(..., help="The 8-char verification_id (from verify/assess output)."),
-    concise: bool = typer.Option(False, "--concise", "-c", help="Compact view (verdict + summary + sources only)."),
-) -> None:
-    """Show the full report for a past verification — sources, warnings, and the panel audit. Needs a key."""
-    state: CLIState = ctx.obj
-    out = state.output
-
-    def work(client: Lenz) -> None:
-        try:
-            with out.working("Fetching report…"):
-                v = client.verifications.get(verification_id)
-        except LenzVerificationNotReadyError as exc:
-            # A task_id whose run has no result yet. The server's hint names a
-            # raw endpoint; on the command line the next step is `lenz status`.
-            state_text = "waiting for input" if exc.status == "needs_input" else "still running"
-            raise CLIError(
-                f"Check {verification_id!r} has no report yet: it is {state_text}.",
-                code="not_ready",
-                status=409,
-                fix=f"Run: lenz status {verification_id}",
-            ) from None
-        except LenzError as exc:
-            if exc.status_code == 404:
-                raise CLIError(
-                    f"No verification found for id {verification_id!r}. A verification_id is the "
-                    "8-character id from a completed `verify`/`assess` — not a task_id. "
-                    "If you have a task_id, check its progress with `lenz status <task_id>`.",
-                    code="not_found",
-                    status=404,
-                ) from None
-            raise
-        render_verification_full(out, v, concise=concise)
 
     execute(state, needs_key=True, work=work)
 
@@ -426,26 +272,18 @@ def _dashboard_url(base_url: str) -> str:
 
 
 def login(ctx: typer.Context) -> None:
-    """Store an API key locally. Paste it, or pass it via `--api-key` / `LENZ_API_KEY`.
-
-    With no key, opens the web dashboard so you can create one (key creation
-    stays on the web — the CLI never creates accounts).
-    """
+    """Store an API key locally. Paste it, or pass it via `--api-key` / `LENZ_API_KEY`."""
     state: CLIState = ctx.obj
     out = state.output
     url = _dashboard_url(state.base_url)
 
     key = state.api_key.strip() if state.key_source in ("flag", "env") else ""
 
-    # json mode can't prompt — point the caller at the dashboard and stop.
     if not key and out.json_mode:
         out.emit_json({"status": "no_key", "dashboard": url})
         raise SystemExit(0)
 
     if not key:
-        # Show the dashboard URL up front (once) so the user knows where keys
-        # come from before deciding — works over SSH/headless too, since they
-        # can copy it even if the browser never launches.
         out.note(f"Create a key at {url}")
         key = typer.prompt(
             "Paste your Lenz API key (or press Enter to open that page)",
@@ -454,8 +292,6 @@ def login(ctx: typer.Context) -> None:
             show_default=False,
         ).strip()
 
-    # No key yet: open the dashboard and KEEP this command open so the user
-    # pastes the new key in one go instead of re-running `lenz login`.
     if not key:
         try:
             typer.launch(url)
@@ -485,11 +321,7 @@ def login(ctx: typer.Context) -> None:
 
 
 def logout(ctx: typer.Context) -> None:
-    """Remove the locally stored API key (undoes `lenz login`).
-
-    Only clears the key saved on disk — a key supplied via `LENZ_API_KEY` or
-    `--api-key` lives in your environment, so it's flagged but left untouched.
-    """
+    """Remove the locally stored API key (undoes `lenz login`)."""
     state: CLIState = ctx.obj
     out = state.output
     had_key = clear_api_key()
@@ -505,11 +337,9 @@ def logout(ctx: typer.Context) -> None:
 
 def help_command(
     ctx: typer.Context,
-    command: str = typer.Argument(None, help="Show help for this command (e.g. `lenz help verify`)."),
+    command: str = typer.Argument(None, help="Show help for this command (e.g. `lenz help review`)."),
 ) -> None:
     """Show help for lenz, or for a specific command."""
-    # ctx.parent is the top-level group context; its command is the Typer group.
-    # It is always present when `help` runs as a subcommand (guarded for typing).
     group_ctx = ctx.parent
     if group_ctx is None:
         typer.echo(ctx.get_help())
@@ -520,8 +350,6 @@ def help_command(
         if sub is None:
             typer.echo(f"No such command: {command!r}. Run `lenz help` to list commands.", err=True)
             raise typer.Exit(2)
-        # context_class avoids importing click directly (Typer vendors it).
-        # info_name is just the command — Click prepends the parent's "lenz".
         sub_ctx = sub.context_class(sub, info_name=command, parent=group_ctx)
         typer.echo(sub.get_help(sub_ctx))
     else:

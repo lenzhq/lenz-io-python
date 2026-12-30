@@ -5,7 +5,7 @@ release workflow invokes `pytest -m smoke` with `LENZ_E2E_KEY` set; tests
 are skipped if the env var is absent.
 
 These exercise the SDK against the live API:
-  1. ``extract`` — free, parses ``statements[]``
+  1. ``extract`` — parses ``statements[]`` (1 check when statements are found, 0 if empty/cached)
   2. ``check(verifier="fact")`` — fact check, returns ``findings[]``
   3. ``check_and_wait(verifier="fact")`` — submit and wait for completion
   4. ``cancel_check`` — a fact check stopped right after it starts
@@ -24,10 +24,13 @@ import hashlib
 import hmac
 import json
 import os
+import typing
 
 import pytest
 
-from lenz_io import Lenz, LenzWebhooks, verify_signature
+from lenz_io import VERDICT_TO_TRIAGE, FindingVerdict, Lenz, LenzWebhooks, verify_signature
+
+_VALID_VERDICTS = set(typing.get_args(FindingVerdict))
 
 pytestmark = pytest.mark.smoke
 
@@ -54,7 +57,9 @@ def test_quickstart_claim_checks_at_deep_depth(smoke_client):
         timeout=180,
     )
     assert res.findings, "check_and_wait returned zero findings"
-    assert res.findings[0].verdict
+    first = res.findings[0]
+    assert first.verdict in _VALID_VERDICTS
+    assert first.triage == VERDICT_TO_TRIAGE[first.verdict]
 
 
 def test_a_check_can_be_cancelled(smoke_client):
@@ -87,7 +92,8 @@ def test_quick_check_returns_typed_findings(smoke_client):
     assert out.findings, "check returned zero findings"
     first = out.findings[0]
     assert first.statement
-    assert first.verdict
+    assert first.verdict in _VALID_VERDICTS
+    assert first.triage == VERDICT_TO_TRIAGE[first.verdict]
     assert first.confidence in ("high", "medium", "low")
 
 
@@ -106,30 +112,25 @@ def test_request_options_reach_the_live_api(smoke_client):
 def test_webhook_signature_roundtrip():
     """The signing path matches the server. Cross-check against a known payload."""
     secret = "whsec_smoke_fixed"
-    body = json.dumps({"event": "verification.completed", "task_id": "tsk_smoke"}).encode()
+    body = json.dumps({"event": "check.completed", "check_id": "chk_smoke", "status": "completed"}).encode()
     sig = f"sha256={hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()}"
     assert verify_signature(body, sig, secret) is True
 
     wh = LenzWebhooks(secret=secret)
     event = wh.parse(body, {"X-Lenz-Signature": sig})
-    assert event.event == "verification.completed"
+    assert event.event == "check.completed"
 
 
 def test_me_usage_returns_populated_structure(smoke_client):
     u = smoke_client.usage()
     assert isinstance(u.plan, str)
     assert isinstance(u.credits.remaining, int)
-    assert u.costs["verify"] > 0
-    for cap in (u.verify, u.ask, u.assess):
-        assert isinstance(cap.quota_remaining, int)
-        assert isinstance(cap.remaining, int)
-        assert isinstance(cap.bonus, int)
-    assert u.assess.remaining == u.credits.remaining // u.costs["assess"]
+    assert isinstance(u.costs, dict)
     assert isinstance(u.extract.daily_limit, int)
 
 
 def test_extract_returns_parseable_statements(smoke_client):
-    """``/extract`` is free; verify the SDK parses ``statements[]`` cleanly."""
+    """Verify the SDK parses ``statements[]`` cleanly."""
     brief = (
         "Albert Einstein won the 1921 Nobel Prize in Physics for his theory "
         "of general relativity. He developed the special theory of relativity "
