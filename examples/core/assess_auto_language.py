@@ -5,11 +5,10 @@ Run:
     python examples/core/assess_auto_language.py
 
 Pass ``language='auto'`` on ``review`` / ``review_and_wait``, ``extract``,
-``check`` / ``check_and_wait``, ``assess``, or ``verify`` / ``verify_and_wait``
-and prose fields come back in the language of the submitted text. A concrete
-code such as ``'es'`` always wins; leaving ``language`` out defaults to English.
-``verify_batch`` and ``citecheck`` take concrete language codes rather than
-``'auto'``. Verdict labels stay English on every endpoint.
+or ``check`` / ``check_and_wait`` and prose fields come back in the language
+of the submitted text. A concrete code such as ``'es'`` always wins; leaving
+``language`` out defaults to English. Verdict labels stay English on every
+endpoint.
 """
 
 from __future__ import annotations
@@ -31,7 +30,7 @@ def main() -> None:
         language=extracted.language or "auto",
     )
     finding = checked.findings[0]
-    print(f"verdict: {finding.verdict}")  # 'Inaccurate' (English label)
+    print(f"verdict: {finding.verdict}")  # 'Contradicted' (English label)
     print(f"language: {checked.language}")  # 'de'
     print(f"rationale: {finding.rationale}")  # German prose
 

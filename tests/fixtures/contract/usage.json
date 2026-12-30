@@ -1,50 +1,20 @@
 {
   "plan": "pro",
   "plan_label": "Pro",
-  "quota_resets_at": "2026-09-01T00:00:00+00:00",
   "credits": {
     "total": 5200,
     "used": 130,
     "remaining": 5070,
     "extra": 200,
-    "bonus": 200,
-    "resets_at": "2026-09-01T00:00:00+00:00"
+    "resets_at": "2027-03-01T00:00:00+00:00"
   },
   "costs": {
-    "verify": 10,
-    "assess": 1,
-    "ask": 1,
-    "extract": 0
-  },
-  "cost_options": {
-    "verify": { "depth": { "standard": 10, "low": 5 } }
-  },
-  "verify": {
-    "quota_used": 13,
-    "quota_total": 520,
-    "quota_remaining": 507,
-    "bonus": 20,
-    "credits": 20,
-    "remaining": 507
-  },
-  "ask": {
-    "quota_used": 130,
-    "quota_total": 5200,
-    "quota_remaining": 5070,
-    "bonus": 200,
-    "credits": 200,
-    "remaining": 5070
-  },
-  "assess": {
-    "quota_used": 130,
-    "quota_total": 5200,
-    "quota_remaining": 5070,
-    "bonus": 200,
-    "credits": 200,
-    "remaining": 5070
+    "review": 1,
+    "check": 1,
+    "extract": 1
   },
   "extract": {
-    "calls_today": 4,
+    "calls_today": 12,
     "daily_limit": 1000,
     "unlimited": false
   },

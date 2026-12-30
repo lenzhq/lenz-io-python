@@ -1,29 +1,11 @@
-"""``lenz review`` — review a whole draft in one call: every claim gets a
-fact check, and the issues come back with suggested rewrites.
+"""``lenz review`` — review a whole draft across all six verifiers in one call.
 
-Progress is shown by default on a terminal: verdicts print as soon as they
-are in, and a row is rewritten when its finding is updated. The final
-result goes to stdout; ``--json`` (or a non-terminal stdout) prints the review
-body instead.
-
-The exit code is the review's ``result``, so a CI step can gate on it and
-never read an outage as a clean draft::
+Exit codes mirror ``review.result`` for CI gating::
 
     0  clean          every selected check completed with no issue
     1  issues /       ``issues_found`` or ``needs_review`` — at least one
        needs review   finding needs attention before publishing
-    2  anything else  ``incomplete``, ``unchecked``, failed, timed out, or an
-                      error (a bad key, no checks left, a bad flag)
-
-The draft's first 20 sources (its links and DOIs; in a file, keep links as
-markdown links) are checked too, at 1 check per checked citation: their
-count and their issues print after the claims. ``--max-citations N`` checks
-the first N, and ``--max-citations 0`` none. ``--max-assessments 0`` checks
-the sources and no claim. This default is the CLI's own: the SDK's
-``review()`` checks no citation unless asked.
-
-``--detach`` submits and prints the ``review_id``; ``lenz review --resume <id>``
-picks it up again, as does Ctrl-C's hint.
+    2  anything else  ``incomplete``, ``unchecked``, failed, timed out, or error
 """
 
 from __future__ import annotations
@@ -40,16 +22,15 @@ from rich.markup import escape
 from lenz_io import Lenz
 from lenz_io._core import _is_bare_url
 from lenz_io.errors import LenzError, ReviewFailed, ReviewTimeout
-from lenz_io.models import Finding, ReviewContinueAccepted, ReviewFull, ReviewIssues, RunProgress
+from lenz_io.models import Finding, ReviewContinueAccepted, ReviewFull, RunProgress
 
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
 from .render import _VERDICT_COLOR, Output, _truncate, render_run_warnings
 
-_EXPORT_FORMATS = {".docx": "docx"}
+_EXPORT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 
-#: What to do when the page behind a link could not be read (`page_unreadable`).
 _PASTE_THE_TEXT = "Paste the page's text instead."
 
 EXIT_CLEAN = 0
@@ -79,16 +60,16 @@ def review(
         help=(
             "The draft: a file path (.docx, .pdf, .png, .jpg, .webp, .mp3, .m4a, "
             ".wav, .ogg, .webm, or text), '-' (or a pipe) for stdin, or one http(s) URL "
-            "(web articles, Google Docs, YouTube videos, direct PDF URLs, direct image URLs, or direct audio URLs)."
+            "(web articles, Google Docs, YouTube videos, direct PDF/image/audio URLs)."
         ),
     ),
-    issues: bool = typer.Option(False, "--issues", help="Print only the issues (and any failed rows)."),
+    issues: bool = typer.Option(False, "--issues", help="Print only findings needing attention (fix/review/failed)."),
     max_checks: int | None = typer.Option(
         None,
         "--max-checks",
         metavar="N",
-        min=0,
-        help="Check at most N items across all verifiers (>= 1; checks all when omitted). 0 is deprecated.",
+        min=1,
+        help="Check at most N items across all verifiers (>= 1; checks all when omitted).",
     ),
     verifiers: list[str] | None = typer.Option(  # noqa: B008
         None,
@@ -101,34 +82,6 @@ def review(
         "--item-id",
         metavar="ITEM_ID",
         help="With --continue: run only this item (itm_...). Repeatable, up to 200; not with --verifier.",
-    ),
-    max_assessments: int = typer.Option(
-        None,
-        "--max-assessments",
-        metavar="N",
-        min=0,
-        help="Assess at most N claims (>= 0; 0 = no claim, e.g. with --max-citations).",
-    ),
-    max_verifications: int = typer.Option(
-        None,
-        "--max-verifications",
-        metavar="N",
-        help="Verify at most N claims against sources (default 5; 0 = initial checks only).",
-    ),
-    depth: str | None = typer.Option(
-        None,
-        "--depth",
-        metavar="LEVEL",
-        hidden=True,
-        help="Deprecated no-op retained for 4.x compatibility; has no effect.",
-    ),
-    max_citations: int = typer.Option(
-        None,
-        "--max-citations",
-        metavar="N",
-        min=0,
-        max=20,
-        help="Check the draft's first N sources (0-20, default 20; 0 = none). 1 check per checked citation.",
     ),
     language: str = typer.Option(
         None,
@@ -167,7 +120,7 @@ def review(
         None,
         "--export",
         metavar="PATH",
-        help="Export the annotated document to PATH once the review completes (format inferred from extension: .docx).",
+        help="Export the annotated document to PATH once completed (format inferred from extension: .docx, .pdf).",
     ),
     start_page: int | None = typer.Option(
         None,
@@ -192,11 +145,7 @@ def review(
         help="Surrounding text for disambiguation only (1-1,500 chars; text drafts only, not URLs or files).",
     ),
 ) -> None:
-    """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else.
-
-    Costs 1 check per statement checked, plus 1 per checked citation.
-    """
-    _ = depth  # Deprecated silent no-op retained for 4.x compatibility; not sent on the wire.
+    """Review a draft and its sources. Exit codes: 0 clean, 1 issues, 2 anything else."""
     state: CLIState = ctx.obj
     out = state.output
 
@@ -204,8 +153,6 @@ def review(
         try:
             _work(client)
         except KeyboardInterrupt:
-            # Never left to the CLI framework: an older typer turns it into
-            # exit 1, which here means "issues found".
             raise SystemExit(130) from None
 
     def _work(client: Lenz) -> None:
@@ -216,7 +163,7 @@ def review(
             suffix = Path(export_path).suffix.lower()
             if suffix not in _EXPORT_FORMATS:
                 raise CLIError(
-                    f"Unsupported --export extension {Path(export_path).suffix!r} (supported: .docx).",
+                    f"Unsupported --export extension {Path(export_path).suffix!r} (supported: .docx, .pdf).",
                     code="invalid_usage",
                     exit_code=2,
                 )
@@ -244,16 +191,8 @@ def review(
                 raise CLIError("Cannot combine --exclude-sources with --continue.", code="invalid_usage", exit_code=2)
             if language is not None:
                 raise CLIError("Cannot combine --language with --continue.", code="invalid_usage", exit_code=2)
-            if max_assessments is not None or max_verifications is not None or max_citations is not None:
-                raise CLIError(
-                    "Cannot combine --max-assessments, --max-verifications, or --max-citations with --continue.",
-                    code="invalid_usage",
-                    exit_code=2,
-                )
             if item_ids and verifiers:
                 raise CLIError("Cannot combine --item-id with --verifier.", code="invalid_usage", exit_code=2)
-            if max_checks is not None and max_checks < 1:
-                raise CLIError("--max-checks must be at least 1 with --continue.", code="invalid_usage", exit_code=2)
             review_id = continue_id.strip()
             cont_kw: dict[str, Any] = {}
             if item_ids:
@@ -308,7 +247,6 @@ def review(
                 try:
                     final = _wait(client, out, review_id, timeout)
                 except LenzError as exc:
-                    # The review was accepted and may still finish: say how to get it.
                     exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
                     raise
         else:
@@ -351,10 +289,9 @@ def review(
                         code="invalid_usage",
                         exit_code=2,
                     )
-            citations = DEFAULT_MAX_CITATIONS if max_citations is None else max_citations
             sources = parse_source_file_args(source_file)
             if not out.json_mode:
-                out.err.print(f"[dim]{escape(opening_line(max_assessments, citations))}[/dim]")
+                out.err.print("[dim]Reviewing draft…[/dim]")
             suggest_edits = bool(export_path)
             if file_path is not None:
                 review_file_kw: dict[str, Any] = {}
@@ -365,9 +302,6 @@ def review(
                 started = client.review_file(
                     file_path,
                     max_checks=max_checks,
-                    max_assessments=max_assessments,
-                    max_verifications=max_verifications,
-                    max_citations=citations,
                     suggest_edits=suggest_edits,
                     language=(language or "").strip().lower(),
                     supplied_sources=sources,
@@ -387,9 +321,6 @@ def review(
                 started = client.review(
                     text,
                     max_checks=max_checks,
-                    max_assessments=max_assessments,
-                    max_verifications=max_verifications,
-                    max_citations=citations,
                     suggest_edits=suggest_edits,
                     language=(language or "").strip().lower(),
                     supplied_sources=sources,
@@ -402,7 +333,6 @@ def review(
             try:
                 final = _wait(client, out, review_id, timeout)
             except LenzError as exc:
-                # The review was accepted and may still finish: say how to get it.
                 exc.fix = f"{exc.fix} Resume with: lenz review --resume {review_id}".strip()
                 raise
 
@@ -431,7 +361,7 @@ def review(
                     tmp.write(export_res.data)
                     tmp_path = Path(tmp.name)
                 tmp_path.replace(target_path)
-                out.err.print(f"[green]Saved annotated Word document to {escape(str(target_path))}[/green]")
+                out.err.print(f"[green]Saved annotated document to {escape(str(target_path))}[/green]")
             except LenzError as exc:
                 if getattr(exc, "code", "") == "nothing_to_mark":
                     out.err.print(
@@ -448,7 +378,9 @@ def review(
         if out.json_mode:
             if issues:
                 out.emit_json(
-                    client.get_review(review_id, view="issues", run_id=awaited_run_id).model_dump(mode="json")
+                    client.get_review(review_id, triage=["fix", "review"], run_id=awaited_run_id).model_dump(
+                        mode="json"
+                    )
                 )
             else:
                 out.emit_json(final.model_dump(mode="json"))
@@ -459,24 +391,7 @@ def review(
     execute(state, needs_key=True, work=work, error_exit=EXIT_OTHER)
 
 
-#: The CLI checks a draft's sources unless told otherwise. The SDK's own
-#: ``review()`` default stays none, as the API's does.
-DEFAULT_MAX_CITATIONS = 20
-
-
-def opening_line(max_assessments: int | None, max_citations: int) -> str:
-    """What the run is about to do: "Checking claims and up to 20 citations…"."""
-    claims = max_assessments != 0
-    if claims and max_citations:
-        return f"Checking claims and up to {max_citations} citations…"
-    if max_citations:
-        return f"Checking up to {max_citations} citations…"
-    return "Checking claims…"
-
-
 def exit_code_for_review(review: ReviewFull) -> int:
-    """0 clean, 1 issues_found/needs_review, 2 for every other result (or none),
-    or when an awaited continuation ended failed/cancelled."""
     if review.continuation is not None and review.continuation.status in ("failed", "cancelled"):
         return EXIT_OTHER
     return _EXIT_BY_RESULT.get(review.result or "", EXIT_OTHER)
@@ -498,21 +413,12 @@ _BINARY_DOCUMENT_EXTENSIONS: tuple[str, ...] = (
 
 
 def _is_binary_document(arg: str | None) -> bool:
-    """Check if arg points to a binary document, image, or audio file
-    (.docx, .pdf, .png, .jpg, .jpeg, .webp, .mp3, .m4a, .wav, .ogg, .webm).
-    """
     if not arg or arg == "-" or _URL.match(arg.strip()):
         return False
     return arg.lower().endswith(_BINARY_DOCUMENT_EXTENSIONS)
 
 
 def _resolve_draft_input(arg: str | None) -> tuple[str | None, Path | None]:
-    """Resolve draft argument into (text, file_path).
-
-    For binary documents, images, and audio (.docx, .pdf, .png, .jpg, .jpeg,
-    .webp, .mp3, .m4a, .wav, .ogg, .webm), returns (None, path).
-    For text files, URLs, or stdin, returns (text, None).
-    """
     if arg is not None and _is_binary_document(arg):
         path = Path(arg)
         if not path.is_file():
@@ -526,7 +432,7 @@ def _resolve_draft_input(arg: str | None) -> tuple[str | None, Path | None]:
             raise CLIError(
                 f"File is empty: {arg}",
                 code="no_input",
-                fix="Pass a non-empty document or image file (.docx, .pdf, .png, .jpg, .webp).",
+                fix="Pass a non-empty document, image, or audio file.",
                 exit_code=2,
             )
         return None, path
@@ -534,9 +440,6 @@ def _resolve_draft_input(arg: str | None) -> tuple[str | None, Path | None]:
 
 
 def _read_draft(arg: str | None) -> str:
-    """A file path, ``-`` / a pipe for stdin, or one URL. Anything else is
-    refused rather than sent as text: a mistyped file name submitted as the
-    draft would be charged for a review of the file name."""
     if arg is None or arg == "-":
         return read_text_arg(arg)
     if _URL.match(arg.strip()):
@@ -575,7 +478,6 @@ def _emit_continuation_detached(out: Output, review_id: str, run_id: str) -> Non
 
 
 def _wait_continuation(client: Lenz, out: Output, review_id: str, run_id: str, timeout: float) -> ReviewFull:
-    """Poll a review continuation to the end, with a live per-finding view on a terminal."""
     live_ok = not out.json_mode and sys.stderr.isatty()
     try:
         if live_ok:
@@ -616,9 +518,6 @@ def _wait_continuation_quiet(
 
 
 def _wait(client: Lenz, out: Output, review_id: str, timeout: float) -> ReviewFull:
-    """Poll to the end, with a live per-claim view on a terminal. A failed
-    review returns its body (the caller renders it and exits 2); a timeout and
-    Ctrl-C print the resume command."""
     live_ok = not out.json_mode and sys.stderr.isatty()
     try:
         if live_ok:
@@ -684,7 +583,6 @@ def _format_run_progress(progress: RunProgress) -> str:
 
 
 def render_progress(review: ReviewFull | None) -> Any:
-    """The live stderr view: one row per finding, plus the server's progress label."""
     from rich.console import Group
     from rich.spinner import Spinner
     from rich.table import Table
@@ -714,7 +612,6 @@ def _count(n: int, one: str, many: str | None = None) -> str:
 
 
 def _summary_line(review: ReviewFull) -> str:
-    """One line: the result, then counts from ``stats`` (or ``findings``), sources/domains, and checks charged."""
     st = review.stats
     parts: list[str] = []
     if st is not None and st.triage is not None:
@@ -727,7 +624,7 @@ def _summary_line(review: ReviewFull) -> str:
             f"{st.unchecked} unchecked" if st.unchecked else "",
         ]
         joined = ", ".join(b for b in stat_buckets if b)
-        parts.append(joined if joined else "no claims checked")
+        parts.append(joined if joined else "no statements checked")
     elif st is not None and (st.completed or st.failed or st.unchecked):
         stat_buckets = [
             f"{st.completed} completed" if st.completed else "",
@@ -737,8 +634,8 @@ def _summary_line(review: ReviewFull) -> str:
         parts.append(", ".join(b for b in stat_buckets if b))
     elif review.findings:
         completed = sum(1 for f in review.findings if f.status == "completed")
-        fix = sum(1 for f in review.findings if f.triage == "fix" or (f.triage is None and f.flagged))
-        closer = sum(1 for f in review.findings if f.triage == "review")
+        fix = sum(1 for f in review.findings if f.effective_triage == "fix")
+        closer = sum(1 for f in review.findings if f.effective_triage == "review")
         failed = sum(1 for f in review.findings if f.status == "failed")
         stat_buckets = [
             f"{completed} completed" if completed else "",
@@ -747,9 +644,9 @@ def _summary_line(review: ReviewFull) -> str:
             f"{failed} failed" if failed else "",
         ]
         joined = ", ".join(b for b in stat_buckets if b)
-        parts.append(joined if joined else "no claims checked")
+        parts.append(joined if joined else "no statements checked")
     else:
-        parts.append("no claims checked")
+        parts.append("no statements checked")
 
     if st is not None and st.sources is not None and st.sources > 0:
         parts.append(_count(st.sources, "source"))
@@ -762,9 +659,6 @@ def _summary_line(review: ReviewFull) -> str:
 
 
 def _print_text(out: Output, text: str | None, *, style: str = "") -> None:
-    """Model-written text as plain text (never markup), wrapped by hand so
-    continuation lines keep the indent and no line carries trailing spaces
-    into a copy or a pipe."""
     if not text:
         return
     import textwrap
@@ -778,30 +672,22 @@ def _print_text(out: Output, text: str | None, *, style: str = "") -> None:
 
 
 def _print_link(out: Output, url: str) -> None:
-    """A link on its own line, never wrapped by us: a terminal wraps it
-    itself and keeps it one clickable link."""
     from rich.text import Text
 
     out.console.print(Text("  " + url, style="blue"), soft_wrap=True)
 
 
 def _position_suffix(f: Finding) -> str:
-    """`` · at 2-49``: where the draft first makes the statement, when the server
-    placed it by offset (never for a URL draft, whose positions carry the
-    passage only)."""
     first = f.positions[0] if f.positions else None
     if first is None or first.start is None or first.end is None:
         return ""
     return f" [dim]· at {first.start}-{first.end}[/dim]"
 
 
-#: What a failed check says when the server gave no sentence of its own.
 _COULD_NOT_CHECK = "Lenz could not check this just now. Try again."
 
 
 def _failure_words(failure: Any, default: str = _COULD_NOT_CHECK) -> str:
-    """The failure's own sentence: what happened (``detail``), else what to
-    do (``hint``), else a neutral line. Never the raw ``code``."""
     if failure is None:
         return default
     return failure.detail or failure.hint or default
@@ -816,7 +702,6 @@ _VERIFIER_LABEL = {
     "reference": "reference",
 }
 
-#: Actionable wording for citation ``reason`` codes when a finding has no rationale.
 _CITATION_REASON_WORDS = {
     "doi_not_found": "DOI not registered",
     "page_not_found": "page not found",
@@ -827,7 +712,6 @@ _CITATION_REASON_WORDS = {
     "metadata_mismatch": "reference details differ",
 }
 
-#: Why a citation could not be checked, when the server sent no hint.
 _UNCHECKED_CITATION_WORDS = {
     "no_text": "The page gave no text to read.",
     "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
@@ -843,7 +727,6 @@ _UNCHECKED_CITATION_WORDS = {
 
 
 def _render_finding(out: Output, f: Finding, total: int) -> None:
-    """Render one canonical ``Finding`` across any verifier."""
     out.console.print(f"[bold]\\[{f.index + 1}/{total}][/bold] {escape(f.statement or '')}{_position_suffix(f)}")
     if f.status == "failed":
         out.console.print(f"  [red]Check failed:[/red] {escape(_failure_words(f.failure))}")
@@ -877,7 +760,7 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
         if not f.citation.registry.differences and f.citation.reason == "metadata_mismatch" and f.citation.source.title:
             out.console.print("  [dim]The page at this address is titled:[/dim]")
             _print_text(out, f"\u201c{f.citation.source.title}\u201d")
-        if f.triage == "not_checked":
+        if f.effective_triage == "not_checked":
             reason = f.citation.hint or _UNCHECKED_CITATION_WORDS.get(f.citation.reason or "", "")
             if reason:
                 _print_text(out, reason, style="dim")
@@ -900,8 +783,6 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
 
 
 def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False) -> None:
-    """The final result on stdout: a summary line, warnings, then one block per finding
-    (or per flagged/failed/unchecked finding with ``--issues``), plus any unchecked overflow note."""
     out.console.print(_summary_line(review))
     if review.failure is not None:
         unreadable = review.failure.code == "page_unreadable"
@@ -923,12 +804,10 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
     findings = review.findings
     total = max(len(findings), max((f.index for f in findings), default=-1) + 1)
     if issues_only:
-        fix_items = [
-            f for f in findings if f.status == "completed" and (f.triage == "fix" or (f.triage is None and f.flagged))
-        ]
-        review_items = [f for f in findings if f.status == "completed" and f.triage == "review"]
+        fix_items = [f for f in findings if f.status == "completed" and f.effective_triage == "fix"]
+        review_items = [f for f in findings if f.status == "completed" and f.effective_triage == "review"]
         failed_items = [f for f in findings if f.status == "failed"]
-        unchecked_items = [f for f in findings if f.status == "completed" and f.triage == "not_checked"]
+        unchecked_items = [f for f in findings if f.status == "completed" and f.effective_triage == "not_checked"]
         for f in fix_items:
             out.console.print()
             _render_finding(out, f, total)
@@ -973,9 +852,7 @@ def _rewrite_note(out: Output, findings: list[Finding]) -> None:
         )
 
 
-def unchecked_found_line(review: ReviewFull | ReviewIssues) -> str:
-    """ "2 more statements and 13 more citations were found but not checked.";
-    ``""`` when there are none (or the draft has not been read)."""
+def unchecked_found_line(review: ReviewFull) -> str:
     items = review.unchecked or []
     if not items:
         return ""
@@ -993,7 +870,7 @@ def unchecked_found_line(review: ReviewFull | ReviewIssues) -> str:
     return line
 
 
-def _unchecked_note(out: Output, review: ReviewFull | ReviewIssues) -> None:
+def _unchecked_note(out: Output, review: ReviewFull) -> None:
     line = unchecked_found_line(review)
     if line:
         out.console.print(f"\n[dim]{escape(line)}[/dim]")

@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Lenz Python SDK (lenz-io)",
-  "description": "Official Python SDK and CLI for the Lenz Accuracy Verification API (/review, /extract, /check) — check the facts, figures, and citations in your work against primary and authoritative sources.",
+  "description": "Official Python SDK and CLI for the Lenz Accuracy Verification API (/review, /extract, /check, protocol 2027-02-01) — check the facts, figures, and citations in your work against primary and authoritative sources.",
   "excludeFolders": [
     "tests",
     ".github",
@@ -10,11 +10,11 @@
   ],
   "rules": [
     "Install with `pip install lenz-io` (or `pipx install \"lenz-io[cli]\"` for the CLI) and import `from lenz_io import Lenz, AsyncLenz`.",
-    "The client reads `LENZ_API_KEY` (`lenz_...`) from the environment by default (`Lenz()`).",
-    "Use `client.review_and_wait(text=..., max_checks=30, suggest_edits=True)` or `client.review_file_and_wait(file)` (.docx, .pdf, image, audio) to review a whole document across all five verifiers (`fact`, `citation`, `math`, `visual`, `logic`), returning `review.outcome`, `review.findings`, and `review.unchecked`.",
+    "The client reads `LENZ_API_KEY` (`lenz_...`) from the environment by default (`Lenz()`) and sends `X-Lenz-API-Version: 2027-02-01`.",
+    "Use `client.review_and_wait(text=..., max_checks=30, suggest_edits=True)` or `client.review_file_and_wait(file)` (.docx, .pdf, image, audio) to review a whole document across all six verifiers (`fact`, `citation`, `math`, `visual`, `logic`, `reference`), returning `review.result`, `review.findings`, `review.unchecked`, and `review.pending_verifiers`. Continue open items with `client.continue_review_and_wait(review.review_id)`.",
     "Use `client.extract(text=...)` or `client.extract_file(file)` to enumerate checkable statements in text, URLs, or files as `extracted.statements` (`{statement, positions}`, up to 100, most check-worthy first; 1 check per uncached call returning >=1 statement, 0 when none are found or cached, 1,000 calls/day cap).",
-    "Use `client.check_and_wait(items=[...], verifier=\"fact\")` (or `verifier` in `\"citation\" | \"math\" | \"logic\"`) to run a single verifier on 1 to 20 items (`context`, `exclude_sources`, `supplied_sources`, or `review_id` + `items[].review_index` for `review.unchecked` follow-ups) and read `checked.findings` (`is_issue`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`). Do not pass a `depth` parameter to `check`.",
-    "Canonical `Finding.verdict` values are `Accurate`, `Mostly accurate`, `Mixed`, `Mostly inaccurate`, `Inaccurate`, `No Public Record` on accuracy verifiers (`fact`, `math`, `visual`, `logic`) and `Supported`, `Partly supported`, `Contradicted`, `Unsupported`, `Not checked` on `citation`. `No Public Record` means no public record in the evidence settles the statement, which does not make it inaccurate.",
-    "Pricing uses checks (1 surfaced `fact` or checked `citation` finding = 1 check; `math`, `visual`, and `logic` cost 0 checks when clean and 1 check when an issue is surfaced; deeper fact checks inside `/review` and `/check` cost 0 extra checks; wire JSON retains `credits` keys for compatibility)."
+    "Use `client.check_and_wait(items=[...], verifier=\"fact\")` (or `verifier=\"citation\"`) to run a single verifier on 1 to 20 items (`context`, `exclude_sources`, `supplied_sources`, `suggest_edits`) and read `checked.findings` (`triage`, `verdict`, `confidence`, `rationale`, `suggestion`, `fact`, `citation`).",
+    "All six verifiers share one unified 5-verdict scale plus `Not checked` (`Supported`, `Partly supported`, `Partly contradicted`, `Contradicted`, `Insufficient evidence`, `Not checked`) with 1-to-1 triage mapping: `Supported` -> `ok`, `Partly supported` & `Insufficient evidence` -> `review`, `Partly contradicted` & `Contradicted` -> `fix`, `Not checked` -> `not_checked`.",
+    "Pricing uses checks (1 surfaced `fact` or checked `citation` finding = 1 check; `math`, `visual`, `logic`, and `reference` cost 0 checks when clean and 1 check when an issue is surfaced; deeper fact checks inside `/review` and `/check` cost 0 extra checks; wire JSON retains `credits` keys for compatibility)."
   ]
 }

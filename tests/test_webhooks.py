@@ -1,7 +1,4 @@
-"""Webhook signature verification + typed event parsing.
-
-Pins the wire contract with the server's `lenz/api/webhook_signing.py`.
-"""
+"""Webhook signature verification + typed canonical ``2027-02-01`` event parsing."""
 
 from __future__ import annotations
 
@@ -13,12 +10,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from lenz_io import (
+    CertificateTimestamped,
+    CertificateWithdrawn,
+    CheckEvent,
     LenzWebhooks,
     LenzWebhookSignatureError,
-    VerificationCompleted,
-    VerificationFailed,
-    VerificationNeedsInput,
+    ReviewContinuationEvent,
+    ReviewEvent,
     WebhookEvent,
+    parse_webhook,
     verify_signature,
 )
 
@@ -33,7 +33,7 @@ def _sign(body: bytes, secret: str = SECRET) -> str:
 def _payload(event: str, **extra) -> bytes:
     base = {
         "event": event,
-        "task_id": "tsk_abc",
+        "event_id": "evt_123",
         "attempt": 1,
         "delivered_at": datetime.now(timezone.utc).isoformat(),
         **extra,
@@ -42,191 +42,201 @@ def _payload(event: str, **extra) -> bytes:
 
 
 class TestVerifySignature:
-    def test_valid_signature_returns_true(self):
+    def test_valid_signature_returns_true(self) -> None:
         body = b'{"x": 1}'
         sig = _sign(body)
         assert verify_signature(body, sig, SECRET) is True
 
-    def test_tampered_body_raises(self):
+    def test_tampered_body_raises(self) -> None:
         body = b'{"x": 1}'
         sig = _sign(body)
         with pytest.raises(LenzWebhookSignatureError):
             verify_signature(body + b" ", sig, SECRET)
 
-    def test_missing_signature_raises(self):
+    def test_missing_signature_raises(self) -> None:
         with pytest.raises(LenzWebhookSignatureError):
             verify_signature(b"{}", "", SECRET)
 
-    def test_str_body_rejected(self):
+    def test_empty_secret_raises(self) -> None:
+        with pytest.raises(ValueError):
+            verify_signature(b"{}", "sha256=abc", "")
+
+    def test_str_body_rejected(self) -> None:
         with pytest.raises(LenzWebhookSignatureError):
             verify_signature("{}", "sha256=abc", SECRET)  # type: ignore[arg-type]
 
 
 class TestLenzWebhooks:
-    def test_constructor_requires_non_empty_secret(self):
+    def test_constructor_requires_non_empty_secret(self) -> None:
         with pytest.raises(ValueError):
             LenzWebhooks(secret="")
 
-    def test_parse_completed_event(self):
+    def test_parse_review_completed_event(self) -> None:
         body = _payload(
-            "verification.completed",
-            verification_id="vid_1",
+            "review.completed",
+            review_id="rev_1",
             status="completed",
-            result={
-                "verification_id": "vid_1",
-                "claim": "Sample claim.",
-                "verdict": "False",
-                "confidence": "high",
-                "lenz_score": 2,
-                "created_at": "2026-05-22T12:00:00Z",
-                "modified_at": None,
+            review={
+                "review_id": "rev_1",
+                "status": "completed",
+                "result": "issues_found",
+                "findings": [
+                    {
+                        "index": 0,
+                        "verifier": "fact",
+                        "status": "completed",
+                        "triage": "fix",
+                        "verdict": "Contradicted",
+                        "confidence": "high",
+                        "statement": "Sharks don't get cancer.",
+                    }
+                ],
             },
         )
         wh = LenzWebhooks(secret=SECRET)
         event = wh.parse(body, {"X-Lenz-Signature": _sign(body)})
-        assert isinstance(event, VerificationCompleted)
-        assert event.verification_id == "vid_1"
-        # Flat verdict block — accessed by string key on the raw dict.
-        # Categorical confidence only; the numeric confidence_score is gone.
-        assert event.result["verdict"] == "False"
-        assert event.result["confidence"] == "high"
-        assert event.result["lenz_score"] == 2
-        assert "confidence_score" not in event.result
-        # `published_at` is no longer part of the payload
-        assert "published_at" not in event.result
+        assert isinstance(event, ReviewEvent)
+        assert event.review_id == "rev_1"
+        assert event.event_id == "evt_123"
+        assert event.review is not None
+        assert event.review.result == "issues_found"
+        assert event.review.findings[0].verdict == "Contradicted"
 
-    def test_parse_failed_event(self):
-        body = _payload("verification.failed", error="research_empty")
-        wh = LenzWebhooks(secret=SECRET)
-        event = wh.parse(body, {"X-Lenz-Signature": _sign(body)})
-        assert isinstance(event, VerificationFailed)
-        assert event.error == "research_empty"
-
-    def test_parse_needs_input_event(self):
+    def test_parse_review_continuation_event(self) -> None:
         body = _payload(
-            "verification.needs_input",
-            needs_input={"reason": "multi_claim", "claims": [{"text": "A"}]},
+            "review.continuation.completed",
+            review_id="rev_1",
+            run_id="run_2",
+            status="completed",
+            continuation={
+                "run_id": "run_2",
+                "status": "completed",
+                "progress": {"total": 2, "completed": 2, "failed": 0, "remaining": 0},
+                "credits": {"charged": 2},
+            },
+            review={"review_id": "rev_1", "status": "completed", "result": "clean", "findings": []},
         )
         wh = LenzWebhooks(secret=SECRET)
         event = wh.parse(body, {"X-Lenz-Signature": _sign(body)})
-        assert isinstance(event, VerificationNeedsInput)
-        assert event.needs_input["reason"] == "multi_claim"
-        assert event.hint == ""  # an older server sends no hint
+        assert isinstance(event, ReviewContinuationEvent)
+        assert (event.review_id, event.run_id, event.status) == ("rev_1", "run_2", "completed")
+        assert event.continuation is not None and event.continuation.progress.completed == 2
 
-    def test_parse_needs_input_event_lifts_hint(self):
-        hint = "The input holds two distinct claims. Pick the one to verify via /select."
+    def test_parse_check_completed_event(self) -> None:
         body = _payload(
-            "verification.needs_input",
-            needs_input={"reason": "multi_claim", "claims": [{"text": "A"}], "hint": hint},
+            "check.completed",
+            check_id="chk_1",
+            status="completed",
+            check={
+                "check_id": "chk_1",
+                "verifier": "fact",
+                "status": "completed",
+                "result": "clean",
+                "findings": [
+                    {
+                        "index": 0,
+                        "verifier": "fact",
+                        "status": "completed",
+                        "triage": "ok",
+                        "verdict": "Supported",
+                        "confidence": "high",
+                        "statement": "Water boils at 100 C at sea level.",
+                    }
+                ],
+            },
         )
         wh = LenzWebhooks(secret=SECRET)
         event = wh.parse(body, {"X-Lenz-Signature": _sign(body)})
-        assert isinstance(event, VerificationNeedsInput)
-        assert event.hint == hint
-        assert event.needs_input["hint"] == hint  # the raw block still carries it too
+        assert isinstance(event, CheckEvent)
+        assert event.check_id == "chk_1"
+        assert event.check is not None
+        assert event.check.findings[0].verdict == "Supported"
 
-    def test_tampered_body_raises_with_clear_message(self):
-        body = _payload("verification.completed")
+    def test_tampered_body_raises_with_clear_message(self) -> None:
+        body = _payload("review.completed")
         wh = LenzWebhooks(secret=SECRET)
         with pytest.raises(LenzWebhookSignatureError) as ei:
             wh.parse(body + b"x", {"X-Lenz-Signature": _sign(body)})
         assert "mismatch" in str(ei.value).lower()
 
-    def test_missing_signature_header_raises(self):
-        body = _payload("verification.completed")
+    def test_missing_signature_header_raises(self) -> None:
+        body = _payload("review.completed")
         wh = LenzWebhooks(secret=SECRET)
         with pytest.raises(LenzWebhookSignatureError):
             wh.parse(body, {})
 
-    def test_old_delivered_at_outside_replay_window_raises(self):
+    def test_old_delivered_at_outside_replay_window_raises(self) -> None:
         old_ts = (datetime.now(timezone.utc) - timedelta(seconds=600)).isoformat()
-        body = json.dumps({"event": "verification.completed", "task_id": "tsk", "delivered_at": old_ts}).encode()
+        body = json.dumps({"event": "review.completed", "review_id": "rev_1", "delivered_at": old_ts}).encode()
         wh = LenzWebhooks(secret=SECRET, replay_window_seconds=300)
         with pytest.raises(LenzWebhookSignatureError) as ei:
             wh.parse(body, {"X-Lenz-Signature": _sign(body)})
         assert "replay" in str(ei.value).lower()
 
-    def test_unknown_event_returns_generic_event(self):
-        body = _payload("verification.future_event")
+    def test_unknown_event_returns_generic_event(self) -> None:
+        body = _payload("review.future_event")
         wh = LenzWebhooks(secret=SECRET)
         event = wh.parse(body, {"X-Lenz-Signature": _sign(body)})
         assert type(event) is WebhookEvent
-        assert event.event == "verification.future_event"
+        assert event.event == "review.future_event"
 
-    def test_malformed_json_body_raises_signature_error(self):
+    def test_malformed_json_body_raises_signature_error(self) -> None:
         body = b"not json {"
         wh = LenzWebhooks(secret=SECRET)
         with pytest.raises(LenzWebhookSignatureError):
             wh.parse(body, {"X-Lenz-Signature": _sign(body)})
 
-    def test_lowercase_header_lookup(self):
-        body = _payload("verification.completed")
+    def test_non_object_json_raises_signature_error(self) -> None:
+        body = b"[1, 2, 3]"
         wh = LenzWebhooks(secret=SECRET)
-        # Header name lowercased (Flask / WSGI sometimes)
+        with pytest.raises(LenzWebhookSignatureError):
+            wh.parse(body, {"X-Lenz-Signature": _sign(body)})
+
+    def test_lowercase_header_lookup(self) -> None:
+        body = _payload("review.completed", review_id="rev_1", status="completed")
+        wh = LenzWebhooks(secret=SECRET)
         event = wh.parse(body, {"x-lenz-signature": _sign(body)})
-        assert isinstance(event, VerificationCompleted)
+        assert isinstance(event, ReviewEvent)
+
+    def test_parse_webhook_rejects_non_object(self) -> None:
+        with pytest.raises(ValueError):
+            parse_webhook("[1, 2]")
 
 
-class TestCertificateTimestamped:
-    """`certificate.timestamped` — the event publishers must key on.
-
-    The warranty requires the certificate's timestamp to PRECEDE what the
-    customer publishes. A pipeline that publishes on `verification.completed`
-    races the anchor and can put the statement out before cover exists, so an
-    SDK that leaves this event untyped quietly encourages the wrong ordering.
-    """
-
-    def _payload(self, **overrides):
-        payload = {
-            "event": "certificate.timestamped",
-            "task_id": "t_1",
-            "verification_id": "a1b2c3d4",
-            "status": "completed",
-            "attempt": 1,
-            "coverage": {
-                "status": "covered",
-                "reasons": [],
-                "certificate_id": "9f2c",
-                "certificate_url": "https://lenz.io/certificate/9f2c",
-                "as_of": "2026-09-03T10:00:00+00:00",
-                "currency": "EUR",
-                "cap": 10000,
-                "aggregate": 500000,
-                "terms_version": "v1",
-            },
-        }
-        payload.update(overrides)
-        return payload
-
-    def test_it_parses_as_its_own_type(self):
-        from lenz_io.webhooks import CertificateTimestamped, _build_event
-
-        event = _build_event(self._payload())
+class TestCertificateEvents:
+    def test_certificate_timestamped(self) -> None:
+        event = parse_webhook(
+            {
+                "event": "certificate.timestamped",
+                "event_id": "evt_ct1",
+                "certificate_id": "cert_9f2c",
+                "review_id": "rev_1",
+                "check_id": "chk_1",
+                "status": "completed",
+                "coverage": {
+                    "status": "covered",
+                    "reasons": [],
+                    "certificate_id": "cert_9f2c",
+                    "certificate_url": "https://lenz.io/certificate/cert_9f2c",
+                    "cap": 10000,
+                },
+            }
+        )
         assert isinstance(event, CertificateTimestamped)
-        assert event.verification_id == "a1b2c3d4"
-        assert event.coverage["certificate_id"] == "9f2c"
+        assert event.certificate_id == "cert_9f2c"
+        assert event.review_id == "rev_1"
+        assert event.check_id == "chk_1"
         assert event.coverage["cap"] == 10000
 
-    def test_it_carries_coverage_instead_of_result(self):
-        """`result` is null on this event — it reports a timestamp landing, not
-        a verdict being produced. A caller reaching for `result` here gets
-        nothing, which is why the block has its own field."""
-        from lenz_io.webhooks import CertificateTimestamped, _build_event
-
-        event = _build_event(self._payload(result=None))
-        assert isinstance(event, CertificateTimestamped)
-        assert not hasattr(event, "result")
-        assert event.coverage["status"] == "covered"
-
-    def test_a_missing_coverage_block_is_an_empty_dict_not_a_crash(self):
-        from lenz_io.webhooks import _build_event
-
-        event = _build_event(self._payload(coverage=None))
-        assert event.coverage == {}
-
-    def test_an_unknown_event_still_falls_through_to_the_base(self):
-        """Adding a fourth branch must not break forward compatibility."""
-        from lenz_io.webhooks import WebhookEvent, _build_event
-
-        event = _build_event({"event": "something.new", "task_id": "t_2"})
-        assert type(event) is WebhookEvent
+    def test_certificate_withdrawn(self) -> None:
+        event = parse_webhook(
+            {
+                "event": "certificate.withdrawn",
+                "certificate_id": "cert_9f2c",
+                "status": "withdrawn",
+                "coverage": {"status": "uncovered", "reasons": ["withdrawn"]},
+            }
+        )
+        assert isinstance(event, CertificateWithdrawn)
+        assert event.certificate_id == "cert_9f2c"
+        assert event.coverage["reasons"] == ["withdrawn"]

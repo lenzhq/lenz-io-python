@@ -15,12 +15,9 @@ import inspect
 from collections.abc import Iterator
 from typing import Any
 
-from lenz_io.async_client import (
-    AsyncLenz,
-    _AsyncVerificationsNamespace,
-)
+from lenz_io.async_client import AsyncLenz
 
-_WRAPPED = (AsyncLenz, _AsyncVerificationsNamespace)
+_WRAPPED = (AsyncLenz,)
 
 
 class SyncIter(Iterator[Any]):

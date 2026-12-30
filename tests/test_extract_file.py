@@ -18,21 +18,15 @@ BASE = "https://lenz.io/api/v1"
 
 _MOCK_EXTRACT = {
     "status": "ready",
-    "claims": [
+    "statements": [
         {
-            "claim": "Revenue reached $10M in Q3.",
-            "status": "verifiable",
+            "statement": "Revenue reached $10M in Q3.",
             "positions": [{"start": None, "end": None, "text": "Revenue reached $10M in Q3."}],
         },
         {
-            "claim": "Operating margins expanded by 200 bps.",
-            "status": "verifiable",
+            "statement": "Operating margins expanded by 200 bps.",
             "positions": [{"start": None, "end": None, "text": "Operating margins expanded by 200 bps."}],
         },
-    ],
-    "identified_claims": [
-        "Revenue reached $10M in Q3.",
-        "Operating margins expanded by 200 bps.",
     ],
     "language": "en",
 }
@@ -59,8 +53,8 @@ class TestExtractFileSuccess:
 
             assert isinstance(res, ExtractedClaims)
             assert res.status == "ready"
-            assert len(res.claims) == 2
-            assert res.claims[0].claim == "Revenue reached $10M in Q3."
+            assert len(res.statements) == 2
+            assert res.statements[0].statement == "Revenue reached $10M in Q3."
             assert route.called
             req = route.calls.last.request
             assert b'filename="report.docx"' in req.content

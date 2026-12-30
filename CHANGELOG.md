@@ -6,6 +6,15 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
+## [5.0.0] - Unreleased
+
+### Breaking Changes
+
+- **Protocol `2027-02-01`:** Switched `API_VERSION` (`X-Lenz-API-Version`) default from `2026-10-11` to `2027-02-01`.
+- **Unified 5-verdict scale:** Adopted the single unified verdict scale across all six verifiers (`Supported`, `Partly supported`, `Partly contradicted`, `Contradicted`, `Insufficient evidence`, plus `Not checked`) with 1-to-1 triage mapping (`Supported` -> `ok`, `Partly supported` / `Insufficient evidence` -> `review`, `Partly contradicted` / `Contradicted` -> `fix`, `Not checked` -> `not_checked`). Replaced `AccuracyVerdict` / `CitationVerdict` / `VerificationVerdict` / `VerdictLabel` with `Verdict`, `FindingVerdict`, and `VERDICT_TO_TRIAGE`. Removed 1-10 score rendering from the CLI.
+- **Removed deprecated endpoints & CLI commands:** Removed `/verify`, `/verify/batch`, `/verify/status/{task_id}`, `/verify/{task_id}/select`, `/verify/{task_id}/cancel`, `/assess`, `/verifications*`, and `/citecheck*` methods, models, webhook classes (`Verification*`, `CitecheckEvent`), error classes (`LenzNeedsInputError`, `LenzVerificationNotReadyError`, `CitecheckFailed`, `CitecheckTimeout`), and CLI subcommands (`lenz assess`, `lenz verify`, `lenz citecheck`, `lenz status`, `lenz show`).
+- **Removed legacy compat shims & deprecated fields:** Removed `legacy_aliases`, `2026-05-13` / `2026-10-11` response/error rewriters, `Finding.is_issue`, `Finding.review_index`, `UncheckedItem.index`, `Stats.checked`, `Stats.issues`, `Check.outcome`, `ReviewFull.outcome`, `ReviewFull.summary`, `ReviewFull.claims`, `ReviewFull.citations`, `ReviewFull.issues`, `ReviewFull.citation_issues`, `ReviewIssues` (`view="issues"`), `UsageCapacity` (`Usage.verify`/`ask`/`assess`, `UsageCapacity.credits`, `UsageCredits.bonus`, `Usage.quota_resets_at`, `Usage.cost_options`), `LenzQuotaExceededError.credits_remaining`, `FailureBlock.failure_reason`, `ExtractedClaims` legacy aliases, `escalate` / `max_citations` / `max_assessments` / `max_verifications` / `depth` / `max_checks=0` on `review` / `review_file`, and `suggest_rewrite` / `review_id` / `review_index` / `verifier="math"|"logic"` on `check`.
+
 ## [4.7.0] - 2026-12-25
 
 ### Added

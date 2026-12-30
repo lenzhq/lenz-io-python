@@ -27,7 +27,7 @@ def main() -> None:
         language="es",
     )
     finding = checked.findings[0]
-    print(f"verdict: {finding.verdict}")  # 'Inaccurate' (English label)
+    print(f"verdict: {finding.verdict}")  # 'Contradicted' (English label)
     print(f"language: {checked.language}")  # 'es'
     print(f"statement: {finding.statement}")  # 'La Tierra es plana.'
     print(f"rationale: {finding.rationale}")  # Spanish prose

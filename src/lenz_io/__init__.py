@@ -1,12 +1,12 @@
-"""Official Python SDK for the Lenz Accuracy Verification API.
+"""Official Python SDK for the Lenz Accuracy Verification API (protocol ``2027-02-01``).
 
     pip install lenz-io
 
-Three canonical calls check the statements, figures, logic, visuals, and
+Three canonical operations check the statements, figures, logic, visuals, and
 citations in your work — ``review`` (a whole document), ``extract`` (pull
-verifiable factual statements out of text or a file), and ``check`` (run one
-verifier on 1-20 items). ``continue_review`` checks what a finished review left
-open:
+verifiable factual statements out of text or a file), and ``check`` (run ``fact``
+or ``citation`` on 1-20 items). ``continue_review`` checks what a finished review
+left open:
 
     from lenz_io import Lenz
     client = Lenz()  # reads LENZ_API_KEY
@@ -14,14 +14,14 @@ open:
     # 1. /review — whole document across fact, citation, math, visual, logic, and reference verifiers
     review = client.review_and_wait(text=draft, max_checks=25)
     for finding in review.findings:
-        if finding.is_issue:
+        if finding.flagged:
             print(finding.verifier, finding.verdict, finding.statement)
 
     # Check what the review left open, without resubmitting the document
     if review.unchecked or review.pending_verifiers:
         review = client.continue_review_and_wait(review.review_id)
 
-    # 2. /extract — pull verifiable factual statements out of text (1 check when ≥1 returned, 0 cached/empty)
+    # 2. /extract — pull verifiable factual statements out of text
     out = client.extract(text=llm_output)
     statements = [s.statement for s in out.statements]
 
@@ -29,10 +29,6 @@ open:
     checked = client.check_and_wait(verifier="fact", items=statements[:20])
     for finding in checked.findings:
         print(finding.verdict, finding.statement)
-
-The earlier single-purpose calls remain supported: ``assess``,
-``verify`` / ``verify_and_wait``, ``verify_batch`` / ``verify_batch_and_wait``,
-``verifications``, and ``citecheck`` / ``citecheck_and_wait``.
 
 The same calls from asyncio, as coroutines:
 
@@ -47,9 +43,6 @@ See https://lenz.io/developers for the developer documentation and API reference
 
 from typing import TYPE_CHECKING, Any
 
-# Version is generated at build time by hatch-vcs from the git tag.
-# `_version.py` is gitignored; falls back to "0.0.0+local" for editable
-# dev installs where the file hasn't been written yet.
 try:
     from ._version import __version__
 except ImportError:
@@ -58,9 +51,7 @@ except ImportError:
 if TYPE_CHECKING:
     from .async_client import AsyncLenz
 
-# Public surface
-from ._core import BatchClaimInput, CitationPairInput
-from .client import API_VERSION, DEFAULT_BASE_URL, NOT_GIVEN, CitationPair, Lenz, NotGiven, VerifyBatchItem
+from .client import API_VERSION, DEFAULT_BASE_URL, NOT_GIVEN, Lenz, NotGiven
 from .errors import (
     MAX_RETRY_AFTER_SLEEP,
     USAGE_ERROR_CODES,
@@ -68,10 +59,6 @@ from .errors import (
     CheckFailedError,
     CheckTimeout,
     CheckTimeoutError,
-    CitecheckFailed,
-    CitecheckFailedError,
-    CitecheckTimeout,
-    CitecheckTimeoutError,
     LenzAPIError,
     LenzApiVersionError,
     LenzAuthError,
@@ -81,7 +68,6 @@ from .errors import (
     LenzInvalidKeyError,
     LenzInvalidResponseError,
     LenzMissingKeyError,
-    LenzNeedsInputError,
     LenzNotFoundError,
     LenzPipelineError,
     LenzQuotaExceededError,
@@ -91,7 +77,6 @@ from .errors import (
     LenzUpstreamUnavailableError,
     LenzUsageError,
     LenzValidationError,
-    LenzVerificationNotReadyError,
     LenzWebhookSignatureError,
     ReviewFailed,
     ReviewFailedError,
@@ -100,16 +85,7 @@ from .errors import (
     UsageErrorCode,
 )
 from .models import (
-    AccuracyVerdict,
-    AssessClaim,
-    Assessment,
-    AssessResponse,
-    AssessStatus,
-    Audit,
-    BatchAccepted,
-    BatchItemResult,
-    CancelResult,
-    CandidateClaim,
+    VERDICT_TO_TRIAGE,
     Certificate,
     CertificateListPage,
     CertificateStatus,
@@ -119,24 +95,15 @@ from .models import (
     CheckListPage,
     CheckResult,
     CheckSummary,
+    CheckVerifierKind,
     CitationCited,
     CitationFindingDetail,
     CitationRegistry,
     CitationSourcePage,
-    CitationVerdict,
-    Citecheck,
-    CitecheckStarted,
-    ClaimLocation,
     Confidence,
     Coverage,
     CoverageReason,
     CoverageStatus,
-    DebateSide,
-    Depth,
-    Escalation,
-    EscalationPolicy,
-    Evidence,
-    ExtractedClaim,
     ExtractedClaims,
     ExtractedStatement,
     ExtractOut,
@@ -152,60 +119,38 @@ from .models import (
     FindingTriage,
     FindingVerdict,
     MathFindingDetail,
-    MoreClaimLocation,
     Position,
-    Progress,
     Result,
-    ReviewCitation,
-    ReviewCitationFailure,
-    ReviewCitationIssue,
-    ReviewClaim,
+    Review,
     ReviewContinuation,
     ReviewContinuationProgress,
     ReviewContinueAccepted,
-    ReviewEscalateInput,
+    ReviewCredits,
     ReviewExport,
     ReviewExportFormat,
-    ReviewFailure,
     ReviewFinding,
     ReviewFull,
-    ReviewIssue,
-    ReviewIssues,
     ReviewList,
     ReviewListItem,
     ReviewMetadataDifference,
+    ReviewPolicy,
     ReviewRegistered,
     ReviewStarted,
     RunProgress,
     RunResult,
     RunStatus,
     RunWarning,
-    SearchedPage,
-    Source,
     Stats,
-    SuggestedEdit,
     SuggestedEditItem,
-    SuggestedEdits,
     Suggestion,
     SuppliedSource,
-    TaskAccepted,
-    TaskAcceptedResult,
-    TaskStatus,
     TraceSource,
     TriageCounts,
     UncheckedItem,
     Usage,
-    UsageCapacity,
     UsageCredits,
     UsageExtract,
     Verdict,
-    VerdictLabel,
-    Verification,
-    VerificationList,
-    VerificationListItem,
-    VerificationResult,
-    VerificationTrace,
-    VerificationVerdict,
     VerifierKind,
     VisualFindingDetail,
 )
@@ -215,15 +160,10 @@ from .webhooks import (
     CertificateWithdrawn,
     CheckEvent,
     CheckWebhookPayload,
-    CitecheckEvent,
     LenzWebhooks,
     ReviewContinuationEvent,
     ReviewContinuationWebhookPayload,
     ReviewEvent,
-    VerificationCancelled,
-    VerificationCompleted,
-    VerificationFailed,
-    VerificationNeedsInput,
     WebhookEvent,
     parse_webhook,
     verify_signature,
@@ -236,18 +176,8 @@ __all__ = [
     "NOT_GIVEN",
     "REVIEW_CONTINUATION_EVENTS",
     "USAGE_ERROR_CODES",
-    "AccuracyVerdict",
-    "AssessClaim",
-    "AssessResponse",
-    "AssessStatus",
-    "Assessment",
+    "VERDICT_TO_TRIAGE",
     "AsyncLenz",
-    "Audit",
-    "BatchAccepted",
-    "BatchClaimInput",
-    "BatchItemResult",
-    "CancelResult",
-    "CandidateClaim",
     "Certificate",
     "CertificateListPage",
     "CertificateStatus",
@@ -264,35 +194,19 @@ __all__ = [
     "CheckSummary",
     "CheckTimeout",
     "CheckTimeoutError",
+    "CheckVerifierKind",
     "CheckWebhookPayload",
     "CitationCited",
     "CitationFindingDetail",
-    "CitationPair",
-    "CitationPairInput",
     "CitationRegistry",
     "CitationSourcePage",
-    "CitationVerdict",
-    "Citecheck",
-    "CitecheckEvent",
-    "CitecheckFailed",
-    "CitecheckFailedError",
-    "CitecheckStarted",
-    "CitecheckTimeout",
-    "CitecheckTimeoutError",
-    "ClaimLocation",
     "Confidence",
     "Coverage",
     "CoverageReason",
     "CoverageStatus",
-    "DebateSide",
-    "Depth",
-    "Escalation",
-    "EscalationPolicy",
-    "Evidence",
     "ExtractOut",
     "ExtractResult",
     "ExtractStatus",
-    "ExtractedClaim",
     "ExtractedClaims",
     "ExtractedStatement",
     "FactFindingDetail",
@@ -314,7 +228,6 @@ __all__ = [
     "LenzInvalidKeyError",
     "LenzInvalidResponseError",
     "LenzMissingKeyError",
-    "LenzNeedsInputError",
     "LenzNotFoundError",
     "LenzPipelineError",
     "LenzQuotaExceededError",
@@ -324,38 +237,30 @@ __all__ = [
     "LenzUpstreamUnavailableError",
     "LenzUsageError",
     "LenzValidationError",
-    "LenzVerificationNotReadyError",
     "LenzWebhookSignatureError",
     "LenzWebhooks",
     "MathFindingDetail",
-    "MoreClaimLocation",
     "NotGiven",
     "Position",
-    "Progress",
     "Result",
-    "ReviewCitation",
-    "ReviewCitationFailure",
-    "ReviewCitationIssue",
-    "ReviewClaim",
+    "Review",
     "ReviewContinuation",
     "ReviewContinuationEvent",
     "ReviewContinuationProgress",
     "ReviewContinuationWebhookPayload",
     "ReviewContinueAccepted",
-    "ReviewEscalateInput",
+    "ReviewCredits",
     "ReviewEvent",
     "ReviewExport",
     "ReviewExportFormat",
     "ReviewFailed",
     "ReviewFailedError",
-    "ReviewFailure",
     "ReviewFinding",
     "ReviewFull",
-    "ReviewIssue",
-    "ReviewIssues",
     "ReviewList",
     "ReviewListItem",
     "ReviewMetadataDifference",
+    "ReviewPolicy",
     "ReviewRegistered",
     "ReviewStarted",
     "ReviewTimeout",
@@ -364,39 +269,19 @@ __all__ = [
     "RunResult",
     "RunStatus",
     "RunWarning",
-    "SearchedPage",
-    "Source",
     "Stats",
-    "SuggestedEdit",
     "SuggestedEditItem",
-    "SuggestedEdits",
     "Suggestion",
     "SuppliedSource",
-    "TaskAccepted",
-    "TaskAcceptedResult",
-    "TaskStatus",
     "TraceSource",
     "TriageCounts",
     "UncheckedItem",
     "Usage",
-    "UsageCapacity",
     "UsageCredits",
     "UsageErrorCode",
     "UsageExtract",
     "Verdict",
-    "VerdictLabel",
-    "Verification",
-    "VerificationCancelled",
-    "VerificationCompleted",
-    "VerificationFailed",
-    "VerificationList",
-    "VerificationListItem",
-    "VerificationNeedsInput",
-    "VerificationResult",
-    "VerificationTrace",
-    "VerificationVerdict",
     "VerifierKind",
-    "VerifyBatchItem",
     "VisualFindingDetail",
     "WebhookEvent",
     "__version__",
@@ -410,8 +295,6 @@ def __dir__() -> list[str]:
 
 
 def __getattr__(name: str) -> Any:
-    # ``AsyncLenz`` is imported on first use, so ``import lenz_io`` (and the
-    # ``lenz`` CLI) does not load asyncio and the async client for sync users.
     if name == "AsyncLenz":
         from .async_client import AsyncLenz
 

@@ -5,17 +5,16 @@ from __future__ import annotations
 from lenz_io import Finding, MathFindingDetail, VisualFindingDetail
 
 
-def test_finding_parses_math_and_visual_details():
+def test_finding_parses_math_and_visual_details() -> None:
     math_f = Finding.model_validate(
         {
             "index": 0,
-            "review_index": 0,
+            "item_id": "itm_0000000000000001",
             "verifier": "math",
             "status": "completed",
             "triage": "fix",
-            "is_issue": True,
             "statement": "Total is $80M.",
-            "verdict": "Inaccurate",
+            "verdict": "Contradicted",
             "confidence": "high",
             "rationale": "30 + 40 = 70.",
             "math": {
@@ -37,13 +36,12 @@ def test_finding_parses_math_and_visual_details():
     vis_f = Finding.model_validate(
         {
             "index": 1,
-            "review_index": 1,
+            "item_id": "itm_0000000000000002",
             "verifier": "visual",
             "status": "completed",
             "triage": "fix",
-            "is_issue": True,
             "statement": "Margin expanded to 24.5%.",
-            "verdict": "Inaccurate",
+            "verdict": "Contradicted",
             "confidence": "high",
             "rationale": "Figure 3 shows 19.2%.",
             "math": None,
@@ -60,7 +58,7 @@ def test_finding_parses_math_and_visual_details():
     assert vis_f.visual.prose_claim == "24.5%"
     assert vis_f.math is None
 
-    # Older servers omitting math/visual parse cleanly with None defaults.
-    legacy_f = Finding.model_validate({"index": 2, "verifier": "fact", "status": "completed", "is_issue": False})
-    assert legacy_f.math is None
-    assert legacy_f.visual is None
+    plain_f = Finding.model_validate({"index": 2, "verifier": "fact", "status": "completed", "verdict": "Supported"})
+    assert plain_f.math is None
+    assert plain_f.visual is None
+    assert plain_f.flagged is False

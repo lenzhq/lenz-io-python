@@ -1,0 +1,77 @@
+{
+  "check_id": "chk_442b6aa9",
+  "verifier": "fact",
+  "status": "completed",
+  "result": "issues_found",
+  "created_at": "2027-02-01T10:00:00Z",
+  "completed_at": "2027-02-01T10:00:12Z",
+  "language": "en",
+  "poll_after_seconds": null,
+  "credits": {
+    "charged": 1
+  },
+  "stats": {
+    "triage": {
+      "fix": 1,
+      "review": 0,
+      "ok": 0,
+      "not_checked": 0
+    },
+    "completed": 1,
+    "failed": 0,
+    "unchecked": 0,
+    "sources": 14,
+    "domains": 5
+  },
+  "progress": null,
+  "findings": [
+    {
+      "index": 0,
+      "item_id": "itm_fact000000000001",
+      "verifier": "fact",
+      "status": "completed",
+      "triage": "fix",
+      "statement": "The EU AI Act entered into force in March 2024.",
+      "positions": [
+        {
+          "start": 0,
+          "end": 47,
+          "text": "The EU AI Act entered into force in March 2024."
+        }
+      ],
+      "verdict": "Contradicted",
+      "confidence": "high",
+      "rationale": "Regulation (EU) 2024/1689 entered into force on 1 August 2024.",
+      "suggestion": {
+        "rewrite": "The EU AI Act entered into force on 1 August 2024.",
+        "edits": [
+          {
+            "start": 33,
+            "end": 46,
+            "text": "in March 2024",
+            "replacement": "on 1 August 2024"
+          }
+        ]
+      },
+      "fact": {
+        "url": "https://lenz.io/workbench/v_c9b769e1",
+        "sources_researched": 14,
+        "sources": [
+          {
+            "title": "Regulation (EU) 2024/1689",
+            "url": "https://eur-lex.europa.eu/eli/reg/2024/1689/oj",
+            "source_name": "EUR-Lex",
+            "origin": "web"
+          }
+        ],
+        "coverage": null
+      },
+      "citation": null,
+      "math": null,
+      "visual": null,
+      "failure": null
+    }
+  ],
+  "warnings": [],
+  "failure": null
+}

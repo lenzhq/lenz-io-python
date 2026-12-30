@@ -1,11 +1,14 @@
 {
   "status": "ready",
-  "claim": "Albert Einstein won the 1921 Nobel Prize in Physics for his theory of general relativity.",
-  "identified_claims": [
-    "Albert Einstein won the 1921 Nobel Prize in Physics for his theory of general relativity.",
-    "Albert Einstein developed the special theory of relativity in 1905."
+  "statements": [
+    {
+      "statement": "The EU AI Act entered into force on 1 August 2024.",
+      "positions": null
+    },
+    {
+      "statement": "Water boils at 100 degrees Celsius at sea level.",
+      "positions": null
+    }
   ],
-  "candidate_claims": [],
-  "presumed_intent": "Verify a factual claim",
-  "original_input": "Einstein won the 1921 Nobel for general relativity. He invented special relativity in 1905."
+  "language": "en"
 }

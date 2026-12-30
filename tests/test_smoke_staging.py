@@ -106,25 +106,20 @@ def test_request_options_reach_the_live_api(smoke_client):
 def test_webhook_signature_roundtrip():
     """The signing path matches the server. Cross-check against a known payload."""
     secret = "whsec_smoke_fixed"
-    body = json.dumps({"event": "verification.completed", "task_id": "tsk_smoke"}).encode()
+    body = json.dumps({"event": "check.completed", "check_id": "chk_smoke", "status": "completed"}).encode()
     sig = f"sha256={hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()}"
     assert verify_signature(body, sig, secret) is True
 
     wh = LenzWebhooks(secret=secret)
     event = wh.parse(body, {"X-Lenz-Signature": sig})
-    assert event.event == "verification.completed"
+    assert event.event == "check.completed"
 
 
 def test_me_usage_returns_populated_structure(smoke_client):
     u = smoke_client.usage()
     assert isinstance(u.plan, str)
     assert isinstance(u.credits.remaining, int)
-    assert u.costs["verify"] > 0
-    for cap in (u.verify, u.ask, u.assess):
-        assert isinstance(cap.quota_remaining, int)
-        assert isinstance(cap.remaining, int)
-        assert isinstance(cap.bonus, int)
-    assert u.assess.remaining == u.credits.remaining // u.costs["assess"]
+    assert isinstance(u.costs, dict)
     assert isinstance(u.extract.daily_limit, int)
 
 

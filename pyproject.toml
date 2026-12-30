@@ -28,13 +28,7 @@ dependencies = [
   # `httpx.Timeout` (and other top-level re-exports) — pip with `--pre`
   # would otherwise pick it up and break runtime construction.
   "httpx>=0.27,<1",
-  # 2.7 is the floor because `Field(deprecated=...)` — how the deprecated
-  # `UsageCapacity.credits` alias warns on read — landed there. On 2.0-2.6 an
-  # unknown Field kwarg is swallowed into json_schema_extra with a warning of
-  # its own and the deprecation never fires, which is worse than the bump.
   "pydantic>=2.7",
-  # `@deprecated(..., category=None)` marks the deprecated property aliases for
-  # editors and type checkers without a runtime warning. Pydantic needs it too.
   "typing_extensions>=4.5",
 ]
 
