@@ -6,7 +6,7 @@ All notable changes to this SDK are documented here. Format follows
 
 ## [Unreleased]
 
-## [5.0.0] - Unreleased
+## [5.0.0] - 2026-12-30
 
 ### Breaking Changes
 
