@@ -18,7 +18,7 @@ import os
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, BinaryIO, Literal, TypeAlias, TypedDict
+from typing import Any, BinaryIO, ClassVar, Literal, TypeAlias, TypedDict
 
 from pydantic import (
     BaseModel,
@@ -27,6 +27,7 @@ from pydantic import (
     PrivateAttr,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from typing_extensions import Required, Self
 
@@ -218,11 +219,21 @@ def _none_to_bool(value: Any) -> Any:
 
 
 class _Lax(BaseModel):
-    """Base model that tolerates extra fields for forward compatibility."""
+    """Base model that tolerates extra fields for forward compatibility while
+    dropping known retired legacy fields from ``model_dump()`` (keeping them in
+    ``.raw`` intact)."""
 
     model_config = ConfigDict(extra="allow")
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset()
     _raw: Any = PrivateAttr(default=None)
+
+    @model_validator(mode="after")
+    def _strip_retired_extras(self) -> Self:
+        if self._retired_extra_keys and self.__pydantic_extra__:
+            for key in self._retired_extra_keys:
+                self.__pydantic_extra__.pop(key, None)
+        return self
 
     @classmethod
     def model_validate(cls, obj: Any, **kwargs: Any) -> Self:
@@ -275,8 +286,6 @@ class Result(_Lax):
 
 # ── Canonical vocabulary & Literal aliases ───────────────────────────────
 
-NO_CHECKABLE_CLAIM = "no_checkable_claim"
-
 FailureClass: TypeAlias = Literal[
     "upstream_unavailable",
     "invalid_input",
@@ -299,14 +308,25 @@ Verdict: TypeAlias = Literal[
 
 #: Verdict on a ``Finding``: the 5-verdict scale plus ``"Not checked"`` when an item
 #: could not be settled (e.g. an unreadable cited page).
-FindingVerdict: TypeAlias = Literal[
-    "Supported",
-    "Partly supported",
-    "Partly contradicted",
-    "Contradicted",
-    "Insufficient evidence",
-    "Not checked",
-]
+FindingVerdict: TypeAlias = Literal[Verdict, "Not checked"]
+
+#: Retired verdict labels from earlier API versions; rejected on ``2027-02-01`` findings.
+_RETIRED_VERDICTS: frozenset[str] = frozenset(
+    {
+        "True",
+        "Mostly True",
+        "Mixed",
+        "Mostly False",
+        "False",
+        "No Public Record",
+        "Accurate",
+        "Mostly accurate",
+        "Mostly inaccurate",
+        "Inaccurate",
+        "Unsupported",
+        "No evidence",
+    }
+)
 
 Confidence: TypeAlias = Literal["low", "medium", "high"]
 FindingTriage: TypeAlias = Literal["fix", "review", "ok", "not_checked"]
@@ -479,6 +499,10 @@ class ExtractedStatement(_Lax):
 class ExtractedClaims(Result):
     """Output of ``POST /extract`` and ``POST /extract/file``."""
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset(
+        {"claims", "claim", "identified_claims", "candidate_claims", "locations"}
+    )
+
     status: str = ""
     statements: list[ExtractedStatement] = Field(default_factory=list)
     language: str | None = None
@@ -490,6 +514,8 @@ ExtractOut = ExtractedClaims
 
 class UsageCredits(_Lax):
     """The account's unified check balance (wire key ``credits``)."""
+
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset({"bonus"})
 
     total: int = 0
     used: int = 0
@@ -509,6 +535,10 @@ class UsageExtract(_Lax):
 class Usage(Result):
     """Returned by ``GET /me/usage`` — account plan, check balance, costs, and extract quota."""
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset(
+        {"verify", "ask", "assess", "quota_resets_at", "cost_options"}
+    )
+
     plan: str = ""
     plan_label: str = ""
     credits: UsageCredits = Field(default_factory=UsageCredits)
@@ -519,6 +549,8 @@ class Usage(Result):
 
 class FailureBlock(_Lax):
     """Structured failure details on a failed review, continuation, check, or finding."""
+
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset({"failure_reason"})
 
     code: str | None = None
     detail: str | None = None
@@ -686,6 +718,8 @@ class VisualFindingDetail(_Lax):
 class Finding(_Lax):
     """Unified finding returned in ``review.findings`` and ``check.findings``."""
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset({"is_issue", "review_index"})
+
     index: int = 0
     item_id: str | None = None
     verifier: str = "fact"
@@ -702,6 +736,26 @@ class Finding(_Lax):
     math: MathFindingDetail | None = None
     visual: VisualFindingDetail | None = None
     failure: Failure | None = None
+
+    @field_validator("verdict")
+    @classmethod
+    def _reject_retired_verdict(cls, value: str | None) -> str | None:
+        if value is not None and value in _RETIRED_VERDICTS:
+            raise ValueError(
+                f"Retired verdict {value!r} is not valid on API version 2027-02-01; "
+                f"expected one of {sorted(VERDICT_TO_TRIAGE)}."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _check_verdict_triage_consistency(self) -> Self:
+        if self.verdict is not None and self.verdict in VERDICT_TO_TRIAGE and self.triage is not None:
+            expected = VERDICT_TO_TRIAGE[self.verdict]
+            if self.triage != expected:
+                raise ValueError(
+                    f"Inconsistent triage {self.triage!r} for verdict {self.verdict!r} (expected {expected!r})."
+                )
+        return self
 
     @property
     def effective_triage(self) -> FindingTriage | None:
@@ -744,6 +798,7 @@ class TriageCounts(_Lax):
 class Stats(_Lax):
     """Unified run counts on reviews and checks."""
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset({"checked", "issues"})
     _null_int = field_validator("completed", "failed", "unchecked", mode="before")(_none_to_int)
 
     triage: TriageCounts | None = None
@@ -768,6 +823,7 @@ class Check(Result):
     """Unified response for ``POST /check``, ``GET /checks/{check_id}``, and
     ``POST /checks/{check_id}/cancel``."""
 
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset({"outcome"})
     _null_warnings = field_validator("warnings", mode="before")(_none_to_list)
 
     check_id: str = ""
@@ -889,6 +945,23 @@ class ReviewContinueAccepted(Result):
 
 
 class _ReviewHeader(_Lax):
+    _retired_extra_keys: ClassVar[frozenset[str]] = frozenset(
+        {
+            "outcome",
+            "view",
+            "summary",
+            "claims",
+            "citations",
+            "issues",
+            "failures",
+            "citation_issues",
+            "citation_failures",
+            "more_claims",
+            "more_citations",
+            "more_claim_locations",
+        }
+    )
+
     review_id: str = ""
     status: str = ""
     result: str | None = None
@@ -935,7 +1008,6 @@ class ReviewList(Result):
 
 
 __all__ = [
-    "NO_CHECKABLE_CLAIM",
     "VERDICT_TO_TRIAGE",
     "Certificate",
     "CertificateListPage",

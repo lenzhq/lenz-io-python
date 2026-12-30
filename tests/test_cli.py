@@ -21,9 +21,19 @@ import lenz_io.cli as cli_pkg
 from lenz_io import Lenz
 from lenz_io.cli import _run, config as cfg, normalize_argv
 from lenz_io.cli.app import app
-from lenz_io.cli.errors import CLIError
+from lenz_io.cli.errors import CLIError, to_payload
 from lenz_io.cli.render import Output, render_check, render_extract, render_usage
-from lenz_io.errors import LenzAuthError, LenzQuotaExceededError, LenzRateLimitError
+from lenz_io.errors import (
+    CheckFailed,
+    CheckTimeout,
+    LenzAuthError,
+    LenzInvalidKeyError,
+    LenzMissingKeyError,
+    LenzQuotaExceededError,
+    LenzRateLimitError,
+    ReviewFailed,
+    ReviewTimeout,
+)
 from lenz_io.models import (
     Check,
     ExtractedClaims,
@@ -307,12 +317,28 @@ def test_render_extract_check_and_usage_pretty() -> None:
     ext = ExtractedClaims(
         status="ready",
         statements=[
-            ExtractedStatement(statement="A rose 5%.", positions=[Position(start=0, end=10, text="A rose 5%.")])
+            ExtractedStatement(
+                statement="A rose 5% [sic] at [/docs].",
+                positions=[Position(start=0, end=27, text="A rose 5% [sic] at [/docs].")],
+            )
         ],
         language="de",
     )
     txt_ext = _capture(render_extract, ext)
-    assert "Language: de" in txt_ext and 'at 0-10: "A rose 5%."' in txt_ext
+    assert "Language: de" in txt_ext and 'at 0-27: "A rose 5% [sic] at [/docs]."' in txt_ext
+    assert "A rose 5% [sic] at [/docs]." in txt_ext
+
+    ext_multi = ExtractedClaims(
+        status="ready",
+        statements=[
+            ExtractedStatement(statement="First [sic] claim."),
+            ExtractedStatement(statement="Second [/docs] claim."),
+        ],
+    )
+    txt_ext_multi = _capture(render_extract, ext_multi)
+    assert "First [sic] claim." in txt_ext_multi
+    assert "Second [/docs] claim." in txt_ext_multi
+
     assert "No statements matched" in _capture(render_extract, ExtractedClaims(status="no_match", statements=[]))
     assert "No checkable statement" in _capture(
         render_extract, ExtractedClaims(status="no_checkable_claim", statements=[])
@@ -364,15 +390,22 @@ def test_render_extract_check_and_usage_pretty() -> None:
 
 def test_cli_sdk_error_exit_codes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LENZ_API_KEY", "lenz_k")
-    for err, expected_code in (
-        (LenzAuthError(message="bad key", status_code=401), 1),
-        (LenzQuotaExceededError(message="out", status_code=402, code="no_credits"), 1),
-        (LenzRateLimitError(message="slow", status_code=429, retry_after=10), 1),
+    for err, expected_code, expected_error_code in (
+        (LenzAuthError(message="bad key", status_code=401), 1, "unauthorized"),
+        (LenzInvalidKeyError(message="invalid key", status_code=401), 1, "unauthorized"),
+        (LenzMissingKeyError(message="missing key"), 1, "unauthorized"),
+        (LenzQuotaExceededError(message="out", status_code=402, code="no_credits"), 1, "no_credits"),
+        (LenzRateLimitError(message="slow", status_code=429, retry_after=10), 1, "rate_limited"),
+        (CheckTimeout(message="check timed out", check_id="chk_1"), 1, "timeout"),
+        (ReviewTimeout(message="review timed out", review_id="rev_1"), 1, "timeout"),
+        (CheckFailed(message="check failed", check_id="chk_1"), 1, "pipeline_failed"),
+        (ReviewFailed(message="review failed", review_id="rev_1"), 1, "pipeline_failed"),
     ):
+        assert to_payload(err)["error"]["code"] == expected_error_code
         _patch_client(monkeypatch, FakeClient(raises={"usage": err}))
         res = runner.invoke(app, ["--json", "usage"])
         assert res.exit_code == expected_code
-        assert "error" in json.loads(res.stdout)
+        assert json.loads(res.stdout)["error"]["code"] == expected_error_code
 
 
 def test_extract_context_trims_over_wire(monkeypatch: pytest.MonkeyPatch) -> None:

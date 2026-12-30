@@ -177,3 +177,75 @@ def test_render_check_displays_warnings_verdicts_and_stats_footer() -> None:
     assert "Warning: fact: Item could not be checked." in text_empty
     assert "No findings returned." in text_empty
     assert "3 sources · 2 domains" in text_empty
+
+
+def test_cli_check_rejects_over_20_statements() -> None:
+    stmts = [f"Statement {i}." for i in range(21)]
+    with respx.mock(base_url=BASE, assert_all_called=False) as r:
+        post = r.post("/check").respond(200, json=_COMPLETED)
+        res = _invoke("--json", "check", *stmts)
+    assert res.exit_code == 2, res.output
+    assert json.loads(res.stdout)["error"]["code"] == "invalid_usage"
+    assert not post.called
+
+
+def test_render_check_citation_details_and_markup_escaping() -> None:
+    def _render(payload: dict[str, Any]) -> str:
+        buf = io.StringIO()
+        out = Output(json_mode=False, no_color=True)
+        out.json_mode = False
+        out.console = Console(file=buf, no_color=True, width=200, highlight=False)
+        render_check(out, Check.model_validate(payload))
+        return buf.getvalue()
+
+    body = dict(
+        _COMPLETED,
+        verifier="citation",
+        result="issues_found",
+        findings=[
+            {
+                "index": 0,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "fix",
+                "statement": "See quote [sic] at [/docs] for the 2015 study.",
+                "verdict": "Contradicted",
+                "rationale": "The quoted excerpt does not appear in the source.",
+                "citation": {
+                    "cited": {
+                        "reference": "Kucsko et al. (2015)",
+                        "url": "https://doi.org/10.1038/nature12373",
+                        "doi": "10.1038/nature12373",
+                        "quotes": ["exact missing phrase"],
+                    },
+                    "source": {"url": "https://doi.org/10.1038/nature12373", "title": "Thermometry"},
+                    "reason": "quote_not_in_source",
+                    "snippet": "We demonstrate nanometre-scale thermometry [in vivo].",
+                    "missing_quote": "exact missing phrase",
+                    "registry": {
+                        "differences": [{"field": "year", "cited": "2015", "registered": "2013"}],
+                    },
+                },
+            },
+            {
+                "index": 1,
+                "verifier": "citation",
+                "status": "completed",
+                "triage": "not_checked",
+                "statement": "Paywalled claim [/closing].",
+                "verdict": "Not checked",
+                "citation": {
+                    "cited": {"url": "https://paywalled.example/article"},
+                    "reason": "login_required",
+                },
+            },
+        ],
+    )
+    text = _render(body)
+    assert "See quote [sic] at [/docs] for the 2015 study." in text
+    assert "Paywalled claim [/closing]." in text
+    assert "https://doi.org/10.1038/nature12373" in text
+    assert "We demonstrate nanometre-scale thermometry [in vivo]." in text
+    assert "exact missing phrase" in text
+    assert "Your reference says 2015; the record says 2013." in text
+    assert "The page needs a login." in text

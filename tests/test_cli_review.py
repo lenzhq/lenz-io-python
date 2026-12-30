@@ -237,7 +237,7 @@ def test_issues_json_uses_triage_filter_and_detach_resume(draft: str, human: Non
         )
         res_issues = _invoke("review", draft, "--issues", "--json")
     assert res_issues.exit_code == 1
-    assert get.calls.last.request.url.params.get_list("triage") == ["fix", "review"]
+    assert get.calls.last.request.url.params.get_list("triage") == ["fix", "review", "not_checked"]
 
     with respx.mock(base_url=BASE, assert_all_called=False) as r:
         _, get_det = _serve(r, "review_completed.json")
@@ -287,3 +287,43 @@ def test_human_render_unified_verdicts_markup_escaping_and_no_scores() -> None:
 
     text_failed = _render_body(_load("review_failed_no_claim.json"))
     assert "unchecked" in text_failed and "Failed:" in text_failed
+
+
+def test_issues_json_with_incomplete_review_includes_failed_findings(draft: str) -> None:
+    incomplete = _load("review_incomplete.json")
+    with respx.mock(base_url=BASE) as r:
+        r.post("/review").respond(202, json=_load("review_accepted.json"))
+        get = r.get("/reviews/442b6aa9").mock(
+            side_effect=[httpx.Response(200, json=incomplete), httpx.Response(200, json=incomplete)]
+        )
+        res = _invoke("review", draft, "--issues", "--json")
+    assert res.exit_code == 2, res.output
+    assert get.calls.last.request.url.params.get_list("triage") == ["fix", "review", "not_checked"]
+    parsed = json.loads(res.stdout)
+    failed_findings = [f for f in parsed["findings"] if f["status"] == "failed"]
+    assert len(failed_findings) == 1
+    assert failed_findings[0]["triage"] == "not_checked"
+
+
+def test_cancelled_review_issues_render_never_prints_no_issues() -> None:
+    cancelled = _load("cancel_review_cancelled.json")
+    text = _render_body(cancelled, issues_only=True)
+    assert "Cancelled." in text
+    assert "No issues." not in text
+
+    clean = dict(_load("review_completed.json"), result="clean", findings=[])
+    assert "No issues." in _render_body(clean, issues_only=True)
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        ("--max-checks", "10"),
+        ("--language", "de"),
+        ("--detach",),
+    ],
+)
+def test_resume_rejects_submit_only_flags(extra_args: tuple[str, ...]) -> None:
+    res = _invoke("review", "--resume", "rev_1", *extra_args, "--json")
+    assert res.exit_code == 2, res.output
+    assert json.loads(res.stdout)["error"]["code"] == "invalid_usage"

@@ -39,12 +39,13 @@ if review.unchecked or review.pending_verifiers:
 
 # 2. /extract — enumerate checkable statements in text
 extracted = client.extract(text="The Great Wall of China is visible from space.")
-statements = [s.statement for s in extracted.statements]
+statements = [s.statement for s in extracted.statements[:20]]
 
 # 3. /check — run the fact or citation verifier on 1 to 20 items
-checked = client.check_and_wait(items=statements, verifier="fact")
-for f in checked.findings:
-    print(f.verdict, f.triage, f.confidence, f.rationale)
+if statements:
+    checked = client.check_and_wait(items=statements, verifier="fact")
+    for f in checked.findings:
+        print(f.verdict, f.triage, f.confidence, f.rationale)
 ```
 
 For `asyncio`, use `AsyncLenz` with the same methods awaited:
@@ -148,7 +149,7 @@ lenz usage
 lenz config
 ```
 
-Every command supports `--json` (also automatic when stdout is not a TTY). `lenz review` exits `0` on `clean`, `1` on `issues_found` or `needs_review`, and `2` on anything else.
+Every command supports `--json` (also automatic when stdout is not a TTY). `lenz review` exits `0` on `clean`, `1` on `issues_found` or `needs_review`, and `2` on anything else. `lenz check` exits `0` on a completed check response (inspect `--json` `result` / `findings[].triage` to gate CI), `1` on API/auth errors, and `2` on invalid usage.
 
 ## Examples & Documentation
 

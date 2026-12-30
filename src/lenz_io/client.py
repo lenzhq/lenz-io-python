@@ -814,6 +814,8 @@ class Lenz:
         raw_bytes = response.content
         if fmt == "docx" and (len(raw_bytes) < 4 or raw_bytes[:4] != b"PK\x03\x04"):
             raise _unexpected_answer("GET", path, response.text[:200])
+        if fmt == "pdf" and (len(raw_bytes) < 5 or raw_bytes[:5] != b"%PDF-"):
+            raise _unexpected_answer("GET", path, response.text[:200])
         content_type = response.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
         source = response.headers.get("x-lenz-export-source", "").strip().lower() or None
         fn = _parse_content_disposition_filename(response.headers.get("content-disposition"), f"lenz-check-{rid}.{fmt}")

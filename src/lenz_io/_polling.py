@@ -106,6 +106,8 @@ class JobPoll(Generic[_Job]):
             logger.debug("unreadable body for %s", self.path, exc_info=True)
             return False
         if isinstance(exc, (LenzAPIError, LenzRateLimitError)):
+            if exc.retryable is False:
+                return True
             wait = getattr(exc, "retry_after", None)
             self._stated_wait = float(min(wait, MAX_RETRY_AFTER_SLEEP)) if isinstance(wait, int) and wait > 0 else None
             return False

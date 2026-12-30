@@ -502,6 +502,22 @@ class TestReviewFileAndExport:
             with pytest.raises(LenzInvalidResponseError):
                 client.export_review("rev_123")
 
+        pdf_bytes = b"%PDF-1.7 annotated pdf bytes"
+        with respx.mock(base_url=BASE) as r:
+            route_pdf = r.get("/reviews/rev_123/export").respond(
+                200,
+                content=pdf_bytes,
+                headers={"Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="out.pdf"'},
+            )
+            res_pdf = client.export_review("rev_123", format="pdf")
+        assert res_pdf.data == pdf_bytes and res_pdf.filename == "out.pdf" and res_pdf.format == "pdf"
+        assert route_pdf.calls.last.request.url.params["format"] == "pdf"
+
+        with respx.mock(base_url=BASE) as r:
+            r.get("/reviews/rev_123/export").respond(200, content=b"<html>not a pdf</html>")
+            with pytest.raises(LenzInvalidResponseError):
+                client.export_review("rev_123", format="pdf")
+
         assert (
             _parse_content_disposition_filename('attachment; filename="../../../etc/passwd.docx"', "d.docx")
             == "passwd.docx"

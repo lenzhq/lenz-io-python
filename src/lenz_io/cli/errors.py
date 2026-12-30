@@ -39,15 +39,22 @@ class CLIError(Exception):
         self.exit_code = exit_code
 
 
-_CODE_BY_TYPE: dict[type, str] = {
-    LenzAuthError: "unauthorized",
-    LenzQuotaExceededError: "no_credits",
-    LenzRateLimitError: "rate_limited",
-    LenzValidationError: "invalid_request",
-    LenzTimeoutError: "timeout",
-    LenzPipelineError: "pipeline_failed",
-    LenzGoneError: "gone",
-}
+_CODE_BY_TYPE: tuple[tuple[type[LenzError], str], ...] = (
+    (LenzAuthError, "unauthorized"),
+    (LenzQuotaExceededError, "no_credits"),
+    (LenzRateLimitError, "rate_limited"),
+    (LenzValidationError, "invalid_request"),
+    (LenzTimeoutError, "timeout"),
+    (LenzPipelineError, "pipeline_failed"),
+    (LenzGoneError, "gone"),
+)
+
+
+def _code_for_error(exc: LenzError) -> str:
+    for cls, code in _CODE_BY_TYPE:
+        if isinstance(exc, cls):
+            return code
+    return "api_error"
 
 
 def no_api_key_error() -> CLIError:
@@ -71,7 +78,7 @@ def to_payload(exc: Exception) -> dict[str, Any]:
         fix = exc.fix
         upgrade_url = exc.upgrade_url
     elif isinstance(exc, LenzError):
-        code = _CODE_BY_TYPE.get(type(exc), "api_error")
+        code = _code_for_error(exc)
         if getattr(exc, "code", "") == "page_unreadable":
             code = "page_unreadable"
         message = exc.message or str(exc)

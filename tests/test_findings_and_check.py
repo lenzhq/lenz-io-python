@@ -657,6 +657,17 @@ def test_check_input_validation_and_removed_verifiers() -> None:
         client.check(items=[{"statement": "stmt", "citation": "10.1038/x"}], verifier="citation")  # type: ignore[list-item]
     assert exc_cit.value.param == "items[0].citation"
 
+    for bad_key in ("suggest_rewrite", "review_id", "max_citations", "escalate", "depth", "unknown_field"):
+        with pytest.raises(LenzUsageError) as exc_bk:
+            client.check(items=[{"statement": "stmt", bad_key: "x"}])  # type: ignore[list-item]
+        assert exc_bk.value.code == "invalid_argument"
+        assert exc_bk.value.param == f"items[0].{bad_key}"
+
+    with pytest.raises(LenzUsageError) as exc_21:
+        client.check(items=[f"Statement {i}." for i in range(21)])
+    assert exc_21.value.code == "invalid_argument"
+    assert exc_21.value.param == "items"
+
 
 def test_check_accepts_standalone_findings_and_unchecked_items(any_client) -> None:
     completed_body = {
@@ -950,3 +961,103 @@ def test_cli_review_summary_uses_result_and_stats_triage() -> None:
         }
     )
     assert "no statements checked" in _summary_line(zero_triage)
+
+
+@pytest.mark.parametrize(
+    "retired",
+    [
+        "True",
+        "Mostly True",
+        "Mixed",
+        "Mostly False",
+        "False",
+        "No Public Record",
+        "Accurate",
+        "Mostly accurate",
+        "Mostly inaccurate",
+        "Inaccurate",
+        "Unsupported",
+        "No evidence",
+    ],
+)
+def test_finding_rejects_retired_verdicts(retired: str) -> None:
+    with pytest.raises(ValidationError, match="Retired verdict"):
+        Finding.model_validate({"index": 0, "verifier": "fact", "status": "completed", "verdict": retired})
+
+
+def test_finding_enforces_verdict_triage_consistency_and_strips_retired_extras() -> None:
+    with pytest.raises(ValidationError, match="Inconsistent triage"):
+        Finding.model_validate(
+            {"index": 0, "verifier": "fact", "status": "completed", "verdict": "Supported", "triage": "fix"}
+        )
+
+    with pytest.raises(ValidationError, match="Inconsistent triage"):
+        Finding.model_validate(
+            {
+                "index": 0,
+                "verifier": "fact",
+                "status": "completed",
+                "verdict": "Insufficient evidence",
+                "triage": "ok",
+            }
+        )
+
+    # Retired extra fields are stripped from model_dump() while .raw retains them verbatim.
+    raw_finding = {
+        "index": 0,
+        "verifier": "fact",
+        "status": "completed",
+        "verdict": "Supported",
+        "triage": "ok",
+        "is_issue": False,
+        "review_index": 3,
+        "future_field": "kept",
+    }
+    f = Finding.model_validate(raw_finding)
+    dumped_f = f.model_dump()
+    assert "is_issue" not in dumped_f and "review_index" not in dumped_f
+    assert dumped_f["future_field"] == "kept"
+    assert f.raw == raw_finding
+
+    raw_review = {
+        "review_id": "rev_x",
+        "status": "completed",
+        "result": "clean",
+        "outcome": "clean",
+        "view": "full",
+        "claims": [],
+        "citations": [],
+        "future_rev": 1,
+    }
+    rev = ReviewFull.model_validate(raw_review)
+    dumped_r = rev.model_dump()
+    for retired_key in ("outcome", "view", "claims", "citations"):
+        assert retired_key not in dumped_r
+    assert dumped_r["future_rev"] == 1
+    assert rev.raw == raw_review
+
+
+def test_removed_legacy_kwargs_rejected_on_both_clients(any_client, tmp_path) -> None:
+    pdf = tmp_path / "draft.pdf"
+    pdf.write_bytes(b"%PDF-1.4 fake")
+    with any_client.make(api_key="lenz_" + "a" * 32) as client:
+        for kw in (
+            {"escalate": {}},
+            {"depth": "low"},
+            {"max_assessments": 5},
+            {"max_verifications": 2},
+            {"max_citations": 5},
+            {"verdicts": ["False"]},
+            {"confidence": ["low"]},
+        ):
+            with pytest.raises(TypeError):
+                client.review("Draft.", **kw)
+            with pytest.raises(TypeError):
+                client.review_file(pdf, **kw)
+
+        for kw in ({"review_id": "rev_1"}, {"suggest_rewrite": True}, {"allow_without_supplied": True}):
+            with pytest.raises(TypeError):
+                client.check("Stmt.", **kw)
+
+        with pytest.raises(TypeError):
+            client.get_review("rev_1", view="issues")

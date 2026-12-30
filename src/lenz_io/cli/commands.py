@@ -10,7 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 import typer
 
 from lenz_io import Lenz
-from lenz_io._core import _is_bare_url, _validate_review_context
+from lenz_io._core import CHECK_ITEMS_MAX, _is_bare_url, _validate_review_context
 from lenz_io.errors import LenzUsageError
 
 from ._run import execute, parse_source_file_args, read_text_arg
@@ -196,6 +196,8 @@ def check(
     """Run a verifier (fact or citation) on 1-20 statements. Needs a key.
 
     Costs 1 check per statement (cached answers, unchecked citations, and failed items cost 0).
+    Exits 0 when the check completes (including when findings are surfaced; inspect `--json`
+    `result` / `findings[].triage` to gate CI), 1 on API/auth errors, and 2 on invalid usage.
     For math, visual, logic, or reference checks, use `lenz review --verifier`.
     """
     state: CLIState = ctx.obj
@@ -217,6 +219,12 @@ def check(
             raw_items = [read_text_arg(None)]
         elif len(raw_items) == 1 and raw_items[0] == "-":
             raw_items = [read_text_arg("-")]
+        if len(raw_items) > CHECK_ITEMS_MAX:
+            raise CLIError(
+                f"`lenz check` accepts at most {CHECK_ITEMS_MAX} statements per call (got {len(raw_items)}).",
+                code="invalid_usage",
+                exit_code=2,
+            )
         items_payload: list[dict[str, Any]] = []
         for s in raw_items:
             item_dict: dict[str, Any] = {"statement": s}

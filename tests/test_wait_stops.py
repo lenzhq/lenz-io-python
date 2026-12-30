@@ -85,6 +85,25 @@ def test_version_mismatch_stops_wait_at_once(client: Lenz, slept: list[float]) -
 
 
 @pytest.mark.parametrize(
+    "body",
+    [
+        {"detail": "Internal failure.", "code": "internal"},
+        {"detail": "Non-retryable server error.", "retryable": False},
+    ],
+)
+def test_non_retryable_5xx_stops_wait_at_once(client: Lenz, slept: list[float], body: dict[str, Any]) -> None:
+    from lenz_io import LenzAPIError
+
+    with respx.mock(base_url=BASE) as r:
+        poll = r.get("/reviews/r1").respond(500, json=body)
+        with pytest.raises(LenzAPIError) as ei:
+            client.wait_for_review("r1", timeout=300)
+    assert poll.call_count == 1
+    assert slept == []
+    assert ei.value.retryable is False
+
+
+@pytest.mark.parametrize(
     "failure",
     [
         httpx.Response(500, json={"detail": "boom"}),

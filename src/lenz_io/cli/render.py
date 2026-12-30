@@ -18,7 +18,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
-from lenz_io.models import Check, ExtractedClaims, RunWarning, Usage
+from lenz_io.models import Check, ExtractedClaims, Finding, RunWarning, Usage
 
 #: Colors for the unified ``2027-02-01`` 5-verdict scale + ``Not checked``.
 _VERDICT_COLOR = {
@@ -28,6 +28,29 @@ _VERDICT_COLOR = {
     "Partly contradicted": "dark_orange3",
     "Contradicted": "red",
     "Not checked": "grey62",
+}
+
+_CITATION_REASON_WORDS = {
+    "doi_not_found": "DOI not registered",
+    "page_not_found": "page not found",
+    "contradicted": "contradicted",
+    "quote_not_in_source": "quote not in the source",
+    "not_in_source": "not in the source",
+    "partly_supported": "partly supported",
+    "metadata_mismatch": "reference details differ",
+}
+
+_UNCHECKED_CITATION_WORDS = {
+    "no_text": "The page gave no text to read.",
+    "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
+    "login_required": "The page needs a login.",
+    "blocked": "The site did not let Lenz read the page.",
+    "unsupported_site": "Lenz does not read this site.",
+    "no_statement": "No sentence in the draft rests on this source.",
+    "other_version": "Only a preprint could be read, and its wording may differ from the published paper.",
+    "inconclusive": "The check could not decide from this page.",
+    "ambiguous_reference": "The DOI could not be read off the reference with certainty.",
+    "invalid_url": "This is not a public web address.",
 }
 
 
@@ -77,10 +100,10 @@ def render_extract(out: Output, result: ExtractedClaims) -> None:
     if len(statements) > 1:
         out.console.print(f"[bold]{len(statements)} statements found:[/bold]")
         for i, stmt in enumerate(statements, 1):
-            out.console.print(f"  {i}. {stmt}")
+            out.console.print(f"  {i}. {escape(stmt)}")
             _render_positions(out, result, stmt, indent="     ")
     elif statements:
-        out.console.print(f"[bold]Statement:[/bold] {statements[0]}")
+        out.console.print(f"[bold]Statement:[/bold] {escape(statements[0])}")
         _render_positions(out, result, statements[0], indent="  ")
     elif result.status == "no_match":
         out.console.print("[dim]No statements matched the focus.[/dim]")
@@ -90,10 +113,10 @@ def render_extract(out: Output, result: ExtractedClaims) -> None:
         return
 
     if result.language:
-        out.console.print(f"[dim]Language: {result.language}[/dim]")
+        out.console.print(f"[dim]Language: {escape(result.language)}[/dim]")
 
     if len(statements) == 1:
-        out.console.print(f'\n[dim]Check it:[/dim] lenz check "{statements[0]}"')
+        out.console.print(f'\n[dim]Check it:[/dim] lenz check "{escape(statements[0])}"')
 
 
 def _render_positions(out: Output, result: ExtractedClaims, statement: str, *, indent: str) -> None:
@@ -116,6 +139,48 @@ def render_run_warnings(out: Output, warnings: Sequence[RunWarning]) -> None:
         out.console.print(f"[yellow]Warning:[/yellow] {escape(label + msg)}")
 
 
+def _print_indented(out: Output, text: str, *, indent: str, style: str | None = None) -> None:
+    out.console.print(indent + text, style=style, markup=False, highlight=False)
+
+
+def render_citation_details(out: Output, f: Finding, *, indent: str = "  ") -> None:
+    """Render citation details (cited link, source snippet, missing quote,
+    registry differences, and reason/rationale) with Rich markup safely disabled."""
+    if f.citation is None:
+        return
+    cited = f.citation.cited
+    link = cited.url or (f"doi:{cited.doi}" if cited.doi else None)
+    if link:
+        _print_indented(out, link, indent=indent, style="dim")
+    elif cited.reference:
+        _print_indented(out, cited.reference, indent=indent, style="dim")
+    if f.citation.snippet:
+        out.console.print(f"{indent}[dim]The source says:[/dim]")
+        _print_indented(out, f"\u201c{f.citation.snippet}\u201d", indent=indent)
+    if f.citation.missing_quote:
+        out.console.print(f"{indent}[dim]These quoted words were not found in the source:[/dim]")
+        _print_indented(out, f"\u201c{f.citation.missing_quote}\u201d", indent=indent)
+    for d in f.citation.registry.differences:
+        _print_indented(
+            out,
+            f"Your reference says {d.cited or '(none)'}; the record says {d.registered or '(none)'}.",
+            indent=indent,
+        )
+    if not f.citation.registry.differences and f.citation.reason == "metadata_mismatch" and f.citation.source.title:
+        out.console.print(f"{indent}[dim]The page at this address is titled:[/dim]")
+        _print_indented(out, f"\u201c{f.citation.source.title}\u201d", indent=indent)
+    if f.effective_triage == "not_checked":
+        reason = f.citation.hint or _UNCHECKED_CITATION_WORDS.get(f.citation.reason or "", "")
+        if reason:
+            _print_indented(out, reason, indent=indent, style="dim")
+    elif f.rationale:
+        _print_indented(out, f"Reviewer's note: {f.rationale}", indent=indent, style="dim")
+    elif f.citation.reason:
+        reason_words = _CITATION_REASON_WORDS.get(f.citation.reason)
+        if reason_words:
+            _print_indented(out, reason_words[:1].upper() + reason_words[1:] + ".", indent=indent, style="dim")
+
+
 def render_check(out: Output, result: Check) -> None:
     if out.json_mode:
         out.emit_json(_model_json(result))
@@ -133,13 +198,27 @@ def render_check(out: Output, result: Check) -> None:
                 else (f.confidence or f.verifier)
             )
             stmt = f.statement or ""
-            out.console.print(f"[{color}]{f.verdict or '?'}[/{color}] ({detail}) — {stmt}")
-            if f.rationale:
-                out.console.print(f"    {f.rationale}", markup=False, highlight=False)
+            verdict_label = f.verdict or ("Failed" if f.status == "failed" else "?")
+            out.console.print(f"[{color}]{escape(verdict_label)}[/{color}] ({escape(detail)}) — {escape(stmt)}")
+            if f.status == "failed":
+                hint = (f.failure.hint or f.failure.detail or f.failure.code) if f.failure else "Check failed."
+                out.console.print(f"    [red]Check failed:[/red] {escape(hint or 'Check failed.')}")
+                if f.citation is not None:
+                    link = f.citation.cited.url or (f"doi:{f.citation.cited.doi}" if f.citation.cited.doi else None)
+                    if link:
+                        _print_indented(out, link, indent="    ", style="dim")
+                continue
+            if f.citation is not None:
+                render_citation_details(out, f, indent="    ")
+            elif f.rationale:
+                _print_indented(out, f.rationale, indent="    ")
             if f.suggestion and f.suggestion.rewrite:
                 out.console.print(f"    [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
             if f.fact and f.fact.url:
                 out.console.print(f"    [dim]{escape(f.fact.url)}[/dim]")
+            if f.failure is not None:
+                part_hint = f.failure.hint or f.failure.detail or f.failure.code or "failed"
+                out.console.print(f"    [yellow]Part of the check failed:[/yellow] {escape(part_hint)}")
     if result.stats is not None and result.stats.sources is not None and result.stats.sources > 0:
         stat_parts = [_count(result.stats.sources, "source")]
         if result.stats.domains is not None and result.stats.domains > 0:

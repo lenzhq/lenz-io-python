@@ -51,6 +51,7 @@ from .errors import (
 )
 from .models import (
     Check,
+    CheckItemInput,
     ExtractedStatement,
     FailureBlock,
     Finding,
@@ -1028,7 +1029,8 @@ def _validate_review_context(context: str | None) -> str | None:
 
 _VALID_VERIFIERS: tuple[str, ...] = ("fact", "citation", "math", "visual", "logic", "reference")
 _CHECK_VERIFIERS: tuple[str, ...] = ("fact", "citation")
-_DISALLOWED_CHECK_ITEM_KEYS = frozenset({"review_index", "claim", "citation", "allow_without_supplied"})
+CHECK_ITEMS_MAX = 20
+_ALLOWED_CHECK_ITEM_KEYS: frozenset[str] = frozenset(CheckItemInput.__annotations__.keys())
 
 
 def _validate_verifiers(verifiers: Sequence[str] | None) -> list[str] | None:
@@ -1227,12 +1229,12 @@ def _check_item_body(
         return dumped
     if isinstance(item, Mapping):
         body = dict(item)
-        for bad_key in _DISALLOWED_CHECK_ITEM_KEYS:
-            if bad_key in body:
+        for key in body:
+            if not isinstance(key, str) or key not in _ALLOWED_CHECK_ITEM_KEYS:
                 raise LenzUsageError(
-                    f"{param}[{index}].{bad_key} is not supported in API version {API_VERSION}.",
+                    f"{param}[{index}].{key} is not a supported check item field in API version {API_VERSION}.",
                     code="invalid_argument",
-                    param=f"{param}[{index}].{bad_key}",
+                    param=f"{param}[{index}].{key}",
                 )
         stmt = body.get("statement")
         if not isinstance(stmt, str) or _blank(stmt):
@@ -1316,6 +1318,12 @@ def _check_payload(
 
     if not raw_items:
         raise LenzUsageError(f"{param_name} is required.", code="empty_list", param=param_name)
+    if len(raw_items) > CHECK_ITEMS_MAX:
+        raise LenzUsageError(
+            f"{param_name} accepts at most {CHECK_ITEMS_MAX} items (got {len(raw_items)}).",
+            code="invalid_argument",
+            param=param_name,
+        )
 
     normalized_items = [_check_item_body(item, idx, param_name, verifier=v_norm) for idx, item in enumerate(raw_items)]
 

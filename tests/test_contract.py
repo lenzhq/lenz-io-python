@@ -230,6 +230,26 @@ def test_purged_410_envelope_maps_every_field() -> None:
     assert not set(fixture) - {"detail", "code", "purged_at"}
 
 
+def test_cancel_404_extract_502_and_page_unreadable_422_envelopes() -> None:
+    from lenz_io.errors import LenzNotFoundError, LenzValidationError
+
+    f404 = _load("error_cancel_review_404.json")
+    e404 = map_response_to_error(404, json.dumps(f404), {})
+    assert isinstance(e404, LenzNotFoundError)
+    assert e404.code == "not_found" and e404.retryable is False
+
+    f502 = _load("error_extract_internal_502.json")
+    e502 = map_response_to_error(502, json.dumps(f502), {})
+    assert isinstance(e502, LenzAPIError)
+    assert e502.code == "internal" and e502.retryable is False
+
+    f422 = _load("error_extract_page_unreadable_422.json")
+    e422 = map_response_to_error(422, json.dumps(f422), {})
+    assert isinstance(e422, LenzValidationError)
+    assert e422.code == "page_unreadable" and e422.retryable is False
+    assert e422.fix == f422["hint"]
+
+
 def test_unified_schema_invariants() -> None:
     assert typing.get_args(FindingStatus) == ("completed", "failed")
     assert typing.get_args(Verdict) == (

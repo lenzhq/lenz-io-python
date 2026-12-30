@@ -27,7 +27,7 @@ from lenz_io.models import Finding, ReviewContinueAccepted, ReviewFull, RunProgr
 from ._run import execute, parse_source_file_args, read_text_arg
 from .context import CLIState
 from .errors import CLIError
-from .render import _VERDICT_COLOR, Output, _truncate, render_run_warnings
+from .render import _VERDICT_COLOR, Output, _truncate, render_citation_details, render_run_warnings
 
 _EXPORT_FORMATS = {".docx": "docx", ".pdf": "pdf"}
 
@@ -232,6 +232,12 @@ def review(
                 raise CLIError("Cannot combine --context with --resume.", code="invalid_usage", exit_code=2)
             if exclude_sources:
                 raise CLIError("Cannot combine --exclude-sources with --resume.", code="invalid_usage", exit_code=2)
+            if max_checks is not None:
+                raise CLIError("Cannot combine --max-checks with --resume.", code="invalid_usage", exit_code=2)
+            if language is not None:
+                raise CLIError("Cannot combine --language with --resume.", code="invalid_usage", exit_code=2)
+            if detach:
+                raise CLIError("Cannot combine --detach with --resume.", code="invalid_usage", exit_code=2)
             if draft or source_file:
                 raise CLIError("Pass either a draft or --resume, not both.", code="invalid_usage", exit_code=2)
             review_id = resume.strip()
@@ -378,9 +384,11 @@ def review(
         if out.json_mode:
             if issues:
                 out.emit_json(
-                    client.get_review(review_id, triage=["fix", "review"], run_id=awaited_run_id).model_dump(
-                        mode="json"
-                    )
+                    client.get_review(
+                        review_id,
+                        triage=["fix", "review", "not_checked"],
+                        run_id=awaited_run_id,
+                    ).model_dump(mode="json")
                 )
             else:
                 out.emit_json(final.model_dump(mode="json"))
@@ -702,29 +710,6 @@ _VERIFIER_LABEL = {
     "reference": "reference",
 }
 
-_CITATION_REASON_WORDS = {
-    "doi_not_found": "DOI not registered",
-    "page_not_found": "page not found",
-    "contradicted": "contradicted",
-    "quote_not_in_source": "quote not in the source",
-    "not_in_source": "not in the source",
-    "partly_supported": "partly supported",
-    "metadata_mismatch": "reference details differ",
-}
-
-_UNCHECKED_CITATION_WORDS = {
-    "no_text": "The page gave no text to read.",
-    "partial_text": "Only part of the page could be read, so a missing passage proves nothing.",
-    "login_required": "The page needs a login.",
-    "blocked": "The site did not let Lenz read the page.",
-    "unsupported_site": "Lenz does not read this site.",
-    "no_statement": "No sentence in the draft rests on this source.",
-    "other_version": "Only a preprint could be read, and its wording may differ from the published paper.",
-    "inconclusive": "The check could not decide from this page.",
-    "ambiguous_reference": "The DOI could not be read off the reference with certainty.",
-    "invalid_url": "This is not a public web address.",
-}
-
 
 def _render_finding(out: Output, f: Finding, total: int) -> None:
     out.console.print(f"[bold]\\[{f.index + 1}/{total}][/bold] {escape(f.statement or '')}{_position_suffix(f)}")
@@ -743,33 +728,7 @@ def _render_finding(out: Output, f: Finding, total: int) -> None:
         if f.rationale:
             _print_text(out, f.rationale)
     else:
-        cited = f.citation.cited
-        link = cited.url or (f"doi:{cited.doi}" if cited.doi else None)
-        if link:
-            _print_link(out, link)
-        elif cited.reference:
-            _print_text(out, cited.reference, style="dim")
-        if f.citation.snippet:
-            out.console.print("  [dim]The source says:[/dim]")
-            _print_text(out, f"\u201c{f.citation.snippet}\u201d")
-        if f.citation.missing_quote:
-            out.console.print("  [dim]These quoted words were not found in the source:[/dim]")
-            _print_text(out, f"\u201c{f.citation.missing_quote}\u201d")
-        for d in f.citation.registry.differences:
-            _print_text(out, f"Your reference says {d.cited or '(none)'}; the record says {d.registered or '(none)'}.")
-        if not f.citation.registry.differences and f.citation.reason == "metadata_mismatch" and f.citation.source.title:
-            out.console.print("  [dim]The page at this address is titled:[/dim]")
-            _print_text(out, f"\u201c{f.citation.source.title}\u201d")
-        if f.effective_triage == "not_checked":
-            reason = f.citation.hint or _UNCHECKED_CITATION_WORDS.get(f.citation.reason or "", "")
-            if reason:
-                _print_text(out, reason, style="dim")
-        elif f.rationale:
-            _print_text(out, f"Reviewer's note: {f.rationale}", style="dim")
-        elif f.citation.reason:
-            reason_words = _CITATION_REASON_WORDS.get(f.citation.reason)
-            if reason_words:
-                _print_text(out, reason_words[:1].upper() + reason_words[1:] + ".", style="dim")
+        render_citation_details(out, f, indent="  ")
 
     if f.suggestion and f.suggestion.rewrite:
         out.console.print(f"  [dim]Suggested rewrite:[/dim] {escape(f.suggestion.rewrite)}")
@@ -829,6 +788,8 @@ def render_review(out: Output, review: ReviewFull, *, issues_only: bool = False)
             and not review_items
             and not failed_items
             and not unchecked_items
+            and review.status == "completed"
+            and review.result == "clean"
             and review.failure is None
             and not cont_unhealthy
         ):

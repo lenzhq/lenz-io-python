@@ -102,7 +102,6 @@ def _review_payload(
     review_id: str = "rev_1",
     status: str = "completed",
     result: str = "issues_found",
-    view: str = "full",
     continuation: dict[str, Any] | None = None,
     pending_verifiers: list[str] | None = None,
     findings: list[dict[str, Any]] | None = None,
@@ -110,7 +109,6 @@ def _review_payload(
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "review_id": review_id,
-        "view": view,
         "status": status,
         "result": result,
         "credits": {"charged": 2},
@@ -1100,7 +1098,6 @@ class TestCliReviewContinue:
         )
         issues_view = _review_payload(
             review_id="rev_r1",
-            view="issues",
             status="completed",
             result="issues_found",
             continuation=_cont_payload(run_id="run_42", status="completed", total=1, completed=1),
@@ -1114,7 +1111,7 @@ class TestCliReviewContinue:
             )
             res = self._invoke("review", "--continue", "rev_r1", "--issues", "--json")
         assert res.exit_code == 1, res.output
-        assert get_route.calls[1].request.url.params.get_list("triage") == ["fix", "review"]
+        assert get_route.calls[1].request.url.params.get_list("triage") == ["fix", "review", "not_checked"]
         assert get_route.calls[1].request.url.params.get("run_id") == "run_42"
 
         # `--resume rev_r1 --run-id run_42` polls until continuation completes even though parent is already completed.

@@ -22,9 +22,14 @@ import json
 import os
 import subprocess
 import sys
+import typing
 from pathlib import Path
 
 import pytest
+
+from lenz_io import VERDICT_TO_TRIAGE, FindingVerdict
+
+_VALID_VERDICTS = set(typing.get_args(FindingVerdict))
 
 pytestmark = pytest.mark.smoke
 
@@ -76,5 +81,6 @@ def test_cli_check_real_contract():
     data = json.loads(proc.stdout)
     assert data.get("findings"), "check returned zero findings"
     first = data["findings"][0]
-    assert first["verdict"]
+    assert first["verdict"] in _VALID_VERDICTS
+    assert first["triage"] == VERDICT_TO_TRIAGE[first["verdict"]]
     assert first["confidence"] in ("high", "medium", "low")

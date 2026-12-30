@@ -101,7 +101,7 @@ curl -X POST https://lenz.io/api/v1/review \
 ### 2. Continue a Review (`/reviews/{review_id}/continue`)
 
 ```python
-from lenz_io import Lenz, ReviewContinueAccepted
+from lenz_io import Lenz
 
 client = Lenz()
 review = client.continue_review_and_wait("rev_a1b2c3d4", max_checks=20)

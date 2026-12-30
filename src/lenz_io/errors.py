@@ -259,12 +259,11 @@ def unreadable_fields_error(
     headers: Mapping[str, str] | None,
     what: str = "",
     text: str | None = None,
-    prefix: tuple[int | str, ...] = (),
 ) -> LenzInvalidResponseError:
     """Build a :class:`LenzInvalidResponseError` for a JSON object whose fields
     this release cannot read."""
     errors = exc.errors()
-    listed = "; ".join(f"{_path_as_sent(prefix + tuple(e['loc']), body)}: {e['msg']}" for e in errors[:_FIELDS_LISTED])
+    listed = "; ".join(f"{_path_as_sent(tuple(e['loc']), body)}: {e['msg']}" for e in errors[:_FIELDS_LISTED])
     if len(errors) > _FIELDS_LISTED:
         listed += f"; and {len(errors) - _FIELDS_LISTED} more"
     if text is None:
@@ -600,10 +599,14 @@ def map_response_to_error(
     return err
 
 
-def _stated_retryable(*bodies: dict[str, Any]) -> bool | None:
-    candidates: list[Any] = [b["failure"].get("retryable") for b in bodies if isinstance(b.get("failure"), dict)]
-    candidates += [b.get("retryable") for b in bodies]
-    return next((c for c in candidates if isinstance(c, bool)), None)
+def _stated_retryable(body: dict[str, Any]) -> bool | None:
+    failure = body.get("failure")
+    if isinstance(failure, dict):
+        nested = failure.get("retryable")
+        if isinstance(nested, bool):
+            return nested
+    top = body.get("retryable")
+    return top if isinstance(top, bool) else None
 
 
 def _is_internal_failure(status: int, body: dict[str, Any]) -> bool:

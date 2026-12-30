@@ -24,8 +24,13 @@ def main() -> None:
     extracted = client.extract(text="Die Erde ist flach.", language="auto")
     print(f"detected language: {extracted.language}")  # 'de'
 
+    statements = [s.statement for s in extracted.statements[:20]]
+    if not statements:
+        print("no checkable statements found")
+        return
+
     checked = client.check_and_wait(
-        items=[s.statement for s in extracted.statements],
+        items=statements,
         verifier="fact",
         language=extracted.language or "auto",
     )

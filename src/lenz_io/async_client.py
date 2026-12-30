@@ -872,6 +872,8 @@ class AsyncLenz:
         raw_bytes = response.content
         if fmt == "docx" and (len(raw_bytes) < 4 or raw_bytes[:4] != b"PK\x03\x04"):
             raise _unexpected_answer("GET", path, response.text[:200])
+        if fmt == "pdf" and (len(raw_bytes) < 5 or raw_bytes[:5] != b"%PDF-"):
+            raise _unexpected_answer("GET", path, response.text[:200])
         content_type = response.headers.get("content-type", "application/octet-stream").split(";")[0].strip()
         source = response.headers.get("x-lenz-export-source", "").strip().lower() or None
         fn = _parse_content_disposition_filename(response.headers.get("content-disposition"), f"lenz-check-{rid}.{fmt}")
@@ -1273,7 +1275,7 @@ class AsyncLenz:
             )
         except asyncio.CancelledError:
             if cancel_on_abort is not None:
-                await self._abort(cancel_on_abort[0], [cancel_on_abort[1]], run_id=cancel_run_id)
+                await self._abort(cancel_on_abort[0], cancel_on_abort[1], run_id=cancel_run_id)
             raise
 
     async def _poll_job(
@@ -1333,14 +1335,13 @@ class AsyncLenz:
     async def _abort(
         self,
         kind: Literal["review", "check"],
-        ids: list[str],
+        job_id: str,
         *,
         run_id: str | None = None,
     ) -> None:
-        job_ids = list(dict.fromkeys(job_id for job_id in ids if job_id))
-        if not job_ids:
+        if not job_id:
             return
-        cleanup = asyncio.ensure_future(self._cancel_jobs(kind, job_ids, run_id=run_id))
+        cleanup = asyncio.ensure_future(self._cancel_job(kind, job_id, run_id=run_id))
         self._aborts.add(cleanup)
         cleanup.add_done_callback(self._abort_done)
         try:
@@ -1361,31 +1362,32 @@ class AsyncLenz:
         elif cleanup.exception() is not None:
             logger.warning("cancel_on_abort: the cleanup failed (%s)", type(cleanup.exception()).__name__)
 
-    async def _cancel_jobs(
+    async def _cancel_job(
         self,
         kind: Literal["review", "check"],
-        job_ids: list[str],
+        job_id: str,
         *,
         run_id: str | None = None,
     ) -> None:
-        async def one(job_id: str) -> None:
-            is_continuation = kind == "review" and run_id is not None and run_id != job_id
-            log_id = run_id if is_continuation else job_id
+        is_continuation = kind == "review" and run_id is not None and run_id != job_id
+        log_id = run_id if is_continuation else job_id
+        current = asyncio.current_task()
+        if current is not None:
+            self._aborts_started.add(current)
+
+        async def _send_cancel() -> None:
             try:
                 if kind == "review":
-                    if run_id is not None:
-                        review = await self.cancel_review(
-                            job_id, run_id=run_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0
-                        )
-                        cont = review.continuation
-                        if run_id == job_id:
-                            stopped, status = review.status == "cancelled", review.status
-                        else:
-                            stopped = cont is not None and cont.status == "cancelled"
-                            status = cont.status if cont is not None else review.status
-                    else:
-                        review = await self.cancel_review(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
+                    target_run_id = run_id or job_id
+                    review = await self.cancel_review(
+                        job_id, run_id=target_run_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0
+                    )
+                    cont = review.continuation
+                    if target_run_id == job_id:
                         stopped, status = review.status == "cancelled", review.status
+                    else:
+                        stopped = cont is not None and cont.status == "cancelled"
+                        status = cont.status if cont is not None else review.status
                 else:
                     chk = await self.cancel_check(job_id, timeout=_ABORT_CANCEL_BUDGET, max_retries=0)
                     stopped, status = chk.status == "cancelled", chk.status
@@ -1405,24 +1407,21 @@ class AsyncLenz:
                     status,
                 )
 
-        current = asyncio.current_task()
-        if current is not None:
-            self._aborts_started.add(current)
         try:
-            await asyncio.wait_for(asyncio.gather(*(one(job_id) for job_id in job_ids)), _ABORT_CANCEL_BUDGET)
+            await asyncio.wait_for(_send_cancel(), _ABORT_CANCEL_BUDGET)
         except asyncio.CancelledError:
             logger.warning(
                 "cancel_on_abort: cancelling %s %s given up: the event loop is closing; it may still finish and be "
                 "billed (call aclose() or leave async with before the loop ends)",
                 kind,
-                ", ".join(job_ids),
+                log_id,
             )
             raise
         except asyncio.TimeoutError:
             logger.warning(
                 "cancel_on_abort: cancelling %s %s took over %ss and was given up; it may still finish and be charged",
                 kind,
-                ", ".join(job_ids),
+                log_id,
                 _ABORT_CANCEL_BUDGET,
             )
 
